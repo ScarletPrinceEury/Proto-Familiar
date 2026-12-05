@@ -947,7 +947,7 @@ export async function listRecurring({ includeResolved = false, limit = 200 } = {
 // chat path (graceful degradation: an intention I can't file is a
 // message I can't keep, not an error my human sees).
 
-export async function setIntention({ what, why, refs, trigger, condition, source, visibility } = {}) {
+export async function setIntention({ what, why, refs, trigger, condition, source, visibility, closes } = {}) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected' };
   const args = { what };
@@ -957,6 +957,7 @@ export async function setIntention({ what, why, refs, trigger, condition, source
   if (condition  !== undefined) args.condition  = condition;
   if (source     !== undefined) args.source     = source;
   if (visibility !== undefined) args.visibility = visibility;
+  if (closes     !== undefined) args.closes     = closes;
   try {
     const r = await unruhClient.callTool({ name: 'intention_set', arguments: args });
     return unruhResult(r);
@@ -1760,6 +1761,7 @@ function wrapFile(filename, content, promptLabel) {
 // import here for enrich()'s internal use; everything else imports
 // from temporal-format.js directly.
 import { formatTemporalContext } from './src/schedule/temporal-format.js';
+import { nextContactEnabled, readContactSinceMs, capNextContact, saidIdsOf } from './src/schedule/next-contact.js';
 import { buildStewardshipBlock } from './src/schedule/stewardship.js';
 import { nextProjectionCue, gatherProjectionCandidates } from './src/gcal/gcal-projection.js';
 import { nextTrackerCue } from './src/tracker/tracker-cues.js';
@@ -1866,6 +1868,11 @@ function identitySection(files, order) {
  *   staticOnly — fetch only the identity layer (persona), skipping
  *                memory / graph / temporal. Used by the handoff
  *                summariser so its note is in voice without the bloat.
+ *   wardSpeaking — my human is the one talking this turn (not a listed
+ *                web speaker, the Claude Code bridge or a villager). With
+ *                liveTurn in my human's own room it lets my "next time we
+ *                talk" intentions come back (D2 step 1). Off by default so a
+ *                caller that doesn't know never surfaces or closes them.
  *   lastUserMessageAt — ISO-8601 timestamp of the most recent user
  *                message BEFORE this turn. Used for idle-mode detection
  *                (M8): if the user has been quiet longer than
@@ -1881,7 +1888,7 @@ function identitySection(files, order) {
  * @param {string} userMessage
  * @returns {Promise<{ static: string, dynamic: string, surfacedBookmarks: any[] }>}
  */
-export async function enrich(userMessage, { liveTurn = false, staticOnly = false, lastUserMessageAt = null, audience = WARD_PRIVATE, audiences = null, topicGrants = null, recentKey = null, recentEnabled = false } = {}) {
+export async function enrich(userMessage, { liveTurn = false, staticOnly = false, lastUserMessageAt = null, audience = WARD_PRIVATE, audiences = null, topicGrants = null, recentKey = null, recentEnabled = false, wardSpeaking = false } = {}) {
   const EMPTY = { static: '', dynamic: '', surfacedBookmarks: [], surfacedTasks: [] };
   await startThalamus();
   if (!mcpClient && !unruhClient) return EMPTY;
@@ -1974,7 +1981,17 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       console.error('[thalamus] idle-mode check failed (defaulting to non-idle):', err?.message ?? err);
     }
     if (isIdle) console.log(`[thalamus] idle mode active (last user msg: ${lastUserMessageAt})`);
-    const unruhArgs = { now: nowTs, ...(isIdle ? { mode: 'idle' } : {}) };
+    // Next-contact intentions (D2 step 1): only on a live turn in my human's own
+    // room with my human speaking. Then Unruh gets when this contact started,
+    // closes the 'said' ones an earlier turn showed, and lists what's waiting.
+    // Anywhere else no contact is passed, so nothing is listed or closed.
+    const nextContactOn = liveTurn && !staticOnly && !gated && wardSpeaking && nextContactEnabled();
+    let contactSince = null;
+    if (nextContactOn) {
+      const sinceMs = await readContactSinceMs();
+      if (Number.isFinite(sinceMs)) contactSince = wardLocalNowISO(wardTimeZoneSetting(), sinceMs);
+    }
+    const unruhArgs = { now: nowTs, ...(isIdle ? { mode: 'idle' } : {}), ...(contactSince ? { contact_since: contactSince } : {}) };
     const unruhPromise = (unruhClient && !staticOnly && doTemporal)
       ? Promise.race([
           unruhClient.callTool({ name: 'temporal_context', arguments: unruhArgs }),
@@ -2198,6 +2215,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
     // even when temporalLines string assembly fails.
     let temporalPayload = null;
     let temporalLines = '';
+    let shownNextContact = [];      // next-contact intentions this turn renders (D2 step 1)
     let needAnchorsForOffer = [];   // §5.4: need anchors, hoisted for the offer-a-tracker cue
     try {
       temporalPayload = parseToolText(temporalResult, null);
@@ -2250,6 +2268,17 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       // surfaced on a gated (villager) turn. The ward-facing rounds view is
       // separately visibility-controlled; a villager sees nothing of them.
       if (gated && temporalPayload) temporalPayload.intentions_due = [];
+      // Next-contact items: never on a gated turn (belt and braces: Unruh only
+      // lists them when a contact was passed). Capped here, so the 'said' ones
+      // marked below are exactly the ones this turn shows.
+      if (temporalPayload) {
+        const { shown, more } = (gated || !contactSince)
+          ? { shown: [], more: 0 }
+          : capNextContact(temporalPayload.intentions_next_contact);
+        temporalPayload.intentions_next_contact = shown;
+        temporalPayload.intentions_next_contact_more = more;
+        shownNextContact = shown;
+      }
       temporalLines = formatTemporalContext(temporalPayload);
     } catch (err) {
       console.error('[thalamus] temporal assembly failed (defaulting to empty):', err?.message ?? err);
@@ -2266,6 +2295,19 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
         name: 'session_mark_handoff_consumed',
         arguments: { id: handoffId },
       }).catch(err => console.error('[thalamus] mark handoff consumed failed:', err?.message ?? err));
+    }
+
+    // A 'said' next-contact intention closes by being shown: mark the ones this
+    // turn rendered, and Unruh closes them as done at the next contact lookup
+    // (the deferred-tell rule — saying it was the whole action, so it never
+    // waits on me remembering a bookkeeping call). Same live-turn posture as
+    // the handoff above; fire-and-forget, a failure just shows it once more.
+    const saidShown = saidIdsOf(shownNextContact);
+    if (nextContactOn && saidShown.length && unruhClient && temporalLines) {
+      unruhClient.callTool({
+        name: 'intention_mark_surfaced',
+        arguments: { ids: saidShown },
+      }).catch(err => console.error('[thalamus] marking shown next-contact intentions failed:', err?.message ?? err));
     }
 
     // ── Standing-value → Phylactery bridge (M7) ───────────────────────────

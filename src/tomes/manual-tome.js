@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 30;
+export const MANUAL_TOME_VERSION = 31;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -179,6 +179,11 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['promise', 'promised', 'promises', 'follow-up', 'follow up', 'caught from chat', 'keep my word'],
     `[Manual: Promises from chat] When I tell my human (or Claude Code on the bridge) that I'll do something later, like "tonight" or "tomorrow", the app keeps it as an intention for me. The time is worked out from when I said it, so a "tonight" stays that night, and noticing brings it back when it's due. These show as [caught from chat] in my intention list. If plans change I drop it, or set a new intention for the right time and drop the old one. If the app only picked a promise up after its time had passed, it's due straight away and the note says when it was caught. My human can turn this off in Settings ("Keep the promises my Familiar makes in chat").`,
     { comment: 'Promises from chat' },
+  );
+  add(
+    ['next time we talk', 'next contact', 'on_next_contact', 'set aside', 'when my human is back'],
+    `[Manual: Next time we talk] An intention I set for "the next time we talk" comes back on its own. When my human writes after at least half an hour of quiet, that's a new contact, and the ones I set before it show under [Next time we talk], oldest first, five at a time. One I set during a conversation waits for the next one. A "say" one (closes: said) is done once it's been in front of me, so I say it in that turn. A "do" one stays there until I've actually done it and marked it (intention_done), or let it go (intention_drop). They only show in my human's own room while they're the one writing: never in a group room, with a villager, or on the Claude Code bridge.`,
+    { comment: 'Next time we talk' },
   );
 
   add(

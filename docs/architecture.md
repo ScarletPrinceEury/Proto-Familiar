@@ -1304,7 +1304,15 @@ for the triage loop's pending-contact deferral.
 **`last-activity.js`** — single timestamp in `tomes/.last-activity.json`
 stamped from the chat path; consumed by the silence-triage loop.
 Discord ward messages stamp it too — the Familiar's sense of "my human
-was just here" follows the human, not a particular window.
+was just here" follows the human, not a particular window. **Contacts
+(0.14.129, D2 step 1):** the file also carries `contactStartedAt`. A message
+after at least `CONTACT_GAP_MS` (30 min, the chat path's idle line) of quiet
+starts a contact, which runs until the next such gap (`contactStartFor`).
+`contactSinceFor` gives a live turn the current contact's start, and gives the
+same answer whether or not this message's own stamp (fire-and-forget on
+Discord) has landed. Only my human's own messages are stamped, so only they
+start a contact. `lastUserMessageAt` is unchanged, so triage reads what it
+always read.
 
 **Intentions (Initiative Pass 3)** — a first-class "my intention" object the
 Familiar writes for its future self: the substrate for planning, follow-through,
@@ -1338,6 +1346,31 @@ the `intention_set` prefix and mis-routes tool selection). Budget caps enforced 
 a cap hit tells the Familiar to prune, never a silent drop. Due intentions
 surface in `[Temporal Context]` via `temporal_context` (a payoff turn riding the
 existing per-turn call; stripped on gated villager turns — private cognition).
+**Next-contact intentions come back (0.14.129, D2 step 1,
+`src/schedule/next-contact.js`):** `intentions_due` skips `on_next_contact` by
+design (noticing reads it, and its wake conditions stay as they were), so those
+intentions used to have no way back. Now:
+- `enrich()` passes `contact_since` to `temporal_context`, but only on a live
+  turn in my human's own room where my human is speaking (`wardSpeaking`:
+  `/api/chat` passes `!otherSpeaker`, Discord passes `decision.isWard`; off by
+  default).
+- Unruh first closes the `said` items an earlier turn showed
+  (`close_said_shown`), then returns `intentions_next_contact`: the ones set
+  before this contact started, never fired, and not yet shown if `said`
+  (`next_contact_due`, oldest first).
+- `enrich()` caps the list (`NEXT_CONTACT_CAP` = 5, the rest as "+N more") and
+  renders a `[Next time we talk]` block, each item tagged `say` or `do`. It then
+  marks the `said` items it actually showed (`intention_mark_surfaced`,
+  fire-and-forget, like the handoff).
+- Each intention carries `closes` (migration `0010`, default `done`).
+  - `said`: the whole action is saying it, so being shown for a turn closes it
+    in code, without waiting on a bookkeeping call (the deferred-tell rule).
+  - `done`: needs a real act, so it stays until it's marked done or dropped.
+- Intentions set during a contact wait for the next one.
+- Off-switch: `PROTO_FAMILIAR_NEXT_CONTACT_DISABLED=1` (no contact passed, so
+  nothing is listed or closed).
+- Pondering's tells still live in their own store (the Ponderings tome); folding
+  them in is D2 step 2.
 Reflection can also END in commitments: the pondering output schema gains
 `intentions[]` (≤3/tick, `source:'reflection'`, routed via `setIntention`).
 **The Familiar's rounds** is a ward-facing read-only view (`GET /api/rounds`, routine

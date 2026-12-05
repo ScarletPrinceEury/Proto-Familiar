@@ -1,0 +1,70 @@
+/**
+ * Next-contact intentions come back (D2 step 1, docs/known-issues-fix-plans.md).
+ *
+ * An intention with an 'on_next_contact' trigger used to have no way back into
+ * a conversation: Unruh's intentions_due skips that trigger, and nothing else
+ * listed it, so I only saw one by opening my own list. Now, on a live turn in
+ * my human's own room where they're the one speaking, enrich() asks Unruh's
+ * temporal_context for the ones set before the current contact started and
+ * shows them in a [Next time we talk] block. This module holds the small
+ * pieces enrich() uses:
+ *
+ *   - when the current contact started (code works it out from my human's
+ *     activity clock, never the model),
+ *   - how many items a turn shows (the rest wait behind "+N more"),
+ *   - which of the shown items are 'said' (Unruh closes those after this turn;
+ *     a 'done' one stays until I mark it).
+ *
+ * Off-switch: PROTO_FAMILIAR_NEXT_CONTACT_DISABLED=1. Then no contact is passed,
+ * Unruh lists nothing and closes nothing, and the block never renders.
+ */
+
+import { getLastUserActivity, contactSinceFor } from '../sessions/last-activity.js';
+
+// How many next-contact items one turn shows, oldest first. A homecoming used
+// to get the whole queue at once (fifteen and more); five keeps the turn about
+// my human, and the rest come up on later turns as these close.
+export const NEXT_CONTACT_CAP = 5;
+
+export function nextContactEnabled(env = process.env) {
+  return env.PROTO_FAMILIAR_NEXT_CONTACT_DISABLED !== '1';
+}
+
+let _contactSinceOverride = null;
+
+/** Tests only: fix the contact start (ms, null) or pass a function of nowMs. */
+export function __setContactSinceForTest(value) {
+  _contactSinceOverride = value === undefined ? null : { value };
+}
+
+/**
+ * When the current contact started, in epoch ms, or null when it can't be
+ * known (an activity record from before contacts were tracked, mid-way through
+ * a conversation). Never throws: a failed read means no contact this turn.
+ */
+export async function readContactSinceMs({ nowMs = Date.now(), getActivity = getLastUserActivity } = {}) {
+  if (_contactSinceOverride) {
+    const v = _contactSinceOverride.value;
+    return typeof v === 'function' ? v(nowMs) : v;
+  }
+  try {
+    return contactSinceFor(await getActivity(), nowMs);
+  } catch (err) {
+    console.error('[next-contact] reading the activity clock failed (no contact this turn):', err?.message ?? err);
+    return null;
+  }
+}
+
+/**
+ * Split Unruh's list (already oldest first) into what this turn shows and how
+ * many wait. Pure.
+ */
+export function capNextContact(items, cap = NEXT_CONTACT_CAP) {
+  const list = Array.isArray(items) ? items.filter(i => i && i.id && i.what) : [];
+  return { shown: list.slice(0, cap), more: Math.max(0, list.length - cap) };
+}
+
+/** The ids of shown items that close by being said. Pure. */
+export function saidIdsOf(shown) {
+  return (Array.isArray(shown) ? shown : []).filter(i => i?.closes === 'said').map(i => i.id);
+}

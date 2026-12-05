@@ -641,7 +641,7 @@ async function chatTurn(req, res, rec, priorTurn) {
   const hippoOn = (readSettingsSync()?.hippocampusEnabled !== false) && process.env.PROTO_FAMILIAR_HIPPOCAMPUS_DISABLED !== '1';
   const webRecentKey = sessionInfo?.sessionId ? `web:${sessionInfo.sessionId}` : 'web';
   const enriched =
-      enrichMode === 'full'   ? await enrich(userText, { liveTurn: true, lastUserMessageAt: lastUserMessageAt ?? null, audience: audienceGrants, audiences: audienceVisible, topicGrants: audienceTopics, recentKey: webRecentKey, recentEnabled: hippoOn })
+      enrichMode === 'full'   ? await enrich(userText, { liveTurn: true, lastUserMessageAt: lastUserMessageAt ?? null, audience: audienceGrants, audiences: audienceVisible, topicGrants: audienceTopics, recentKey: webRecentKey, recentEnabled: hippoOn, wardSpeaking: !otherSpeaker })
     : enrichMode === 'static' ? await enrich(userText, { staticOnly: true })
     : { static: '', dynamic: '', surfacedBookmarks: [], surfacedTasks: [] };
 

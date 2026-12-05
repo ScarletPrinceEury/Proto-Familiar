@@ -2865,7 +2865,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // Hippocampus (Stage 3): pass THIS location as the exclude-key (its own recent
   // lines are already in the live history) + the enable gate (settings + env).
   const hippoOn = settings?.hippocampusEnabled !== false && process.env.PROTO_FAMILIAR_HIPPOCAMPUS_DISABLED !== '1';
-  const enriched = await enrich(content, { audience: audienceGrants, audiences: audienceVisible, topicGrants: audienceTopics, liveTurn: decision.isWard, recentKey: decision.locationKey, recentEnabled: hippoOn })
+  const enriched = await enrich(content, { audience: audienceGrants, audiences: audienceVisible, topicGrants: audienceTopics, liveTurn: decision.isWard, recentKey: decision.locationKey, recentEnabled: hippoOn, wardSpeaking: decision.isWard })
     .catch(err => {
       console.error('[discord] enrich failed (degrading to bare turn):', err?.message ?? err);
       return { static: '', dynamic: '' };

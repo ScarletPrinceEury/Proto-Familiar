@@ -25,7 +25,7 @@ CLAUDE.md reserves for the ward.
 | B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) | built 0.14.106; item 7 watched |
 | C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) | C1 built 0.14.110; C2 built 0.14.122 |
 | A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no | A1–A4 built 0.14.112–0.14.116; A5 built 0.14.117–0.14.118 |
-| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 planned, awaiting the ward |
+| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 step 1 built 0.14.129, steps 2–5 await the ward |
 
 They were built in the suggested order: B, C1, A, D1, C2. B came first because
 pass 1 found a bug that affected every Discord turn that used tools (see B.1).
@@ -1059,6 +1059,17 @@ the ward can see) and a version bump.
    - Plus the `RETIRED_LIMITS` entry.
    - No sign-off needed: this is display plus closing rules in chat, not when
      the Familiar acts on safety.
+   - **Built (0.14.129),** with the proposed defaults (a 30-minute contact
+     line, a cap of five, existing rows `done`).
+     - The next-contact query is its own Unruh function (`next_contact_due`),
+       not part of `intentions_due`, so noticing, which reads `intentions_due`,
+       is untouched.
+     - `enrich()` gained `wardSpeaking`, off by default, so the bridge and
+       listed web speakers never surface or close anything.
+     - Off-switch: `PROTO_FAMILIAR_NEXT_CONTACT_DISABLED=1`.
+     - Tests: `tests/next-contact.test.mjs` (a pipeline test through the real
+       `enrich()`) and `unruh/tests/test_intention_next_contact.py`, each
+       watched failing with its guard removed.
 2. **One store for next-time tells (adjustment 4).** **Ward sign-off**, for
    noticing's aging input.
 3. **Quiet moments see the queue (adjustment 5).** **Ward sign-off**
