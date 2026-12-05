@@ -67,7 +67,7 @@ import { startPageWatchLoop, stopPageWatchLoop, isRunning as pageWatchRunning } 
 import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page-watch.js';
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
 import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
-import { pendingTellsFrom } from './src/schedule/next-contact.js';
+import { pendingTellsFrom, nextContactQueueFrom } from './src/schedule/next-contact.js';
 import { consolidatePonderings, consolidateYearlyPonderings, restorePonderingConsolidation } from './src/pondering/pondering-consolidate.js';
 import { createHolisticBackup, extractBackup, layDownFileStores } from './src/backup/holistic-backup.js';
 import { startPonderingLoop, stopPonderingLoop, isRunning as ponderingRunning, clampChance } from './src/pondering/pondering-loop.js';
@@ -7908,11 +7908,15 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
   const oldestAtMs = openEvents.length ? Math.min(...openEvents.map(e => e.atMs)) : null;
   const spanText = oldestAtMs != null ? plainInterval(oldestAtMs, nowMs) : '';
 
-  const [{ static: identity }, lastAct, recentMemories] = await Promise.all([
+  const [{ static: identity }, lastAct, recentMemories, heldIntents] = await Promise.all([
     enrich('', { staticOnly: true }).catch(() => ({ static: '' })),
     getLastUserActivity().catch(() => null),
     getRecentMemoryLines({ days: 2, limit: 8, now: nowMs }).catch(() => ''),
+    // What's waiting for the next time we talk (D2 step 3): context for this
+    // look, so I don't set a duplicate of something already queued.
+    listIntentions({ limit: 200 }).catch(() => ({ intentions: [] })),
   ]);
+  const nextContactQueue = nextContactQueueFrom(heldIntents?.intentions);
   // Recent conversation: when there's an open outcome, read back to the OLDEST
   // open event (capped) rather than a fixed 6-turn tail — so my human's answer,
   // even said hours ago and buried under later chatter, is actually in front of
@@ -7949,6 +7953,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     recentConversation,
     recentMemories,
     careFacts,
+    nextContactQueue,
   }), s);
   // Role (ward decision): the Familiar's own reflection rides as SYSTEM, next to
   // identity — never a `user` turn, which framed it as being operated. A bare,

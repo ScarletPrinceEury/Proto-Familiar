@@ -25,7 +25,7 @@ CLAUDE.md reserves for the ward.
 | B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) | built 0.14.106; item 7 watched |
 | C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) | C1 built 0.14.110; C2 built 0.14.122 |
 | A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no | A1–A4 built 0.14.112–0.14.116; A5 built 0.14.117–0.14.118 |
-| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 steps 1–2 built 0.14.129–0.14.130; steps 3–5 in progress |
+| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 steps 1–3 built 0.14.129–0.14.131; steps 4–5 in progress |
 
 They were built in the suggested order: B, C1, A, D1, C2. B came first because
 pass 1 found a bug that affected every Discord turn that used tools (see B.1).
@@ -1087,6 +1087,17 @@ the ward can see) and a version bump.
        each watched failing.
 3. **Quiet moments see the queue (adjustment 5).** **Ward sign-off**
    (noticing brief).
+   - **Built (0.14.131, ward sign-off 2026-12-05).**
+     - `noticingDeliberate` passes the open next-contact intentions
+       (`nextContactQueueFrom`: oldest five plus the total) to
+       `buildNoticingPrompt`, which shows them as "Waiting for the next time we
+       talk", tagged say/do.
+     - Before setting a new one, the brief has me check it isn't already there;
+       two that say the same thing become one, and a stale one is let go.
+     - Context only: no new wake condition, and "nothing specific is flagged"
+       still shows when nothing else is.
+     - Tests: `tests/noticing-next-contact-queue.test.mjs`, watched failing with
+       the section removed.
 4. **Interests build up, and can become plans (adjustment 6).** Pondering
    only; no sign-off needed.
 5. **Own projects get free time (adjustment 7).** The description wording goes

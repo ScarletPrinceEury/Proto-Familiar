@@ -69,6 +69,23 @@ export function saidIdsOf(shown) {
   return (Array.isArray(shown) ? shown : []).filter(i => i?.closes === 'said').map(i => i.id);
 }
 
+/**
+ * The whole "next time we talk" queue, for a quiet moment to look over (D2
+ * step 3): every open on_next_contact intention not yet spent (a 'said' one
+ * already shown is spent), oldest first. Returns the first `cap` and the total.
+ * Pure; takes the list intention_list returns.
+ */
+export function nextContactQueueFrom(intentions, cap = NEXT_CONTACT_CAP) {
+  const open = (Array.isArray(intentions) ? intentions : [])
+    .filter(i => i && i.id && i.what
+      && (i.status ?? 'active') === 'active'
+      && i.trigger?.kind === 'on_next_contact'
+      && !i.last_fired_date
+      && !(i.closes === 'said' && i.surfaced_at))
+    .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+  return { items: open.slice(0, cap), total: open.length };
+}
+
 // Sources that write intentions in my quiet moments, outside a conversation.
 // A next-contact intention from one of these comes up the next time my human
 // writes; one set in chat waits for the next conversation. Mirror of
