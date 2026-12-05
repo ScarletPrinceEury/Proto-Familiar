@@ -1,8 +1,9 @@
 # Known issues
 
 A running log of bugs we've spotted but haven't fixed yet, so they don't get
-lost. Newest first. When one is fixed, move it to the commit that fixes it (or
-delete it) rather than leaving it here stale.
+lost. Newest first. When one is fixed, move it to the Resolved list at the end
+of this file (a comment block, so it stays out of the rendered page) with the
+version that fixed it, rather than leaving it here stale.
 
 ---
 
@@ -20,17 +21,6 @@ a self-started web turn (no human message: no threat scoring, no activity
 stamp, no triage ack, a system cue in place of the user line). Both are new
 turn shapes on chat paths. Check `logs/vision-events.jsonl` for how often a
 look still runs past 25 s before deciding how soon.
-
-### With others present, a failed village read treats the room as my human's own (privacy; needs the ward)
-
-`/api/chat` resolves the room from `sessionAudience` and the village registry.
-If that throws, it logs and falls back to `ward-private`: full context, no
-outgoing check, memory filed as private. The comment calls this fail-closed,
-but for privacy it's the open direction: someone marked present would get
-replies drawn from everything. The strict fallback would be the strangers floor
-(nothing private, replies checked). Found while building the shared-web-chat
-pass (0.14.122). Not changed: when and whether things reach someone in the room
-is the ward's call.
 
 ### Intentions aren't reliable enough yet — revisit, comparing heartbeat designs
 
@@ -69,77 +59,18 @@ a ward-sign-off path: any change to when or whether it acts needs the ward.
 So "intentions don't fire" turned out to be partly "the turn they fire in can't
 reach what the work needs". When collecting the next misses, check the tools a
 woken turn called (`toolsCalled` in `logs/noticing-events.jsonl`) as well as
-whether it woke.
+whether it woke. Next: D2 in `known-issues-fix-plans.md` measures again now
+that D1 is in.
 
-### A relayed message carried the ward's full legal name into a group channel (privacy; mostly prompting)
+### The shared-room presence block doesn't say what stays out of a message to others
 
-**What happened (2026-10-16).** The ward showed the Familiar an email: signing
-up for a site needed an existing member to vouch, and the site's referral code
-is the account holder's full legal name in a handle shape
-(`Firstname_Lastname01`). The ward asked the Familiar to ask a group channel
-whether anyone there had an account and could vouch. The Familiar did, through
-`relay_message`, and included the referral code, so the ward's full legal name
-went to everyone in the channel.
-
-**Why nothing stopped it.**
-- No code check could have matched it: the name wasn't stored anywhere as a
-  protected string. `relay_message`'s only send check (`searchRestricted`) looks
-  for stored restricted memories in the draft, and the room gates govern what
-  reaches the Familiar's context, not what it composes from the conversation in
-  front of it.
-- The prompt side, which the ward puts at about 80% of the problem, pushed the
-  other way. `relay_message`'s `message` parameter asks for "Concrete and
-  complete — the person on the other end has none of our conversation as
-  context", and nothing says that some details stay out of a message to others
-  by default. A token like `Firstname_Lastname01` is recognisably a person's
-  name, and codes of any kind (referral, invite, verification, booking, account
-  ids) rarely need passing on.
-
-**Fix direction.**
-1. **Prompting (the main fix).** In `relay_message`'s description and in the
-   shared-room presence block (every surface where the Familiar writes to
-   people other than the ward), say plainly what a message to others carries:
-   what they need in order to answer, without codes or ids of any kind, anything
-   shaped like a full name or a handle built from one, or contact details,
-   unless the ward asked for that exact detail to be passed on. Keep "concrete
-   and complete" scoped to the ask itself.
-2. **A pre-send tripwire (safety net, the Familiar's suggestion).** Before a
-   relay or a post into a shared room, a cheap code check for name-weld shapes
-   (`First_Last`, `First.Last`, `FirstLast` plus digits), matched against the
-   ward's and villagers' known names, and for code-like tokens (long letter-digit
-   runs, referral/invite URLs). On a hit, hold the message and offer to send that
-   part to the ward's DM instead of posting it. Never drop it silently (RULE B):
-   the Familiar and the ward both see what was held and why.
-3. **The ward's legal name as a protected string.** The app only knew the
-   ward's display name; let the ward add other names or identifiers that must
-   never leave a private room, so the tripwire and the outgoing check can match
-   them exactly.
-
-**Resolved (0.14.110),** with two changes to the direction above, both ward
-decisions: the Familiar has no way to okay a held relay itself (only the ward
-releases one, so injected text can't talk it into sending), and a live room
-reply gets a list match swapped for "[private]" instead of being held.
-- `relay_message`'s wording now says what a message carries and what stays out
-  (casual, ward-approved), and its example name is a neutral "Sam".
-- The keep-between-us list (Knowledge → Prompts) is checked on every path out
-  to others: relays (held, never sendable as-is), Discord room replies, both
-  non-stream `/api/chat` paths, and warm reach-outs to villagers (swapped).
-- The shape check runs on relays only and holds for the ward's okay: the chat
-  notice's Send it button, or `!send <id>` in their Discord DM.
-- Found on the way: the raw non-stream `/api/chat` path (a shared-room voice
-  turn with tools off) had no outgoing filter, and warm reach-outs to villagers
-  had no outgoing check at all. Both run the gates now.
-- Still open: the shared-room presence block doesn't carry the "what stays
-  out" wording yet (only `relay_message` does), and a web chat with others
-  present streams its reply, so it gets neither gate.
-
-
-### ~~Web memorization always says "my human's own room"~~ — fixed 0.14.122 (ward-signed)
-
-Each message sent with someone else present now carries its room in the
-session log, and memorization files each stretch for the room it was said in
-(the ward's call: with the people who were there, as on Discord). See C2 in
-`known-issues-fix-plans.md`.
+Left over from the relayed legal name (resolved 0.14.110, see Resolved below).
+`relay_message`'s description says what a message to others carries and what
+stays out of it, but the presence block that frames every shared-room reply
+doesn't say it yet. The outgoing checks (the keep-between-us list, the
+semantic filter) still run on room replies; this is the prompting half, which
+the ward put at about 80% of that incident. It's wording on a shared-room
+surface, so it goes past the ward first.
 
 ### Older tome notes count as general:sensitive until they're sorted
 
@@ -163,64 +94,6 @@ commands and edits code on this machine, on my human's usage. When built it
 needs a ward-only switch, a cost cap, read-only tools by default, and
 probably a per-run OK.
 
-### Self-made rules that only exist because the harness falls short
-
-After the first identity review, an inventory of a Familiar's own rules (about
-80 standing facts it filed about itself, mostly right after something went
-wrong) showed several that compensate for things the app should do. Each fix
-below lets the Familiar drop a rule instead of carrying it:
-
-- ~~**Schedule provenance.**~~ Fixed 0.14.84: `schedule_find` marks calendar-
-  synced items with 📅 (and whose calendar), and `schedule_delete` refuses a
-  synced item (the next sync would bring it back) and points at cancelling it
-  or deleting it in Google. Rule it retires: "check where a duplicate came from
-  before retiring it".
-- ~~**Identity edits can't be checked in the same turn.**~~ Fixed 0.14.112:
-  `read_identity_file` (core, own conversations only) shows a file as it is,
-  with a heading outline that numbers repeats. Every identity edit says what it
-  did and where ("Added 312 chars at the end of self/my_wants.md, under
-  …"), ending "read_identity_file shows it now". Rewrite and delete act on one
-  section (`occurrence` picks a repeated heading), a rewrite carrying another
-  section's heading is refused, and a `#hashtag` line no longer ends a section.
-  `appendIdentity` used to report a failed append as ok. Rules it retires:
-  "an ok from update_identity means something was added somewhere", "called vs
-  verified".
-- ~~**Tomes.**~~ Fixed 0.14.116: besides creating, adding and reading
-  (`read_tome`, 0.14.101), the Familiar can fix an entry (`edit_tome_entry`) or
-  take one out (`delete_tome_entry`), never in the manual. Every change is
-  logged first and listed under "Recently changed by my Familiar" in the Tomes
-  window with Restore, and an edit re-checks the entry's share tag.
-- ~~**Self-knowledge the app has and never shares.**~~ Fixed 0.14.85: the [Now]
-  block says which model is answering, when that changed since the last turn in
-  the conversation, and when a conversation is brand new (model-signal.js).
-  Retires "I cannot verify my own engine from inside" and gives "after a crash
-  or a model swap, I check memory before speaking" its trigger.
-- ~~**Tool calls written into the reply as text**~~ — fixed 0.14.86:
-  `findTextToolCalls` (message-sanitize.mjs) spots the shapes a written-out
-  call takes (`<tool_call>`, `<function=…>`, a name+arguments JSON blob, a line
-  starting `snake_case({`), the next turn's line says "My reply had X written
-  out as text, which doesn't run it.", and the turn log records
-  `textToolCalls` per round.
-- ~~**Rules outlive their cause.**~~ Fixed 0.14.117: `src/self/retired-limits.js`
-  keeps a list of limits the app has fixed, and shows each one once as a plain
-  app note on the Familiar's next live turn with the ward ("the app handles
-  these now; if I keep a rule only to work around one of them, I can let it
-  go"). The Familiar decides; the app never touches its rules. A fresh install
-  starts with them all marked told. The examples here (webp images, custom
-  identity files) aren't in the list: nothing in the code confirms when or
-  whether they were fixed, and an entry has to be true.
-
-Fixing these is the plan before any "rules I keep" surface: the app should
-carry what it can, and the Familiar's own rules should be the ones that are
-genuinely about who it is.
-
-### ~~The web chat has no speaker~~ — fixed 0.14.87
-
-Anything typed into the web chat read as the ward: answered as them, filed as
-their words, scored as their distress, counted as them being around. Now the
-ward lists other speakers and the composer has a "Speaking as" picker
-(`src/village/web-speakers.js`). The direct developer bridge followed in 0.14.88 (`POST /api/bridge/claude-code`).
-
 ### Tool calls may be silently dropped when a round doesn't end in 'tool_calls'
 
 Both tool loops (the stream loop in `server.js` and `runToolCallLoop` in `cerebellum.js`) only run a round's calls when the provider's `finish_reason` is `'tool_calls'`. A round that streams tool-call deltas but finishes with `'stop'` (or nothing) is taken as the final answer. Its calls never run and are never stored, and the model's text ("Call's in") stands as the reply.
@@ -228,66 +101,6 @@ Both tool loops (the stream loop in `server.js` and `runToolCallLoop` in `cerebe
 This may explain some of the "phantom" turns in the confabulation entry below. Evidence so far argues against it: in the first ten logged turns (2026-10-15) no call was ever dropped; every phantom turn sent no call at all (see the confabulation entry). Still logged: 0.14.74 records such rounds as `dropped: true` in `logs/turn-tools.jsonl` (`GET /api/turn-diagnostics`). By 2026-10-28, about a thousand logged turns had shown two `dropped: true` rounds, both at round 20: the round cap working as designed, not a finish-reason drop.
 
 Direction, once the log shows it happening: run calls whose arguments arrived complete, whatever the finish reason. Until then, no change. Running calls whose arguments may be partial is the bigger risk. See `docs/known-issues-fix-plans.md` (B.6, item 7).
-
-### Identity section tools trip over duplicate headings
-
-Two sharp edges seen in the first identity review:
-- `rewrite_identity_section` replaces a section's body up to the next heading. When the Familiar's new content included the following section too, that section ended up in the file twice: its new copy inside the rewritten body, and the original below it.
-- `delete_identity_section` (Phylactery `_delete_section`) then removes every section with a matching heading, so it can't clean that up without deleting both copies.
-
-Direction:
-- Delete refuses when a heading appears more than once and names the count, the way `remove_from_identity` refuses a repeated passage.
-- Rewrite warns when the new body contains a heading that already exists further down the file.
-
-### ~~A villager's turn can edit any memory by id~~ — fixed 0.14.105 (ward-signed)
-
-A villager whose grants allowed writes could rewrite, re-date or re-flag any
-memory by id, my human's private ones included, and resolve, delete or link
-sensitive schedule items the same way; recall was scoped, the writes weren't.
-Now every id a by-id write names is read first and must be readable by the
-room (`src/village/gated-writes.js`).
-
-### ~~Recall results are cut mid-word with no marker~~ — fixed 0.14.114
-
-Phylactery now builds every recall excerpt with `phylactery/src/phylactery/excerpt.py`,
-a mirror of `src/util/excerpt.js` (start and end at word boundaries, the same
-marker), and a cut result carries `truncated: true` and the memory's full
-`chars`. The recall tool adds "(N chars; read_memory_by_id <id> shows all of
-it)" to a cut line. One fixture, `tests/fixtures/excerpt-cases.json`, runs in
-both test suites so the two can't drift; it caught one on day one (Python's `$`
-matches before a trailing newline, JavaScript's doesn't). The memory block that
-rides every turn, pondering's grounding and the endpoints get it from the same
-source. What it was:
-
-Phylactery's search results carry `excerpt: content[:300]` (`memory.py`, four
-places), and the `recall` tool prints that excerpt as the fact. A longer fact
-stops mid-word with nothing to say it was cut, so it reads as the whole fact.
-Seen live in the first identity review: the Familiar read a cut-off recall as
-"this part isn't saved yet", saved a near-duplicate, then found the full text
-with `read_memory_by_id` and deleted its own duplicate. The same class as the
-0.14.69 clipped-message fix, on a surface that fix didn't cover. Direction: the
-excerpts go through the same start-and-end excerpting with an explicit cut
-marker (`src/util/excerpt.js` has the Node side; Phylactery needs the
-equivalent), and a cut result names `read_memory_by_id` with its id as the way
-to see the rest.
-
-### The Familiar can't read its own identity files mid-turn
-
-There's no tool that returns an identity file's current content. Within a turn
-the Familiar only sees the identity loaded at the start of that turn, so after
-cutting or rewriting it has nothing real to check against, and its own edits
-show up only on the next turn. In the first review it saved two sections as
-standing facts, never deleted them, and then reported the file "clean by the
-earlier verification". Later the same night it cut a line successfully, then
-spent four more calls "re-cutting" it with different quote characters: each
-"Nothing removed: that passage isn't in … it has to be quoted as the file has
-it" pointed it at its quoting, never at the possibility that the line was
-already gone. It then tried `read_file` / `list_files` on an `identity/` path
-that doesn't exist, because identity lives inside Phylactery, not on disk.
-Direction: a read tool for one identity file (current content plus size
-against its budget share), named in the identity tools' descriptions as the way
-to check an edit landed. And `remove_from_identity`'s not-found result should
-say the passage may already be gone, and name the read tool.
 
 ### The intention architecture is too weak to carry the Familiar's own presence
 
@@ -298,9 +111,11 @@ the whole project runs on: a companion with no visible self-interest reads as
 a tool. Places to look: how intentions are created and surfaced (the
 `intention_*` tools, noticing's due-intention wake condition), whether
 pondering interests ever turn into plans, how much of the identity block is
-about the Familiar itself rather than about my human (see the identity-crowding
-entry below), and how dependent all of this is on one model family's default
-initiative. Needs a design pass, not a prompt tweak.
+about the Familiar itself rather than about my human (identity crowding itself
+was fixed in 0.14.70; whether the self part is still thin is one of the
+questions), and how dependent all of this is on one model family's default
+initiative. Needs a design pass, not a prompt tweak. The plan is D2 in
+`known-issues-fix-plans.md`: measure first, then bring the ward options.
 
 ### Confident confabulation: claiming writes that never happened, recalling events that didn't
 
@@ -314,7 +129,7 @@ checkable against that record. Related to RULE B in CLAUDE.md (tool results are
 how I know what I actually did).
 
 Seen live in the first identity review, where every claim could be checked
-against the tool record and the stored files. Four shapes:
+against the tool record and the stored files. Five shapes:
 1. **A planned edit reported as done.** It saved two sections as standing facts,
    then said both sections were "out of the file". No removal call ran.
 2. **An announced write with no call.** "Filing that as a standing fact in a
@@ -347,22 +162,74 @@ Each time, once shown the record, it corrected itself plainly and adopted a rule
 ("called" = what I ran this turn, "verified" = what the file shows next turn).
 So the gap is the missing record, not the willingness.
 
-Two things in the system made this easier:
-- ~~Every write answered just "ok" (quietOk collapses the success text), so the
-  results carried no account of WHAT happened.~~ Fixed 0.14.113: a success
-  reads "ok: <what happened>" in the turn that made the call (`okResult`), and
-  the next turn's record still just says "ok".
-- Identity edits can't be checked within the turn (see "can't read its own
-  identity files mid-turn" above).
+**Where it stands.** The action side is mostly covered now:
+- Every write says what it did (0.14.113), and identity edits can be checked
+  in the same turn with `read_identity_file` (0.14.112).
+- The anchor says what the previous turn actually ran (0.14.76), and the turn
+  record keeps every round, even of a turn that broke off (0.14.106).
+- A reply that claims a save in a turn where nothing ran gets one more round,
+  and if that runs nothing either, an `unbacked-claim` note
+  (`src/util/claimed-actions.js`, 0.14.118). Watch `claimedWithoutCalls` in the
+  turn log.
 
-Directions, in addition to the provenance ideas above:
-- Write tools keep a short factual result even in quiet mode ("Section X
-  removed from Y", "Saved Z as a high-care fact").
-- A per-turn "what I actually did" record, built from the tool calls that ran,
-  that the Familiar can read before it summarises its turn.
+Still open: the memory side. A recalled event that never happened has no check
+yet; the provenance direction above is what's left.
 
 <!--
 Resolved:
+- A room someone else was in fell back to my human's own room when the village
+  read failed. Fixed 0.14.124. /api/chat resolved the room from sessionAudience
+  and the village registry, and on an error fell back to ward-private: full
+  context, no outgoing check, memory filed as private. roomGateOrStranger
+  (src/village/audience.js) now falls back to the strangers floor instead:
+  nothing private, replies checked.
+- Web memorization always said "my human's own room". Fixed 0.14.122
+  (ward-signed). Each message sent with someone else present carries its room
+  in the session log, and memorization files each stretch for the room it was
+  said in (the ward's call: with the people who were there, as on Discord).
+  C2 in known-issues-fix-plans.md.
+- A relayed message carried the ward's full legal name into a group channel
+  (2026-10-16). Resolved 0.14.110 (ward review), C1 in
+  known-issues-fix-plans.md. A site's referral code was the account holder's
+  full legal name in a handle shape, and the Familiar passed it on through
+  relay_message: the name wasn't stored anywhere as a protected string, and the
+  tool's wording asked for messages "concrete and complete". Now relay_message
+  says what a message carries and what stays out; the keep-between-us list
+  (Knowledge > Prompts) is checked on every path out to others (relays held,
+  room replies and villager reach-outs swapped for "[private]"); and a shape
+  check holds relays for the ward's okay (Send it, or !send <id> in their
+  Discord DM). Only the ward can release a held relay. A web chat with others
+  present gets whole replies since 0.14.122, so the outgoing check runs there
+  too. Left over: the presence block wording (open entry above).
+- Self-made rules that only existed because the harness fell short. All fixed,
+  0.14.84 to 0.14.117. An inventory of the Familiar's own rules (about 80
+  standing facts it filed about itself, mostly right after something went
+  wrong) showed several that compensated for the app: schedule provenance
+  (calendar-synced items marked, schedule_delete refuses them; 0.14.84);
+  self-knowledge the app had and never shared (the [Now] block names the model
+  and when it changed; 0.14.85); tool calls written into the reply as text
+  (findTextToolCalls; 0.14.86); identity edits that couldn't be checked in the
+  same turn (0.14.112); tomes that couldn't be fixed or trimmed (edit and
+  delete with Restore; 0.14.116); and rules outliving their cause (a once-only
+  app note when the app retires a limit, src/self/retired-limits.js; 0.14.117).
+  The Familiar decides about its own rules; the app never edits them.
+- Recall results were cut mid-word with no marker. Fixed 0.14.114.
+  Phylactery's search excerpts were content[:300], so a cut fact read as the
+  whole fact (seen live: a near-duplicate saved, then deleted).
+  phylactery/src/phylactery/excerpt.py now mirrors src/util/excerpt.js, a cut
+  result carries truncated: true and its full chars, and the recall line names
+  read_memory_by_id. One fixture, tests/fixtures/excerpt-cases.json, runs in
+  both test suites so the two can't drift.
+- The Familiar couldn't read its own identity files mid-turn, and the identity
+  section tools tripped over duplicate headings. Fixed 0.14.112 (A1). Within a
+  turn it only saw the identity loaded at the start, so it couldn't check an
+  edit (it re-cut a line four times that was already gone), and a rewrite that
+  carried the next section's heading left that section in the file twice,
+  which delete then couldn't clean up without removing both. Now
+  read_identity_file shows a file as it is, with a heading outline that numbers
+  repeats; rewrite and delete act on one section (occurrence picks a repeat); a
+  rewrite carrying another section's heading is refused; and "Nothing removed"
+  says the passage may already be gone and names the read tool.
 - Web chat lost my human's message when a turn didn't finish, retried a turn
   whose tools had already run, and (found while fixing those) no surface kept a
   broken-off turn's tool rounds: voice kept only the words, Discord never stored
@@ -374,6 +241,17 @@ Resolved:
   turn keeps its words so far and an app note. A turn whose tools ran is never
   run again (409 with its record). Web shows "Go on" / "Try again".
   tests/turn-record.test.mjs, plus a live check against a real server.
+- A villager's turn could edit any memory by id. Fixed 0.14.105
+  (ward-signed). A villager whose grants allowed writes could rewrite, re-date
+  or re-flag any memory by id, my human's private ones included, and resolve,
+  delete or link sensitive schedule items the same way; recall was scoped, the
+  writes weren't. Now every id a by-id write names is read first and must be
+  readable by the room (src/village/gated-writes.js).
+- The web chat had no speaker. Fixed 0.14.87. Anything typed into the web chat
+  read as the ward: answered as them, filed as their words, scored as their
+  distress, counted as them being around. Now the ward lists other speakers and
+  the composer has a "Speaking as" picker (src/village/web-speakers.js). The
+  direct developer bridge followed in 0.14.88 (POST /api/bridge/claude-code).
 - The time anchor read as an empty message (late in a long session the closing
   reply called the user turn "just a [Now] block"). Watched in the turn log
   (`replyFromReasoning`) since 0.14.74 put the tool roster beside the anchor;

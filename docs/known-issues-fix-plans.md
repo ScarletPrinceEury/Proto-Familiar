@@ -14,20 +14,21 @@ Steps 3 and 4 repeat until the plan holds up. Each section shows its passes,
 because several findings changed the plan. Sometimes the cause turned out to be
 somewhere other than where the issue entry put it.
 
-**Status:** B (the turn record) is built in 0.14.106. Item 7, dropped calls,
-stays a watch item: there's still no evidence of it. The rest is not built
-yet. Plans marked **ward sign-off** touch a path CLAUDE.md reserves for the
-ward.
+**Status:** everything here is built except D2, plus B's item 7 (dropped
+calls), which stays a watch item because there's still no evidence of it. D2
+is a measuring pass, not a build: answer its four questions from the logs, then
+bring the ward options. Plans marked **ward sign-off** touch a path CLAUDE.md
+reserves for the ward.
 
-| # | Cluster | Known-issue entries | Sign-off |
-|---|---------|---------------------|----------|
-| B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) |
-| C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) |
-| A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no |
-| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak | **ward sign-off** (noticing) |
+| # | Cluster | Known-issue entries | Sign-off | Status |
+|---|---------|---------------------|----------|--------|
+| B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) | built 0.14.106; item 7 watched |
+| C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) | C1 built 0.14.110; C2 built 0.14.122 |
+| A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no | A1–A4 built 0.14.112–0.14.116; A5 built 0.14.117–0.14.118 |
+| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak | **ward sign-off** (noticing) | D1 built 0.14.121; D2 open |
 
-Suggested order: B, C1, A, D1, C2. B comes first because pass 1 found a bug
-that affects every Discord turn that uses tools (see B.1).
+They were built in the suggested order: B, C1, A, D1, C2. B came first because
+pass 1 found a bug that affected every Discord turn that used tools (see B.1).
 
 Two entries need no plan. "Older tome notes count as general:sensitive" is
 working as designed. "The Familiar can't start a Claude Code session" is a
@@ -731,6 +732,15 @@ the people list (my human, villagers), the same list `save_to_tome` uses.
     sweeps last milestone were all noise (verification lesson #8).
   - Instead, after B ships, compare zero-call turns whose next-turn record
     disagrees with the reply, using the turn log.
+
+  **Built (0.14.118),** after live cases showed the shape (a whole turn of one
+  round with no calls, tools offered, a reply saying "Re-filed"). It isn't the
+  broad detector warned against above: `src/util/claimed-actions.js` is a
+  narrow first-person matcher that only runs when no tool ran this turn, the
+  round has no calls, tools were offered, and it isn't the closing round. A
+  match gets one more round with tools still on and a plain app note. If that
+  round runs nothing either, an `unbacked-claim` note is stored under the reply
+  and the turn log records `claimedWithoutCalls`.
 - **Rules outlive their cause.** `src/self/retired-limits.js` would be a short
   app-maintained list of limits the app has fixed. Each entry carries:
   - an id;
