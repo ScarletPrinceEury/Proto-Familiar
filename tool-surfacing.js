@@ -96,6 +96,10 @@ export const TOOL_MODULES = {
   // (like recall). Ward-only: it's absent from the villager allowlist, so a
   // villager can never read my private ponderings through it.
   read_pondering: 'core',
+  // My face (avatar piping): core, so it rides every ward turn and noticing
+  // turn while an avatar app is showing it (composeActiveTools gates it on
+  // that). Not on the villager allowlist.
+  set_mood: 'core',
 
   list_files: 'files', read_file: 'files', search_sessions: 'files',
 

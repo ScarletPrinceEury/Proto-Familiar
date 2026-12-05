@@ -323,6 +323,8 @@ const state = {
   // When noticing's own connection fails (down, out of allowance), try the chat
   // fallbacks in order (known-issues D1, ward-signed default ON).
   noticingFallbacksEnabled: true,
+  avatarEnabled: true,
+  avatarMoodHoldHours: 4,
   // Fuzzy-attribution re-sweep: a noticing wake condition that resurfaces
   // memories saved unsure who did what, for the Familiar to re-resolve. Rides
   // the noticing loop (only active when noticing is on). Default-ON; off via
@@ -640,6 +642,7 @@ const SERVER_SYNCED_KEYS = [
   'ponderingEnabled', 'ponderingIntervalScale', 'ponderThreadChance', 'followupsEnabled',
   'ponderWebEnabled', 'ponderWebRoundsPerTick', 'ponderWebReadsPerDay',
   'warmthEnabled', 'warmthQuietHoursStart', 'warmthQuietHoursEnd',
+  'avatarEnabled', 'avatarMoodHoldHours',
   'contactBaselinesEnabled', 'waitStreakEnabled', 'noticingEnabled', 'noticingFallbacksEnabled', 'noticingAttributionResweepEnabled', 'weatherEnabled', 'weatherUnit',
   'intentionStandingPerPhase', 'intentionOpenOneShots',
   'memorySweepEnabled', 'villagePresenceEnabled', 'villagerContextEnabled', 'sessionUnifyEnabled', 'uiShowAdvanced', 'organStatusBlock',
@@ -1302,6 +1305,8 @@ function loadPersisted() {
   if (typeof state.waitStreakEnabled !== 'boolean') state.waitStreakEnabled = true;
   if (typeof state.noticingEnabled !== 'boolean') state.noticingEnabled = true;
   if (typeof state.noticingFallbacksEnabled !== 'boolean') state.noticingFallbacksEnabled = true;
+  if (typeof state.avatarEnabled !== 'boolean') state.avatarEnabled = true;
+  if (!Number.isFinite(state.avatarMoodHoldHours) || state.avatarMoodHoldHours < 0.5 || state.avatarMoodHoldHours > 48) state.avatarMoodHoldHours = 4;
   if (typeof state.followupsEnabled !== 'boolean') state.followupsEnabled = true;
   if (typeof state.memorySweepEnabled !== 'boolean') state.memorySweepEnabled = true;
   if (typeof state.villagePresenceEnabled !== 'boolean') state.villagePresenceEnabled = true;
@@ -4612,6 +4617,9 @@ async function attemptStreamingOnce(conn, apiMessages, domArtifacts, userInput, 
         lastThalamus = parsed._thalamus;
         continue;
       }
+      // My Familiar's face changed as the reply started (avatar piping). The
+      // face itself lives in an avatar app, not on this page.
+      if (parsed._avatarMood) continue;
       // The turn before this one, as the server recorded it (this page never
       // got it whole). Folded in now; shown once this turn lands.
       if (parsed._priorTurnRecord) {
@@ -5148,6 +5156,11 @@ function readSettingsFromUI() {
   if ($('wait-streak-toggle')) state.waitStreakEnabled = $('wait-streak-toggle').checked;
   if ($('noticing-toggle')) state.noticingEnabled = $('noticing-toggle').checked;
   if ($('noticing-fallbacks-toggle')) state.noticingFallbacksEnabled = $('noticing-fallbacks-toggle').checked;
+  if ($('avatar-toggle')) state.avatarEnabled = $('avatar-toggle').checked;
+  if ($('avatar-hold-hours')) {
+    const h = parseFloat($('avatar-hold-hours').value);
+    state.avatarMoodHoldHours = Number.isFinite(h) && h >= 0.5 && h <= 48 ? h : 4;
+  }
   if ($('followups-toggle')) state.followupsEnabled = $('followups-toggle').checked;
   if ($('browse-toggle')) state.browseEnabled = $('browse-toggle').checked;
   if ($('page-watch-toggle')) state.pageWatchEnabled = $('page-watch-toggle').checked;
@@ -5376,6 +5389,8 @@ function writeSettingsToUI() {
   if ($('wait-streak-toggle')) setIfNotFocused($('wait-streak-toggle'), 'checked', state.waitStreakEnabled !== false);
   if ($('noticing-toggle'))    setIfNotFocused($('noticing-toggle'),    'checked', state.noticingEnabled !== false);
   if ($('noticing-fallbacks-toggle')) setIfNotFocused($('noticing-fallbacks-toggle'), 'checked', state.noticingFallbacksEnabled !== false);
+  if ($('avatar-toggle')) setIfNotFocused($('avatar-toggle'), 'checked', state.avatarEnabled !== false);
+  if ($('avatar-hold-hours')) setIfNotFocused($('avatar-hold-hours'), 'value', state.avatarMoodHoldHours ?? 4);
   if ($('followups-toggle'))   setIfNotFocused($('followups-toggle'),   'checked', state.followupsEnabled !== false);
   if ($('browse-toggle'))      setIfNotFocused($('browse-toggle'),      'checked', state.browseEnabled === true);
   if ($('page-watch-toggle'))  setIfNotFocused($('page-watch-toggle'),  'checked', state.pageWatchEnabled !== false);
@@ -6892,6 +6907,7 @@ function init() {
     'pondering-toggle', 'pondering-scale', 'pondering-thread-chance', 'ponder-web-toggle', 'ponder-web-reads',
     'ponder-consolidation-toggle',
     'warmth-toggle', 'warmth-quiet-start', 'warmth-quiet-end',
+    'avatar-toggle', 'avatar-hold-hours',
     'baselines-toggle', 'wait-streak-toggle', 'noticing-toggle', 'noticing-fallbacks-toggle', 'followups-toggle', 'browse-toggle', 'page-watch-toggle',
     'browse-site-mode', 'browse-site-list', 'browse-confirm-domains', 'browse-confirm-mode',
     'organ-status-block',

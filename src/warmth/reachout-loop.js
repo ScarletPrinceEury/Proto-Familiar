@@ -190,7 +190,7 @@ export async function runOneReachoutTick({
   // nothing (the model repeats ids, it never mints them).
   const offered = new Set((Array.isArray(pendingTells) ? pendingTells : []).map(t => t?.id).filter(Boolean));
   const tell = (decision.tellId && offered.has(decision.tellId)) ? { id: decision.tellId } : null;
-  const res = await deliverWardKnock({ message: decision.message, tell, about: decision.about, why: decision.why, source: decision.source ?? null }).catch(err => ({ ok: false, error: err?.message }));
+  const res = await deliverWardKnock({ message: decision.message, tell, about: decision.about, why: decision.why, source: decision.source ?? null, mood: decision.mood ?? null }).catch(err => ({ ok: false, error: err?.message }));
   return {
     acted:  !!res?.ok && !res?.deduped,
     reason: !res?.ok ? 'delivery_failed' : (res?.deduped ? 'rate_limited' : 'reached_ward'),

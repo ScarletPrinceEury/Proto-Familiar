@@ -33,6 +33,7 @@ import { readSettingsSync, primaryConnectionFrom, connectionForFeature, getRecen
 import { buildTimeAnchorBlock, relativeTime } from '../../relative-time.js';
 import { substituteMacros } from '../../macros.js';
 import { stripLlmTimestamps } from '../../message-sanitize.mjs';
+import { takeMoodTag } from '../avatar/mood-tag.js';
 import { buildWaitStreakLine } from '../safety/wait-streak.js';
 import { getContactBaseline, buildRhythmLine } from '../safety/contact-baselines.js';
 import { readWeatherNowLine } from '../weather/weather-mirror.js';
@@ -132,7 +133,10 @@ export function parseReachoutDecision(raw) {
   const nextCheckInMs = Number.isFinite(parsed.nextCheckInMs) ? parsed.nextCheckInMs : null;
   if (parsed.action !== 'reach_out') return { action: 'wait', nextCheckInMs };
 
-  const message = typeof parsed.message === 'string' ? stripLlmTimestamps(parsed.message.trim()) : '';
+  // A [mood:…] tag on the knock is my face while it's shown, never part of the words.
+  const tagged = typeof parsed.message === 'string' ? takeMoodTag(stripLlmTimestamps(parsed.message.trim())) : { text: '', mood: null };
+  const message = tagged.text.trim();
+  const mood = tagged.mood;
   if (!message) return { action: 'wait', nextCheckInMs };
 
   if (parsed.target === 'villager') {
@@ -142,7 +146,7 @@ export function parseReachoutDecision(raw) {
   }
 
   // Default target is the ward.
-  const out = { action: 'reach_out', target: 'ward', message, nextCheckInMs };
+  const out = { action: 'reach_out', target: 'ward', message, nextCheckInMs, ...(mood ? { mood } : {}) };
   // What I'm bringing up and what prompted it. My human answers hours later,
   // and the message alone doesn't say WHICH occurrence I meant — so these ride
   // along and come back to me with the reply (reach-out-log.js).
