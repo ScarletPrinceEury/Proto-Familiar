@@ -40,8 +40,14 @@ mkdirSync(TOMES_DIR, { recursive: true });
 // re-judged. A kept fact stays private forever unless the ward opens it by hand.
 const REVIEWED_FILE = path.join(TOMES_DIR, '.content-regate-reviewed.json');
 // Facts opened by this pass, waiting for my human to see (and revert if they
-// want). Read by enrich() → the [DISCLOSURE NOTICE] block.
-const DISCLOSURE_FILE = path.join(TOMES_DIR, '.disclosure-notices.json');
+// want). Read by enrich() → the [Opened for sharing] line (takeDisclosureLine).
+let DISCLOSURE_FILE = path.join(TOMES_DIR, '.disclosure-notices.json');
+// Where my last turn with my human got to in that list, so the line can say
+// what's new since (ward + Familiar decision 2026-12-05: a list that never
+// flags what's new is one I learn to scroll past).
+let DISCLOSURE_SEEN_FILE = path.join(TOMES_DIR, '.disclosure-seen.json');
+/** Tests point the notice list (and its seen mark) at temp files. */
+export function __setDisclosureFileForTest(file) { DISCLOSURE_FILE = file; DISCLOSURE_SEEN_FILE = `${file}.seen`; }
 
 export const DEFAULT_BATCH_SIZE = 12;
 const MAX_CONTENT_CHARS = 500;   // keep the prompt bounded
@@ -84,6 +90,145 @@ export async function clearDisclosureNotice(id) {
   const next = list.filter(n => n.id !== id);
   if (next.length !== list.length) await writeDisclosureNotices(next);
   return { ok: true, remaining: next.length };
+}
+
+// ── Reviewing what was opened (ward decision 2026-12-05) ────────────
+// The notice used to list every opened fact on every turn with my human, as
+// a to-do I was also told never to lead with, so it never settled and grew
+// to dozens of entries. Now my human reviews the list in Knowledge → Opened
+// for sharing, and I read a count. These are shared by that screen and by my
+// acknowledge_disclosure / keep_memory_private tools.
+
+/** The day a notice is about, YYYY-MM-DD. Old notices stored the memory's
+ *  composite key (`2026-10-15_some-slug`) as their date. Pure. */
+export function noticeDay(n) {
+  for (const v of [n?.date, n?.openedAt]) {
+    const m = typeof v === 'string' && v.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+  }
+  return null;
+}
+
+/** A topic tag (or several, `a:x+b:y`) carries something sensitive. Pure. */
+export function isSensitiveTopic(topic) {
+  if (typeof topic !== 'string' || !topic.trim()) return true;   // untagged counts as sensitive
+  return topic.split('+').some(t => !t.trim().endsWith(':open'));
+}
+
+/** The notices for my human's review: sensitive first, then newest first. Pure. */
+export function disclosureReviewList(notices) {
+  const items = (Array.isArray(notices) ? notices : [])
+    .filter(n => n && typeof n.id === 'string')
+    .map(n => ({
+      id: n.id,
+      brief: typeof n.brief === 'string' ? n.brief : '',
+      topic: typeof n.topic === 'string' ? n.topic : 'general:sensitive',
+      sensitive: isSensitiveTopic(n.topic),
+      day: noticeDay(n),
+      openedAt: typeof n.openedAt === 'string' ? n.openedAt : null,
+    }));
+  const t = (x) => x.openedAt ?? x.day ?? '';
+  return items.sort((a, b) => (b.sensitive - a.sensitive) || t(b).localeCompare(t(a)));
+}
+
+/** Settle notices: my human saw them (or I told them). The facts stay opened.
+ *  One read and one write for the whole set, so marking dozens at once from the
+ *  review screen is a single change to the file. */
+export async function markDisclosuresFine(ids) {
+  const want = new Set((Array.isArray(ids) ? ids : [ids]).filter(id => typeof id === 'string' && id));
+  if (!want.size) return { cleared: 0, failed: 0 };
+  try {
+    const list = await readDisclosureNotices();
+    const next = list.filter(n => !want.has(n.id));
+    if (next.length !== list.length) await writeDisclosureNotices(next);
+    return { cleared: want.size, failed: 0, remaining: next.length };
+  } catch {
+    return { cleared: 0, failed: want.size };
+  }
+}
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const latestOpened = (notices) => notices.reduce((m, x) => (typeof x?.openedAt === 'string' && x.openedAt > m ? x.openedAt : m), '');
+
+/**
+ * The line I read on a turn with my human, in place of the whole list. A
+ * count, how many are sensitive, where my human reviews them, the tool that
+ * shows me the list, and, by name, anything opened since my last turn with
+ * them. '' when nothing is waiting. Pure.
+ */
+export function formatDisclosureLine(notices, { seenThrough = null } = {}) {
+  const list = disclosureReviewList(notices);
+  if (!list.length) return '';
+  const sensitive = list.filter(i => i.sensitive).length;
+  const fresh = seenThrough ? list.filter(i => i.openedAt && i.openedAt > seenThrough) : [];
+  const lines = [
+    `[Opened for sharing] I've opened ${plural(list.length, 'fact')} about my human to their sharing rules, `
+      + (sensitive ? `${sensitive} of them on sensitive topics.` : 'all everyday ones.')
+      + ' They can go through them in Knowledge → Opened for sharing, and list_opened_facts shows me the list.',
+  ];
+  if (fresh.length) {
+    lines.push(`New since my last turn with them (${fresh.length}):`);
+    for (const i of fresh.slice(0, 3)) lines.push(`- ${i.brief} [${i.topic}] [id: ${i.id}]`);
+    if (fresh.length > 3) lines.push(`- and ${plural(fresh.length - 3, 'more')}, in the list`);
+  }
+  return lines.join('\n');
+}
+
+/** The whole list, for my list_opened_facts tool: sensitive first, with ids. Pure. */
+export function formatOpenedFactsList(notices, { which = 'all' } = {}) {
+  const all = disclosureReviewList(notices);
+  const list = which === 'sensitive' ? all.filter(i => i.sensitive) : all;
+  if (!list.length) return which === 'sensitive' ? 'None of the facts I opened are on sensitive topics.' : "Nothing's waiting: I haven't opened anything my human hasn't gone through.";
+  const row = (i) => `- ${i.brief} [${i.topic}]${i.day ? ` (${i.day})` : ''} [id: ${i.id}]`;
+  const out = [`Facts about my human I've opened to their sharing rules (${list.length}${which === 'sensitive' ? ', sensitive only' : ''}):`];
+  const sens = list.filter(i => i.sensitive), every = list.filter(i => !i.sensitive);
+  if (sens.length) out.push('Sensitive topics:', ...sens.map(row));
+  if (every.length) out.push('Everyday:', ...every.map(row));
+  out.push('acknowledge_disclosure settles one (it stays open); keep_memory_private puts one back to just the two of us.');
+  return out.join('\n');
+}
+
+async function readSeenThrough() {
+  try {
+    const d = JSON.parse(await fsp.readFile(DISCLOSURE_SEEN_FILE, 'utf8'));
+    return typeof d?.seenThrough === 'string' ? d.seenThrough : null;
+  } catch { return null; }
+}
+
+async function writeSeenThrough(iso) {
+  const tmp = DISCLOSURE_SEEN_FILE + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify({ seenThrough: iso }), 'utf8');
+  await fsp.rename(tmp, DISCLOSURE_SEEN_FILE);
+}
+
+/**
+ * The line for this turn. On a live turn with my human (`markSeen`) it also
+ * moves the seen mark to the newest notice, so next turn's "new" is only what
+ * came after. With no mark yet (the first turn after the list became a line),
+ * everything counts as seen: I'd been reading the full list all along.
+ */
+export async function takeDisclosureLine({ markSeen = false } = {}) {
+  const notices = await readDisclosureNotices();
+  if (!notices.length) return '';
+  let seenThrough = await readSeenThrough();
+  const newest = latestOpened(notices);
+  if (!seenThrough) {
+    seenThrough = newest || null;
+    if (newest) await writeSeenThrough(newest).catch(() => {});
+  }
+  const text = formatDisclosureLine(notices, { seenThrough });
+  if (markSeen && newest && newest > (seenThrough ?? '')) await writeSeenThrough(newest).catch(() => {});
+  return text;
+}
+
+/** Put one opened fact back to strictly private and settle its notice. */
+export async function keepFactPrivate(id, { updateMemory, clear = clearDisclosureNotice } = {}) {
+  if (!id || typeof id !== 'string') return { ok: false, error: 'no memory id' };
+  if (typeof updateMemory !== 'function') return { ok: false, error: 'memory store unavailable' };
+  const r = await updateMemory({ id, audience: AUDIENCE_TAG_WARD_PRIVATE });
+  if (r?.ok === false) return { ok: false, error: r.error ?? 'update failed' };
+  await clear(id).catch(() => {});
+  return { ok: true };
 }
 
 // ── Selection (pure) ────────────────────────────────────────────────
@@ -242,7 +387,7 @@ export async function runOneRetagTick({
           id: c.id,
           brief: String(c.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
           topic: d.contentTag ?? c.content_tag ?? 'general:sensitive',
-          date: c.date ?? null,
+          date: noticeDay({ date: c.date }) ?? null,
           openedAt: now(),
         });
       } else {

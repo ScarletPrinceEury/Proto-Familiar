@@ -2865,27 +2865,21 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       }
     }
 
-    // ── Disclosure notice (ward-disclosure spec, Phase B — ward-visible + revert) ─
-    // When my re-tag pass opens one of my human's own previously-private facts to
-    // be governed by content rules, I tell them, in my own voice, so nothing gets
-    // opened behind their back and they can pull any of it back. Ward-private
-    // turns only; best-effort.
+    // ── Opened for sharing (ward-disclosure spec, Phase B — ward-visible + revert) ─
+    // When my re-tag pass opens one of my human's own previously-private facts
+    // to their sharing rules, they review it in Knowledge → Opened for sharing.
+    // Here I read one line: how many, how many sensitive, and by name what's
+    // new since my last turn with them; list_opened_facts shows me the rest.
+    // It used to be the whole list on every turn (87 entries, about 5k tokens),
+    // a to-do that never settled (ward + Familiar decision 2026-12-05).
+    // Ward-private turns only; best-effort.
     let disclosureBlock = '';
     if (!staticOnly && !gated) {
       try {
-        const { readDisclosureNotices } = await import('./src/memory/content-regate.js');
-        const notices = await readDisclosureNotices();
-        if (Array.isArray(notices) && notices.length > 0) {
-          const lines = [
-            `[DISCLOSURE NOTICE — reviewing my own private notes, I opened ${notices.length} fact(s) about my human so they're now governed by my content-sharing rules (only the people they've trusted with each topic could ever see them; the rest stays as it was). Nothing is forced — this is mine to raise in my own voice when a natural moment opens, and any of it reverts to strictly-private on their word. Never the thing I lead with.]`,
-            'Opened:',
-            ...notices.map((n, i) => `  ${i + 1}. ${n.brief ?? ''} [${n.topic ?? 'general:sensitive'}]${n.date ? ` (${n.date})` : ''}  [id: ${n.id}]`),
-            'When I have mentioned these (or judged they need no mention), I call acknowledge_disclosure with the id(s). If my human wants any kept strictly between us, I call keep_memory_private with the id.',
-          ];
-          disclosureBlock = lines.join('\n');
-        }
+        const { takeDisclosureLine } = await import('./src/memory/content-regate.js');
+        disclosureBlock = await takeDisclosureLine({ markSeen: liveTurn });
       } catch {
-        /* best-effort — no disclosure block on error */
+        /* best-effort — no line on error */
       }
     }
 

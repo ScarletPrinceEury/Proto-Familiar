@@ -87,7 +87,7 @@ export const TOOL_MODULES = {
   list_deferred_intents: 'acks', drop_deferred_intent: 'acks',
   memory_confirm_consent: 'acks', memory_drop_pending: 'acks',
   acknowledge_graduation: 'acks',
-  acknowledge_disclosure: 'acks', keep_memory_private: 'acks',
+  acknowledge_disclosure: 'acks', keep_memory_private: 'acks', list_opened_facts: 'acks',
   // My identity cleanup proposals (0.14.78) travel with their block, like the
   // graduation and consent notices.
   apply_cleanup_proposal: 'acks', dismiss_cleanup_proposal: 'acks', list_cleanup_proposals: 'acks',
@@ -230,7 +230,7 @@ const TRIGGERS = {
     // Familiar" rule). Generous by design: a false surface costs a few hundred
     // tokens once; a miss, one request_tools round.
     text: /\b(deferred intents?|pending (tells?|intents?)|my tells?\b|(identity )?clean-?up (proposals?|suggestions?)|things? I (meant|wanted) to (tell|say|bring up)|already (told|said|answered|covered) (that|it|you)|audit (my|the) (tells?|intents?|queue))\b/i,
-    blocks: ['[Deferred intents from my free time]', '[PENDING MEMORY CONSENT', '[GRADUATION NOTICE', '[Cleanup proposals for my identity'],
+    blocks: ['[Deferred intents from my free time]', '[PENDING MEMORY CONSENT', '[GRADUATION NOTICE', '[Cleanup proposals for my identity', '[Opened for sharing]'],
   },
   files: {
     // list/read my own folder + search my past sessions. The glance-back intent

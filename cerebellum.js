@@ -3076,11 +3076,11 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'acknowledge_disclosure',
-      description: "I call this once I've told my human (or judged no mention is needed) about the formerly-private facts I opened to my content-sharing rules — the items in the [DISCLOSURE NOTICE] block. It settles those notices so I don't keep re-raising them. The facts stay opened; this only marks that I've surfaced them.",
+      description: "I call this once I've told my human (or judged no mention is needed) about facts I opened to their sharing rules. It takes them off the [Opened for sharing] list my human reviews in Knowledge; the facts stay open. The ids come from that line's new items or from list_opened_facts.",
       parameters: {
         type: 'object',
         properties: {
-          ids: { type: 'array', items: { type: 'string' }, description: 'Disclosure notice ids (from the [DISCLOSURE NOTICE] block) I have now surfaced.' },
+          ids: { type: 'array', items: { type: 'string' }, description: 'Ids of opened facts I have now told my human about (from the [Opened for sharing] line or list_opened_facts).' },
         },
         required: ['ids'],
       },
@@ -3094,9 +3094,22 @@ export const BUILTIN_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          id: { type: 'string', description: 'The memory id to set back to strictly private (from the [DISCLOSURE NOTICE] block, or a recall/list result).' },
+          id: { type: 'string', description: 'The memory id to set back to strictly private (from the [Opened for sharing] line, list_opened_facts, or a recall/list result).' },
         },
         required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'list_opened_facts',
+      description: "I use this to see the facts about {{user}} I've opened to their sharing rules, sensitive ones first, each with its id. I reach for it when they ask what I've opened, or before I settle one with acknowledge_disclosure or keep_memory_private. They can go through the same list in Knowledge → Opened for sharing. Only when it's just the two of us.",
+      parameters: {
+        type: 'object',
+        properties: {
+          which: { type: 'string', enum: ['all', 'sensitive'], description: "'sensitive' for just the ones on sensitive topics; 'all' (the default) for everything." },
+        },
       },
     },
   },
@@ -3899,25 +3912,28 @@ export const TOOL_EXECUTORS = {
   acknowledge_disclosure: async ({ ids } = {}) => {
     const arr = Array.isArray(ids) ? ids : (ids ? [ids] : []);
     if (!arr.length) return 'ids must be a non-empty array of disclosure notice ids.';
-    const { clearDisclosureNotice } = await import('./src/memory/content-regate.js');
+    const { markDisclosuresFine } = await import('./src/memory/content-regate.js');
     // Count real outcomes — a swallowed disk failure used to report all N as
     // surfaced when some weren't cleared (RULE B: never claim work that didn't
     // run). Still never throws into the chat path.
-    let cleared = 0, failed = 0;
-    for (const id of arr) {
-      const ok = await clearDisclosureNotice(id).then(() => true).catch(() => false);
-      ok ? cleared++ : failed++;
-    }
+    const { cleared, failed } = await markDisclosuresFine(arr);
     if (failed) return okResult(`Marked ${cleared} disclosure notice(s) as surfaced; ${failed} couldn't be cleared (I'll keep showing those).`);
     return okResult(`Marked ${cleared} disclosure notice(s) as surfaced.`);
   },
 
+  list_opened_facts: async ({ which } = {}, ctx = {}) => {
+    if (ctx.wardPrivate === false) {
+      return "Someone else is here, so I'll leave {{user}}'s list of opened facts for when it's just us.";
+    }
+    const { readDisclosureNotices, formatOpenedFactsList } = await import('./src/memory/content-regate.js');
+    return formatOpenedFactsList(await readDisclosureNotices(), { which: which === 'sensitive' ? 'sensitive' : 'all' });
+  },
+
   keep_memory_private: async ({ id } = {}) => {
     if (!id || typeof id !== 'string') return 'I need the id of the memory to keep private.';
-    const r = await updateMemoryById({ id, audience: 'ward-private' });
-    if (r?.ok === false) return `I couldn't set that back to private: ${r.error ?? 'update failed'}.`;
-    const { clearDisclosureNotice } = await import('./src/memory/content-regate.js');
-    await clearDisclosureNotice(id).catch(() => {});
+    const { keepFactPrivate } = await import('./src/memory/content-regate.js');
+    const r = await keepFactPrivate(id, { updateMemory: updateMemoryById });
+    if (!r.ok) return `I couldn't set that back to private: ${r.error}.`;
     return okResult('Kept between us — I set that memory back to strictly private.');
   },
 

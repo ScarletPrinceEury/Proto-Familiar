@@ -6,6 +6,18 @@
 > shipped 0.9.30. Migration guardrails implemented as the ward directed:
 > conservative auto-open with ward-visible notice + per-fact revert (no
 > propose-and-approve gate). The prose below is the design of record.
+>
+> **Revised 0.14.138 (ward + Familiar decision, 2026-12-05):** the ward-visible
+> notice moved to where the ward can act on it. The old `[DISCLOSURE NOTICE]`
+> block listed every opened fact on every ward turn until the Familiar
+> acknowledged it, and it grew to 87 entries (about 5k tokens a turn). Now:
+> - the ward reviews the list in Knowledge → Opened for sharing (sensitive first,
+>   Keep private / Fine);
+> - the Familiar reads one `[Opened for sharing]` line (count, sensitive count,
+>   what's new since its last live turn by name) and pulls the list with
+>   `list_opened_facts`.
+>
+> Per-fact revert and the conservative open are unchanged.
 
 Instruction sheet for the implementing agent. Read `CLAUDE.md` in full first,
 especially the content-gating section and the ward-sign-off rules — **this is
