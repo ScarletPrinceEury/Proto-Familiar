@@ -738,18 +738,21 @@ async function chatTurn(req, res, rec, priorTurn) {
   let baseMessages = injectCorePrompts
     ? withCorePrompts(historyMessages, readSettingsSync() || {})
     : historyMessages;
-  // A shared web session's tome lore (0.14.90): the browser leaves it to the
-  // server, which alone knows the room's grants — gated by content for the room
-  // (room-lore.js), placed where the web chat's own lore sits.
+  // Tome lore is the server's on every web turn (cache-stable prompts, pass 1;
+  // shared sessions since 0.14.90): gated by content for the room (room-lore.js),
+  // stable entries in the system message, everything else in the per-turn
+  // section below. Sticky/cooldown timers are kept per conversation.
+  let lorePerTurn = '';
   if (serverLore === true && enrichMode !== 'none') {
     const lore = await loreForTurn({
       content: userText, messages: historyMessages, settings: readSettingsSync() || {},
       topicGrants: audienceTopics, audiences: audienceVisible, registry: audienceRegistry,
-      tomesDir: path.join(__dirname, 'tomes'),
+      tomesDir: path.join(__dirname, 'tomes'), timerKey: sessionInfo?.sessionId ?? null,
     });
     if (lore.count) {
       baseMessages = placeRoomLore(baseMessages, lore);
-      console.log(`[tomes] ${lore.count} lore entr${lore.count === 1 ? 'y' : 'ies'} for a shared web session${audienceTopics == null ? '' : ' (gated for the room)'}`);
+      lorePerTurn = lore.perTurn;
+      console.log(`[tomes] ${lore.count} lore entr${lore.count === 1 ? 'y' : 'ies'}${audienceTopics == null ? '' : ' (gated for the room)'}`);
     }
   }
 
@@ -771,7 +774,8 @@ async function chatTurn(req, res, rec, priorTurn) {
   // 2) Depth-inject the dynamic block as a separate system message
   //    N positions from the end. Computed AFTER the static prepend so
   //    the index counts the (possibly newly-created) system message.
-  const injection = injectDynamicAtDepth(enrichedMessages, enrichedResult.dynamic, depth);
+  //    This turn's lore that isn't stable rides in the same section.
+  const injection = injectDynamicAtDepth(enrichedMessages, [enrichedResult.dynamic, lorePerTurn].filter(Boolean).join('\n\n'), depth);
   enrichedMessages = injection.messages;
   const injectedAt = injection.injectedAt;
 

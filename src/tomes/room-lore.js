@@ -28,7 +28,8 @@
  * room (the same convention recall uses). Pure except loreForTurn's file read.
  */
 import { readAllTomes } from './tome-store.js';
-import { activateLore, foldLoreForPrompt } from './tome-lore.js';
+import { activateLore, foldLoreForPrompt, ageLoreTimers, settleLoreTimers, activatedEntriesOf } from './tome-lore.js';
+import { readLoreTimers, writeLoreTimers } from './lore-timers.js';
 import { resolveTomeMacros } from './tome-macros.js';
 import { memoryVisibleToVillager, topicVisibleToGrants } from '../memory/content-tags.js';
 import { AUDIENCE_TAG_WARD_OPEN } from '../village/audience.js';
@@ -95,12 +96,16 @@ export function tomesForRoom(tomes, { topicGrants = null, audiences = null, regi
  * the turn's text, fold into { lead, tail, atDepth } with live macros resolved.
  * Never throws; a bad tome degrades to no lore.
  */
-export async function loreForTurn({ content, messages = [], settings = {}, topicGrants = null, audiences = null, registry = null, tomesDir }) {
-  const none = { lead: '', tail: '', atDepth: '', count: 0 };
+export async function loreForTurn({ content, messages = [], settings = {}, topicGrants = null, audiences = null, registry = null, tomesDir, timerKey = null }) {
+  const none = { lead: '', tail: '', perTurn: '', count: 0 };
   try {
     const tomes = tomesForRoom(await readAllTomes(tomesDir), { topicGrants, audiences, registry, charName: settings?.charName });
     if (!tomes.length) return none;
     const priorTurns = messages.filter(m => m?.role === 'user' || m?.role === 'assistant');
+    // Sticky/cooldown timers for this conversation (lore-timers.js): one turn
+    // passes, this turn's activation scans against that, then they settle.
+    const before = timerKey ? await readLoreTimers(timerKey) : {};
+    const aged = ageLoreTimers(before);
     const activated = activateLore(tomes, content, {
       messages,
       opts: {
@@ -110,8 +115,16 @@ export async function loreForTurn({ content, messages = [], settings = {}, topic
         caseSensitive:     settings.tomeCaseSensitive,
         matchWholeWords:   settings.tomeMatchWholeWords,
       },
-      env: { turnCount: priorTurns.length, charName: settings.charName, generationMode: 'normal' },
+      env: {
+        turnCount: priorTurns.length, charName: settings.charName, generationMode: 'normal', timedEffects: aged,
+        // The profile text an entry can ask to be matched against (the web chat's parity).
+        characterProfile: settings.characterProfile, userProfile: settings.userProfile, systemPrompt: settings.systemPrompt,
+      },
     });
+    if (timerKey) {
+      const byUid = new Map(tomes.flatMap(t => Array.isArray(t.entries) ? t.entries : Object.values(t.entries ?? {})).map(e => [e?.uid, e]));
+      await writeLoreTimers(timerKey, settleLoreTimers({ before, aged, activatedEntries: activatedEntriesOf(activated), entryFor: (uid) => byUid.get(uid) }));
+    }
     const count = ['sys_top', 'before_char', 'after_char', 'sys_bottom', 'at_depth']
       .reduce((s, k) => s + (activated[k]?.length || 0), 0);
     return { ...foldLoreForPrompt(activated, (t) => resolveTomeMacros(t, settings)), count };
@@ -122,24 +135,17 @@ export async function loreForTurn({ content, messages = [], settings = {}, topic
 }
 
 /**
- * Put a turn's lore where the web chat's own lore sits: lead at the start of
- * the system message, tail at its end, at-depth just above the current
- * message (the Discord placement too). Used for a shared web session, where
- * the server does the lore because only it knows the room's grants. Pure.
+ * Put a turn's stable lore in the system message: lead at its start, tail at
+ * its end. The rest of the turn's lore (`perTurn`) goes to the per-turn
+ * section with the thalamus block, which the caller does. Pure.
  */
-export function placeRoomLore(messages, { lead = '', tail = '', atDepth = '' } = {}) {
+export function placeRoomLore(messages, { lead = '', tail = '' } = {}) {
   let out = Array.isArray(messages) ? [...messages] : [];
   const join = (parts) => parts.filter(Boolean).join('\n\n---\n\n');
   if (lead || tail) {
     const i = out.findIndex(m => m?.role === 'system' && typeof m.content === 'string');
     if (i >= 0) out[i] = { ...out[i], content: join([lead, out[i].content, tail]) };
     else out = [{ role: 'system', content: join([lead, tail]) }, ...out];
-  }
-  if (atDepth) {
-    let j = -1;
-    for (let k = out.length - 1; k >= 0; k--) if (out[k]?.role === 'user') { j = k; break; }
-    const lore = { role: 'system', content: atDepth };
-    out = j >= 0 ? [...out.slice(0, j), lore, ...out.slice(j)] : [...out, lore];
   }
   return out;
 }

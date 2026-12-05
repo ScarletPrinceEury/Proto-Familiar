@@ -194,10 +194,10 @@ test('pipeline: one pass tags real files, holds what names a person, and the roo
 
   const room = await loreForTurn({ content: 'how was the week', settings: {}, topicGrants: FRIENDS, tomesDir: dir });
   assert.equal(room.count, 1, 'a friend room gets only my own note');
-  assert.match(room.atDepth, /Sicilian/);
+  assert.match(room.perTurn, /Sicilian/);
   const close = await loreForTurn({ content: 'how was the week', settings: {}, topicGrants: { general: 'sensitive' }, tomesDir: dir });
   assert.equal(close.count, 4, 'a circle trusted with general:sensitive also gets the held, unsure and unsorted notes; never the private one');
-  assert.doesNotMatch(close.atDepth, /Opening theory/);
+  assert.doesNotMatch(close.perTurn, /Opening theory/);
 });
 
 test('pipeline: a note skipped three times is marked looked-at instead of asked about forever', async () => {

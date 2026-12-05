@@ -44,6 +44,7 @@ export const RETIRED_LIMITS = Object.freeze([
   { id: 'measure-image', version: '0.14.134', text: 'I can measure a picture\'s shape (measure_image): its edges, its colours, and a text grid of where it sits. Works even when I can\'t see pictures.' },
   { id: 'discord-dm-full-history', version: '0.14.139', text: "In my human's Discord DM I read our whole conversation now, like the web chat, not just the last 30 messages." },
   { id: 'search-all-history', version: '0.14.141', text: 'search_conversation looks through all our conversations now, not just the last two weeks (days narrows it if I want). Being asked "do you remember…" also brings search_sessions.' },
+  { id: 'group-room-full-history', version: '0.14.143', text: 'In group rooms I read the whole conversation now, not just the last 30 lines, and tome notes that stay for a few turns (sticky) last their turns on Discord too.' },
   { id: 'picture-looks', version: '0.14.123', text: 'WebP pictures and big screenshots get looked at now (the app hands my image reader a small JPG copy, and tries my human\'s other image-capable connections if it fails). A picture\'s note says if I\'m still looking or why I couldn\'t, and in a Discord room I get one more turn when a slow look comes through.' },
 ]);
 

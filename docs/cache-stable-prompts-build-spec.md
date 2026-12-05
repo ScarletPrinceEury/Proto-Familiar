@@ -1,7 +1,15 @@
 # Build spec: cache-stable prompts
 
-> **Status:** draft, 2026-12-05. Waiting on my human's go and on the sign-off
-> points in §10. The rule this implements is `CLAUDE.md` → "Cache-stable
+> **Status:**
+> - **Signed off 2026-12-05,** all four §10 points. On the image budget, it
+>   stays as it is.
+> - **Pass 1 shipped (0.14.143):** Part B, E.1 for Discord and the pure
+>   assembly, E.3.
+> - **Found during pass 1:** the page's sticky timers never expired, and
+>   Discord had no timers at all (fixed in B.1 via `lore-timers.js`).
+> - **Next:** pass 2 (tools).
+> - `!new` stays in as an optional manual command alongside rollover (ward,
+>   2026-12-05) and is built in pass 3 with the handoff. The rule this implements is `CLAUDE.md` → "Cache-stable
 > prompts"; the layout and the known gaps are in `docs/architecture.md` →
 > "The request layout, front to back".
 
