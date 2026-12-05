@@ -50,7 +50,30 @@ const PONDERINGS_TOME_DESC =
 // or server.js writeTome on the same file serialises against this
 // write rather than clobbering it.
 
-import { findOrCreateTomeByName, modifyTomeFile } from '../../thalamus.js';
+import { findOrCreateTomeByName, modifyTomeFile, setIntention } from '../../thalamus.js';
+
+/**
+ * Keep a tell for my human as a 'said' next-contact intention (D2 step 2: one
+ * store for "next time"). It comes up the next time my human writes, under
+ * [Next time we talk], and closes once it's been in front of me. `about` is
+ * what I was thinking about when it came up, kept as the why. Returns the
+ * intention_set result ({ ok, id } or { ok:false, error }); never throws.
+ */
+export async function storeTellAsIntention({ summary, about = null, set = setIntention } = {}) {
+  const what = String(summary ?? '').trim();
+  if (!what) return { ok: false, error: 'empty tell' };
+  try {
+    return await set({
+      what,
+      ...(about ? { why: `it came up while I was thinking about ${String(about).slice(0, 200)}` } : {}),
+      trigger: { kind: 'on_next_contact' },
+      closes: 'said',
+      source: 'pondering',
+    });
+  } catch (err) {
+    return { ok: false, error: err?.message ?? String(err) };
+  }
+}
 import { substituteMacros } from '../../macros.js';
 
 export async function findOrCreatePonderingsTome(tomesDir = DEFAULT_TOMES_DIR) {
@@ -456,6 +479,11 @@ export async function ponderOnce({
   tomesDir = DEFAULT_TOMES_DIR,
   settings = {},
   grounding = null,   // { memories:[{date,excerpt}], recent:[{title,when}] } for interest ponders
+  // Where a tell for my human goes. The server passes storeTellAsIntention (one
+  // store for "next time", D2 step 2). Left unset (scripts, tests), tells stay in
+  // the tome as before; that also keeps a test from reaching startThalamus() and
+  // spawning a real Unruh child.
+  storeTell = null,
 }) {
   // Topic is either a string (interest pondering) or an object
   // { mode: 'reflection', outcomes, existingNotes } (reflection mode).
@@ -513,16 +541,31 @@ export async function ponderOnce({
   );
   const villagerTells = [];
   const wantsToSave = [];
+  // A tell for my human is kept in Unruh as a 'said' next-contact intention
+  // (D2 step 2), so "next time" lives in one place. If Unruh can't take it (or
+  // no store was passed), the tell stays in the tome, where the [Deferred
+  // intents] block still shows it: a thought I meant to share is never lost to
+  // a store being down. Order is kept as I wrote them.
+  const aboutTopic = typeof topic === 'string' ? topic : null;
+  const storedTells = [];
   for (const intent of allWants) {
+    let wardTell = null;
     if (intent.kind === 'tell' && intent.recipient) {
       if (rosterIds.has(intent.recipient)) { villagerTells.push(intent); continue; }
       // Mis-named id → downgrade to a ward tell (keep summary/topic, drop recipient).
-      const wardTell = { kind: 'tell', summary: intent.summary };
+      wardTell = { kind: 'tell', summary: intent.summary };
       if (intent.topic) wardTell.topic = intent.topic;
-      wantsToSave.push(wardTell);
-      continue;
+    } else if (intent.kind === 'tell') {
+      wardTell = intent;
     }
-    wantsToSave.push(intent);
+    if (!wardTell) { wantsToSave.push(intent); continue; }
+    if (typeof storeTell === 'function') {
+      const r = await storeTell({ summary: wardTell.summary, about: aboutTopic })
+        .catch(err => ({ ok: false, error: err?.message }));
+      if (r?.ok) { storedTells.push({ ...wardTell, intentionId: r.id }); continue; }
+      console.warn(`[pondering] couldn't keep a tell as an intention (${r?.error ?? 'no answer'}) — it stays in my Ponderings tome`);
+    }
+    wantsToSave.push(wardTell);
   }
 
   const { file } = await findOrCreatePonderingsTome(tomesDir);
@@ -595,6 +638,9 @@ export async function ponderOnce({
     promotions:              parsed.promotions ?? null,
     routine_review:          parsed.routine_review ?? null,
     wants_to_save:           wantsToSave,
+    // Tells for my human kept as next-contact intentions (D2 step 2), with the
+    // id each got. A tell Unruh couldn't take is in wants_to_save instead.
+    tells_kept:              storedTells,
     // Tells I formed for a Village person this ponder (creation path #2). Not
     // persisted to the ward surface above; the caller routes each to that
     // person's own tell store. Empty on the common (ward-only) ponder.

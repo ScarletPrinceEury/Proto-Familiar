@@ -1340,7 +1340,7 @@ def temporal_context(now: str | None = None, mode: str | None = None, contact_si
         intentions_next_contact = []
         if contact_since:
             intentions_mod.close_said_shown(conn)
-            intentions_next_contact = intentions_mod.next_contact_due(conn, contact_since=contact_since)
+            intentions_next_contact = intentions_mod.next_contact_due(conn, contact_since=contact_since, now=now)
         # M8: bookmarks DUE to resurface — but ONLY in idle mode (a free cycle),
         # never mid-active-conversation. The chat path passes mode='idle' once the
         # ward has been quiet past its idle threshold; that arg used to be silently

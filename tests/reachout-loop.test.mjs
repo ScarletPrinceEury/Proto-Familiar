@@ -88,13 +88,24 @@ test('ward knock: delivers and reports reached_ward', async () => {
   assert.equal(sent[0].message, 'thinking of you');
 });
 
-test('ward knock: passes the tell handle through so it can be marked', async () => {
+test('ward knock: passes an offered tell id through so it can be closed', async () => {
   let received;
   await runOneReachoutTick(deps({
-    decideReachout: async () => ({ action: 'reach_out', target: 'ward', message: 'how did the interview go?', tellUid: 'u1', tellIndex: 0 }),
+    getPendingTells: async () => [{ id: 'ask-interview-u1', summary: 'ask how the interview went' }],
+    decideReachout: async () => ({ action: 'reach_out', target: 'ward', message: 'how did the interview go?', tellId: 'ask-interview-u1' }),
     deliverWardKnock: async (a) => { received = a; return { ok: true }; },
   }));
-  assert.deepEqual(received.tell, { uid: 'u1', index: 0 });
+  assert.deepEqual(received.tell, { id: 'ask-interview-u1' });
+});
+
+test('ward knock: a tell id that was never offered closes nothing', async () => {
+  let received;
+  await runOneReachoutTick(deps({
+    getPendingTells: async () => [{ id: 'ask-interview-u1', summary: 'ask how the interview went' }],
+    decideReachout: async () => ({ action: 'reach_out', target: 'ward', message: 'hi', tellId: 'made-up-id-zz' }),
+    deliverWardKnock: async (a) => { received = a; return { ok: true }; },
+  }));
+  assert.equal(received.tell, null);
 });
 
 test('ward knock: dedup reports rate_limited, not acted', async () => {

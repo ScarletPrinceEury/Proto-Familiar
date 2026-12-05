@@ -51,10 +51,11 @@ test('parseReachoutDecision: ward reach-out', () => {
   assert.equal(d.message, 'hey, thinking of you');
 });
 
-test('parseReachoutDecision: ward reach-out carries tell uid+index', () => {
-  const d = parseReachoutDecision('{"action":"reach_out","target":"ward","message":"x","tellUid":"u1","tellIndex":2}');
-  assert.equal(d.tellUid, 'u1');
-  assert.equal(d.tellIndex, 2);
+test('parseReachoutDecision: ward reach-out carries the tell id (D2 step 2)', () => {
+  const d = parseReachoutDecision('{"action":"reach_out","target":"ward","message":"x","tellId":"ask-the-interview-k2"}');
+  assert.equal(d.tellId, 'ask-the-interview-k2');
+  const none = parseReachoutDecision('{"action":"reach_out","target":"ward","message":"x"}');
+  assert.equal(none.tellId, undefined);
 });
 
 test('parseReachoutDecision: villager reach-out needs a villagerId', () => {
@@ -111,15 +112,15 @@ test('buildReachoutPrompt: lists warm villagers with ids and the no-covert mirro
   assert.match(p, /mirror/i);
 });
 
-test('buildReachoutPrompt: surfaces pending tells with uid+index', () => {
+test('buildReachoutPrompt: surfaces pending tells with their ids', () => {
   const p = buildReachoutPrompt({
     nowBlock: '', identityContext: '', sessionBlock: '',
-    pendingTells: [{ uid: 'u9', index: 0, summary: 'ask how the interview went' }],
+    pendingTells: [{ id: 'ask-interview-u9', summary: 'ask how the interview went' }],
     warmVillagers: [],
     wardSilencePhrase: '3 hours',
   });
-  assert.match(p, /interview went/);
-  assert.match(p, /u9/);
+  assert.match(p, /\(ask-interview-u9\) ask how the interview went/);
+  assert.match(p, /tellId/);
 });
 
 // Pass 0 (initiative-build-spec): the prompt must not pre-resolve the

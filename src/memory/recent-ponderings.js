@@ -482,6 +482,75 @@ export async function markIntentActedOn({ uid, index, tomesDir = DEFAULT_TOMES_D
 }
 
 /**
+ * One store for "next time" (D2 step 2). Move every unsaid tell for my human
+ * still in my Ponderings tome into Unruh as a 'said' next-contact intention
+ * (`storeTell`, pondering.js storeTellAsIntention), then mark the tome item
+ * acted_on with disposition 'moved-to-intentions' and the id it went to, so it
+ * never shows twice. Runs once per boot; idempotent.
+ *   - Only unsaid ward tells move: not a villager's (they have their own store),
+ *     not one already shown (that one is spent), not an acted-on one. A snoozed
+ *     tell moves too: a tell is spent after one turn, so a snooze on one is a
+ *     rare edge, and it comes up the next time my human writes instead.
+ *   - A tell whose words are already held as an open pondering next-contact
+ *     intention isn't stored again (a crash between storing and marking).
+ *   - One Unruh couldn't take stays as it is, and the [Deferred intents]
+ *     block still shows it; the next boot tries again.
+ * Returns { ok, moved, failed }; never throws.
+ */
+export async function moveTellsToIntentions({ tomesDir = DEFAULT_TOMES_DIR, storeTell, listIntentions } = {}) {
+  if (typeof storeTell !== 'function') return { ok: false, error: 'storeTell required', moved: 0, failed: 0 };
+  try {
+    const targetFile = await findPonderingsTomeFile(tomesDir);
+    if (!targetFile) return { ok: true, moved: 0, failed: 0 };
+    let open = [];
+    try {
+      const listed = typeof listIntentions === 'function' ? await listIntentions({ limit: 500 }) : null;
+      open = Array.isArray(listed?.intentions) ? listed.intentions : [];
+    } catch { /* treat as none held; storing twice is the lesser risk than losing one */ }
+    const keyOf = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const held = new Set(open
+      .filter(i => i?.source === 'pondering' && i?.trigger?.kind === 'on_next_contact')
+      .map(i => keyOf(i.what)));
+    return await withLock(targetFile, async () => {
+      let tome;
+      try { tome = JSON.parse(await fsp.readFile(targetFile, 'utf8')); }
+      catch { return { ok: false, error: 'tome unreadable', moved: 0, failed: 0 }; }
+      let moved = 0;
+      let failed = 0;
+      for (const entry of Object.values(tome.entries ?? {})) {
+        const list = Array.isArray(entry?.wants_to_save) ? entry.wants_to_save : [];
+        for (const intent of list) {
+          if (!intent || intent.kind !== 'tell' || intent.acted_on !== false) continue;
+          if (intent.recipient || intent.surfaced_at) continue;
+          const key = keyOf(intent.summary);
+          if (!key) continue;
+          let id = null;
+          if (!held.has(key)) {
+            const r = await storeTell({ summary: intent.summary, about: entry.topic_pondered ?? null });
+            if (!r?.ok) { failed += 1; continue; }
+            id = r.id ?? null;
+            held.add(key);
+          }
+          intent.acted_on = true;
+          intent.disposition = 'moved-to-intentions';
+          intent.acted_at = new Date().toISOString();
+          if (id) intent.moved_to = id;
+          moved += 1;
+        }
+      }
+      if (moved) {
+        const tmp = targetFile + '.tmp';
+        await fsp.writeFile(tmp, JSON.stringify(tome, null, 2), 'utf8');
+        await fsp.rename(tmp, targetFile);
+      }
+      return { ok: true, moved, failed };
+    });
+  } catch (err) {
+    return { ok: false, error: err?.message ?? String(err), moved: 0, failed: 0 };
+  }
+}
+
+/**
  * Drop one deferred intent — let it go WITHOUT acting on it. Distinct from
  * markIntentActedOn (which means "I filed/said it"): this is for a tell or
  * filing intent I no longer want to carry — it's stale, already answered in

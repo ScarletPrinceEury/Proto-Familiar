@@ -91,7 +91,7 @@ function clampCooldown(ms) {
 export async function runOneReachoutTick({
   getThreat,             // async () => { weight, tier, disabled }
   getLastActivity,       // async () => { ts, ms } | null
-  getPendingTells,       // async () => [{ uid, index, summary }]
+  getPendingTells,       // async () => [{ id, summary }] — 'said' next-contact intentions (D2 step 2)
   getWarmVillagers,      // async () => [{ id, name, discordId, ... }]
   isQuietHours,          // async () => boolean
   decideReachout,        // async ({ pendingTells, warmVillagers, wardSilenceMs }) => decision
@@ -186,9 +186,10 @@ export async function runOneReachoutTick({
   }
 
   // Ward knock.
-  const tell = (decision.tellUid && Number.isInteger(decision.tellIndex))
-    ? { uid: decision.tellUid, index: decision.tellIndex }
-    : null;
+  // Only an id that was actually offered counts: a made-up or stale one closes
+  // nothing (the model repeats ids, it never mints them).
+  const offered = new Set((Array.isArray(pendingTells) ? pendingTells : []).map(t => t?.id).filter(Boolean));
+  const tell = (decision.tellId && offered.has(decision.tellId)) ? { id: decision.tellId } : null;
   const res = await deliverWardKnock({ message: decision.message, tell, about: decision.about, why: decision.why, source: decision.source ?? null }).catch(err => ({ ok: false, error: err?.message }));
   return {
     acted:  !!res?.ok && !res?.deduped,
