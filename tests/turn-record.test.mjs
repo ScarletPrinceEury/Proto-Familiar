@@ -238,7 +238,7 @@ test('Discord: the last-turn line reads a history that already ends with this tu
   assert.equal(discordLastTurnLine({ messages: HISTORY }, 'friends'), '[Last turn, tools used: recall.]');
 });
 
-test('Discord: stored rounds reach history as records, notes ride along, and the limit counts conversation', () => {
+test("Discord: stored rounds reach history as records, notes ride along; my human's room has no cap, a shared room's limit counts conversation", () => {
   const messages = [];
   for (let i = 0; i < 30; i++) {
     messages.push({ id: `u${i}`, role: 'user', content: `line ${i}`, timestamp: '2026-10-28T10:00:00Z' });
@@ -249,7 +249,9 @@ test('Discord: stored rounds reach history as records, notes ride along, and the
   const ward = buildHistoryForPrompt({ messages, audienceTag: 'ward-private' });
   const shared = buildHistoryForPrompt({ messages, audienceTag: 'friends' });
   const lines = (h) => h.filter(m => m.role !== 'system').length;
-  assert.equal(lines(ward), lines(shared), 'records don\'t eat into the window');
+  assert.equal(lines(ward), 60, "my human's own room gets the whole session (ward decision 2026-12-05)");
+  assert.ok(ward.find(m => m.role === 'user').content.endsWith('line 0'), 'from the very first line');
+  assert.equal(lines(shared), 30, "a shared room's window counts conversation lines, so records don't eat into it");
   assert.ok(ward.some(m => m.role === 'system' && /recall \(ok\)/.test(m.content)));
   assert.ok(shared.some(m => m.role === 'system' && /I called recall\.\]/.test(m.content)));
   assert.equal(ward.at(-1).content, cutOffNoteText(true));
