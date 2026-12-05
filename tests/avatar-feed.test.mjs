@@ -3,8 +3,9 @@
 // An avatar app follows what the Familiar is doing: its mood, whether a turn
 // with my human is running, quiet hours, and new messages. These pin who
 // counts as busy (never someone else's Discord turn), the quiet-hours rule,
-// the outbox event and the seen record that never acknowledges, and a turn
-// through the real recorder reaching a subscriber as busy → mood → idle.
+// the outbox event and the seen record that never acknowledges, who a reply
+// reaches the feed for (my human only), and a turn through the real recorder
+// reaching a subscriber as busy → mood → reply → idle.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -148,9 +149,14 @@ test('pipeline: a ward turn through the recorder reaches a subscriber as busy, m
     await rec.settle();
     await waitFor(() => c.names().includes('mood'));
     const names = c.names();
-    assert.deepEqual([...names].sort(), ['busy', 'idle', 'mood']);
-    assert.ok(names.indexOf('busy') < names.indexOf('idle'));
+    assert.deepEqual([...names].sort(), ['busy', 'idle', 'mood', 'reply']);
+    assert.ok(names.indexOf('busy') < names.indexOf('reply'));
+    assert.ok(names.indexOf('reply') < names.indexOf('idle'), 'the words land before the dots go');
     assert.deepEqual(c.events.find(e => e.event === 'mood').data.mood, 'sparkle');
+    const reply = c.events.find(e => e.event === 'reply').data;
+    assert.equal(reply.text, 'there you are!', 'the mood tag never reaches the feed');
+    assert.equal(reply.surface, 'web');
+    assert.equal(reply.turnId, 'turn-feed-1');
   } finally { c.off(); }
 });
 
@@ -166,6 +172,36 @@ test('a villager turn through the recorder never shows as busy', async () => {
     await rec.finish('hey!');
     await rec.settle();
     assert.deepEqual(c.names(), []);
+  } finally { c.off(); }
+});
+
+test('a reply reaches the feed only when it was said to my human', () => {
+  const c = collect();
+  try {
+    feed.noteReply({ text: 'hi you', surface: 'web', turnId: 't1' });
+    feed.noteReply({ text: 'hey', surface: 'discord', audienceTag: 'ward-private', turnId: 't2' });
+    feed.noteReply({ text: 'hey all', surface: 'discord', audienceTag: 'friends', turnId: 't3' });
+    feed.noteReply({ text: 'hey', surface: 'discord', audienceTag: null, turnId: 't4' });
+    feed.noteReply({ text: 'sure, Claude', surface: 'bridge', speaker: 'Claude Code', turnId: 't5' });
+    feed.noteReply({ text: 'hi Sam', surface: 'web', speaker: 'Sam', turnId: 't6' });
+    feed.noteReply({ text: '   ', surface: 'web', turnId: 't7' });
+    assert.deepEqual(c.events.map(e => e.data.turnId), ['t1', 't2']);
+    assert.equal(c.events[0].data.text, 'hi you');
+  } finally { c.off(); }
+});
+
+test('pipeline: a reply to Claude Code over the bridge never reaches the feed', async () => {
+  const c = collect();
+  try {
+    const rec = createTurnRecorder({
+      envelope: { turnId: 'turn-feed-3', userMessage: { id: 'u', role: 'user', content: 'hello', speaker: 'Claude Code' }, replyMessageId: 'r', location: { platform: 'bridge' } },
+      meta: { audienceTag: null },
+      write: async () => ({ ok: true }),
+    });
+    await rec.begin();
+    await rec.finish('hey Claude');
+    await rec.settle();
+    assert.ok(!c.names().includes('reply'));
   } finally { c.off(); }
 });
 

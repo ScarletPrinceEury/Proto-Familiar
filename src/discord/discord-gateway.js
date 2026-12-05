@@ -98,6 +98,7 @@ import { recordOutgoingPrompt } from '../sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord, isToolRecord, isAppNote } from '../../message-sanitize.mjs';
 import { createTurnRecorder } from '../sessions/turn-record.js';
 import { takeReplyMood } from '../avatar/avatar-state.js';
+import { noteReply } from '../avatar/avatar-feed.js';
 import { buildTimeAnchorBlock } from '../../relative-time.js';
 import { modelSignal } from '../diagnostics/model-signal.js';
 import { readWeatherNowLine, readWeatherVagueLine } from '../weather/weather-mirror.js';
@@ -2183,6 +2184,8 @@ async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, sett
     return;
   }
   await sendChannelMessage(gw.config.token, channelId, reply);
+  // A face on my human's desk says it too, when it was said to them alone.
+  noteReply({ text: reply, surface: 'discord', audienceTag, turnId });
 
   // Record my Familiar's own reply into the cross-channel buffer so "recently,
   // elsewhere" carries both sides of a Discord exchange onto its other surfaces.
