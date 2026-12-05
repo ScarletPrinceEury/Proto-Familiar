@@ -1757,11 +1757,23 @@ Shipped: the condition tomes are 'always'; their diagnosis constants are
 by `tome-migrations.js`, which never touches an entry the ward set); the Manual is
 'always'. Session Memories is an ordinary tome since 0.14.95 (the same migration
 drops the tome-level `wardOnly` 0.14.89 gave new ones).
-`loreForTurn` reads the files, gates, activates and folds; Discord's
-`activeDiscordLore` uses it, and so does `/api/chat` for a web session with
-others present (the client sends `serverLore: true` and skips its own lore;
-`placeRoomLore` puts lead/tail in the system message and at-depth above the
-current message). `tome-lore.js` itself stays audience-agnostic.
+`loreForTurn` reads the files, gates, activates and folds. Every surface uses it.
+Discord goes through `activeDiscordLore`. Since the cache-stable prompts pass 1
+(0.14.143), `/api/chat` does so on every web turn: the client always sends
+`serverLore: true` and assembles no lore; its old in-page engine is gone.
+- **Placement:** the fold splits by `isStableLoreEntry`.
+  - Only a constant entry with nothing random or timed about it keeps its slot:
+    `placeRoomLore` puts `lead`/`tail` in the system message.
+  - Every keyword entry and every `at_depth` entry is `perTurn`, joined to the
+    thalamus block in the per-turn section at `thalamusDynamicDepth`. On
+    Discord, `discordPromptParts` does the same.
+- **Sticky/cooldown timers** are kept per conversation (`lore-timers.js`,
+  `tomes/.lore-timers.json`, keyed by session id), so the ward's web chat and
+  DM share them. Only a fresh keyword activation starts a sticky run (the page
+  version restarted a carried entry's timer every turn, so a sticky entry
+  never expired), and a run that ends starts the entry's cooldown.
+
+`tome-lore.js` itself stays audience-agnostic.
 **Share tags (`tome-tags.js`, 0.14.92; several topics 0.14.95).** An entry carries `contentTag: 'self'`,
 `contentTag: 'topic:level'` (or several, `'a:open+b:sensitive'`), `wardOnly: true`, or nothing (unsorted =
 `general:sensitive`), plus `contentTagSource` (familiar / review / ward) and
@@ -2950,7 +2962,7 @@ surface builds the same five parts in this order:
 |---|---|---|---|---|---|
 | 1 | Tool list | The request's `tools` field | Never within a session | `composeActiveTools` | `composeDiscordTools` |
 | 2 | System message | `static` (base instructions + identity), the four core prompts, always-on (constant) lore | My human or the Familiar edits it | browser `_buildApiMessagesInner` + server prepends `static` | `systemContent` in `handleTurn` / the revisit path |
-| 3 | History | The session's stored messages, tool runs collapsed (`collapseToolTurns`) | Only grows: new messages are appended | `state.messages`, whole session | `buildHistoryForPrompt` |
+| 3 | History | The session's stored messages, tool runs collapsed (`collapseToolTurns`) | Only grows: new messages are appended | `state.messages`, whole session | `buildHistoryForPrompt`, whole session in every room |
 | 4 | Per-turn section | thalamus `dynamic` ([Now], recall, ponderings, notices, care, temporal) and everything else that varies per turn | Every turn | `injectDynamicAtDepth` at `resolveDynamicDepth(settings)` | `assembleTurnMessages` at the same depth |
 | 5 | Tail | The messages below the depth, the turn itself, the post-history prompt | Every turn | | |
 
@@ -2958,28 +2970,26 @@ Parts 1–3 are the cacheable prefix. Part 4 sits `thalamusDynamicDepth` message
 the bottom, so everything above it repeats exactly on the next turn: the history is
 append-only, and the messages that were below the section move above it unchanged.
 
-**Known gaps (measured 2026-12-05, `/api/last-prompt`, consecutive ward DM turns
-shared 1–36% of the request).** These break the layout today, and the cache-stable
-prompts build closes them:
-- **Tool list (part 1):** tool surfacing (`toolSurfacingEnabled`, default on) sends
-  a different set of modules per turn. The full registry is too long for some
-  models, so the dynamic set has to stay. It moves to the per-turn section, called
-  through a fixed tool.
-- **Keyword lore in the system message (part 2):** keyword-activated entries in
-  the `sys_top` / `before_char` / `after_char` / `sys_bottom` slots land inside
-  the system message on both surfaces. On Discord `lore.lead` comes first, about
-  600 characters in, so a different keyword changes nearly the whole request.
-  Keyword entries move to the per-turn section; constant entries keep their slot.
-- **`at_depth` lore:** placed at each entry's own depth, not the per-turn depth.
-- **Discord presence and availability blocks (part 2):** `presenceBlock` (speaker,
-  participants, who a message is aimed at) and `availabilityBlockFor` are joined
-  into the system message and can change per turn.
-- **Shared-room history (part 3):** `buildHistoryForPrompt` keeps a 30-line
-  sliding window in shared rooms (the ward's room has had the whole session
-  since 0.14.139), so the start of the history moves every turn.
-- **Live image budget (part 3):** `visionMaxLiveImages` keeps the newest images
-  live, so an older picture turns into a text stand-in when a new one arrives.
-  That rewrites an old message. It happens rarely, but it is still a break.
+**Known gaps.** Measured on 2026-12-05 with `/api/last-prompt`: consecutive ward
+DM turns shared 1–36% of the request.
+
+Closed by pass 1 (0.14.143):
+- keyword and at-depth lore inside the system message;
+- Discord's presence and availability blocks in the system message;
+- the 30-line shared-room window.
+
+`tests/cache-stable-prompts.test.mjs` pins the two-turn property. The Tool turns
+tab shows each turn's share of input tokens from the provider's cache.
+
+Still open:
+- **Tool list (part 1, pass 2):** tool surfacing (`toolSurfacingEnabled`, default
+  on) sends a different set of modules per turn. The full registry is too long
+  for some models, so the dynamic set stays. It moves to the per-turn section,
+  called through a fixed tool.
+- **Live image budget (part 3, accepted by the ward 2026-12-05):**
+  `visionMaxLiveImages` keeps the newest images live, so an older picture turns
+  into a text stand-in when a new one arrives. That rewrites an old message, but
+  only when a picture beyond the budget is shared.
 
 ### The four core prompts — every surface, not just the web (`core-prompts.js`)
 

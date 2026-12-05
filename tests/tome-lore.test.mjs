@@ -132,21 +132,22 @@ test('applyGroupLogic: ungrouped entries pass through untouched', () => {
   assert.equal(applyGroupLogic(es).length, 2);
 });
 
-test('foldLoreForPrompt: lead = top+before, tail = after+bottom, atDepth separate', () => {
+test('foldLoreForPrompt: stable entries keep their slot, everything else rides per-turn', () => {
+  const C = { constant: true };
   const activated = {
-    sys_top:     [{ content: 'TOP' }],
-    before_char: [{ content: 'BEFORE' }],
-    after_char:  [{ content: 'AFTER' }],
-    sys_bottom:  [{ content: 'BOTTOM' }],
-    at_depth:    [{ content: 'DEPTH' }],
+    sys_top:     [{ ...C, content: 'TOP' }, { content: 'KW-TOP' }],
+    before_char: [{ ...C, content: 'BEFORE' }],
+    after_char:  [{ ...C, content: 'AFTER' }, { ...C, sticky: 2, content: 'TIMED' }],
+    sys_bottom:  [{ ...C, content: 'BOTTOM' }],
+    at_depth:    [{ ...C, content: 'DEPTH' }],
   };
   const f = foldLoreForPrompt(activated);
   assert.equal(f.lead, 'TOP\n\nBEFORE');
   assert.equal(f.tail, 'AFTER\n\nBOTTOM');
-  assert.equal(f.atDepth, 'DEPTH');
+  assert.equal(f.perTurn, 'KW-TOP\n\nTIMED\n\nDEPTH', 'keyword, timed and at-depth entries all ride per-turn');
 });
 
 test('foldLoreForPrompt: empty activation → all empty strings', () => {
   const f = foldLoreForPrompt({ sys_top: [], before_char: [], after_char: [], sys_bottom: [], at_depth: [] });
-  assert.deepEqual(f, { lead: '', tail: '', atDepth: '' });
+  assert.deepEqual(f, { lead: '', tail: '', perTurn: '' });
 });

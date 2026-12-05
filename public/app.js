@@ -241,7 +241,7 @@ const state = {
   tomeMatchWholeWords:   false,  // global whole-word keyword matching
   turnCount:             0,      // conversation turn counter (used by entry.delay)
   generationMode:        'normal', // FIXED at 'normal' — PF has one generation mode. Not a stub: the
-                                   // scanLoreEntries triggers[] check uses it to keep an imported
+                                   // server's lore scan (tome-lore.js) keeps an imported
                                    // (SillyTavern) entry that opted OUT of normal mode suppressed.
   tomeCache:         {},         // { [tomeId]: tomeObject } — not persisted
   tomeRegistry:      [],         // array of { id, name, enabled, entryCount } — not persisted
@@ -2414,13 +2414,12 @@ function _buildApiMessagesInner(userInput) {
   // the position in the final `msgs` array (after any system message).
   const atDepthInjections = [];
 
-  // ── Activate lorebook entries ────────────────────────────────
-  // Others present in this web session → a shared room. Its lore comes from
-  // the server, which gates it by content for the room's grants (room-lore.js,
-  // 0.14.90); only my human's own room assembles lore here.
-  const lore = sessionIsSharedRoom()
-    ? { sys_top: [], before_char: [], after_char: [], sys_bottom: [], at_depth: [] }
-    : activateTomeEntries(userInput);
+  // ── Lorebook entries ─────────────────────────────────────────
+  // The server places tome lore on every turn (room-lore.js; cache-stable
+  // prompts, pass 1): it gates a shared room's lore by content, keeps stable
+  // entries in the system message and the rest in the per-turn section, and
+  // keeps sticky/cooldown timers per conversation. The page assembles none.
+  const lore = { sys_top: [], before_char: [], after_char: [], sys_bottom: [], at_depth: [] };
   const joinLore = (entries) =>
     entries.map(e => applyNameVars(e.content.trim())).filter(Boolean).join('\n\n---\n\n');
   const pushSeg = (source, text) => {
@@ -4578,7 +4577,7 @@ async function attemptStreamingOnce(conn, apiMessages, domArtifacts, userInput, 
       // provider never sees it.
       ...(typeof moodTag === 'string' && moodTag.trim() ? { moodTag: moodTag.trim() } : {}),
       ...(_turnSpeaker ? { speaker: _turnSpeaker } : {}),
-      ...(sessionIsSharedRoom() ? { serverLore: true } : {}),
+      serverLore: true,
       ...toolLoopPayload(),
       ...turnField(turn, clientAttempt),
     }),
@@ -4865,7 +4864,7 @@ async function attemptNonStreamingOnce(conn, apiMessages, domArtifacts, userInpu
       // provider never sees it.
       ...(typeof moodTag === 'string' && moodTag.trim() ? { moodTag: moodTag.trim() } : {}),
       ...(_turnSpeaker ? { speaker: _turnSpeaker } : {}),
-      ...(sessionIsSharedRoom() ? { serverLore: true } : {}),
+      serverLore: true,
       ...toolLoopPayload(),
       ...turnField(turn, clientAttempt),
     }),
@@ -7665,7 +7664,6 @@ function init() {
     openTomesModal();
   });
   $('tome-entries-new-btn').addEventListener('click', () => openLoreEditor(null));
-  $('tome-entries-depth-btn').addEventListener('click', moveNonConstantToDepth);
 
   // New tome modal
   $('new-tome-modal-close').addEventListener('click', closeNewTomeModal);
@@ -8335,7 +8333,6 @@ function closeTopicNameModal() {
 let _retroEndIndex    = null;
 let _loreEditUid      = null; // UID being edited in tome entry editor (null = new)
 let _currentTomeId    = null; // tome currently open in the entries view
-let tomeTimedEffects  = {}; // { [uid]: { stickyLeft: N, cooldownLeft: N } } — session only
 
 // Normalise legacy string position values ('before_char', etc.) to integers.
 function normEntryPos(pos) {
@@ -9031,120 +9028,6 @@ function matchKeyword(haystack, keyword, entry) {
 }
 
 /**
- * Test secondary keys using the entry's selectiveLogic.
- * 0=AND_ANY, 1=NOT_ANY, 2=AND_ALL, 3=NOT_ALL
- */
-function testSecondaryLogic(corpus, entry) {
-  const keys = (entry.keysecondary ?? []).filter(k => k.trim());
-  if (!keys.length) return true;
-  const logic = entry.selectiveLogic ?? 0;
-  let allMatch = true;
-  for (const kw of keys) {
-    const m = matchKeyword(corpus, kw.trim(), entry);
-    if (!m) allMatch = false;
-    if (logic === 0 && m)  return true;  // AND_ANY: short-circuit on first match
-    if (logic === 1 && m)  return false; // NOT_ANY: short-circuit on any match
-    if (logic === 3 && !m) return true;  // NOT_ALL: short-circuit on first non-match
-  }
-  if (logic === 0) return false;   // AND_ANY: nothing matched
-  if (logic === 1) return true;    // NOT_ANY: nothing matched
-  if (logic === 2) return allMatch; // AND_ALL
-  if (logic === 3) return !allMatch; // NOT_ALL (fallthrough — all matched)
-  return true;
-}
-
-/**
- * Build the text corpus from the last `depth` user/assistant messages
- * plus the new user input (and optionally extra recursive content).
- */
-function buildScanText(messages, userInput, depth, extra) {
-  const d = Math.max(0, depth || 0);
-  const relevant = messages.filter(m => m.role === 'user' || m.role === 'assistant');
-  const slice = d === 0 ? [] : relevant.slice(-d);
-  const parts = [...slice.map(m => m.content || ''), userInput];
-  if (extra) parts.push(extra);
-  return parts.filter(Boolean).join('\n');
-}
-
-/**
- * Run one activation scan pass over all entries.
- * isRecursion=true means we're in a recursive pass (applies excludeRecursion / delayUntilRecursion).
- */
-function scanLoreEntries(entries, getCorpus, alreadyActivated, isRecursion) {
-  const newlyActivated = [];
-  for (const entry of entries) {
-    normalizeEntry(entry);
-    if (!entry.enabled) continue;
-    if (alreadyActivated.has(entry.uid)) continue;
-    if (isRecursion  && entry.excludeRecursion)    continue;
-    if (!isRecursion && entry.delayUntilRecursion) continue;
-
-    // delay: skip until enough conversation turns have passed
-    if ((entry.delay ?? 0) > 0 && (state.turnCount ?? 0) < entry.delay) continue;
-
-    // triggers: skip if current generation mode is not in the allowed list
-    if (entry.triggers?.length > 0 && !entry.triggers.includes(state.generationMode ?? 'normal')) continue;
-
-    // characterFilter: skip based on active entity name
-    if (entry.characterFilter) {
-      const names = entry.characterFilter.names ?? [];
-      if (names.length > 0) {
-        const nameMatch = names.some(n => n.toLowerCase() === (state.charName ?? '').toLowerCase());
-        if (entry.characterFilter.isExclude ? nameMatch : !nameMatch) continue;
-      }
-    }
-
-    const timed = tomeTimedEffects[entry.uid] ?? { stickyLeft: 0, cooldownLeft: 0 };
-    if (timed.cooldownLeft > 0) continue;       // on cooldown
-    if (timed.stickyLeft  > 0) { newlyActivated.push(entry); continue; } // sticky
-
-    if (entry.constant) { newlyActivated.push(entry); continue; }
-
-    // Probability check (100 always passes)
-    const prob = entry.probability ?? 100;
-    if (prob < 100 && Math.random() * 100 > prob) continue;
-
-    // Get corpus for this entry (per-entry scan depth override + match source flags)
-    const corpus = getCorpus(entry.scanDepth ?? null, entry);
-
-    // Primary key matching
-    const pkeys = (entry.keys ?? []).filter(k => k.trim());
-    if (!pkeys.length) continue; // no primary keys → never activates
-    if (!pkeys.some(k => matchKeyword(corpus, k.trim(), entry))) continue;
-
-    // Secondary key matching (selective)
-    if (entry.selective && (entry.keysecondary ?? []).filter(k => k.trim()).length > 0) {
-      if (!testSecondaryLogic(corpus, entry)) continue;
-    }
-
-    newlyActivated.push(entry);
-  }
-  return newlyActivated;
-}
-
-/** Apply group exclusion: only the highest-weight (lowest insertion_order on tie) entry per group activates. */
-function applyGroupLogic(entries) {
-  const groups  = new Map();
-  const result  = [];
-  for (const e of entries) {
-    const g = (e.group ?? '').trim();
-    if (g) { const arr = groups.get(g) ?? []; arr.push(e); groups.set(g, arr); }
-    else result.push(e);
-  }
-  for (const [, grp] of groups) {
-    // groupOverride entries win unconditionally; fall back to weight/order among overrides
-    const pool = grp.some(e => e.groupOverride) ? grp.filter(e => e.groupOverride) : grp;
-    pool.sort((a, b) => {
-      const wA = a.groupWeight ?? 100, wB = b.groupWeight ?? 100;
-      if (wA !== wB) return wB - wA;
-      return (a.insertion_order ?? 100) - (b.insertion_order ?? 100);
-    });
-    result.push(pool[0]);
-  }
-  return result;
-}
-
-/**
  * Main tome activation engine.
  * Returns { sys_top, before_char, after_char, sys_bottom, at_depth } arrays of activated entries.
  * Aggregates entries from all enabled tomes cached in state.tomeCache.
@@ -9153,105 +9036,6 @@ function applyGroupLogic(entries) {
 // sends sessionAudience to the server.
 function sessionIsSharedRoom() {
   return !!(state.sessionAudience?.participants?.length || state.sessionAudience?.location);
-}
-
-function activateTomeEntries(userInput) {
-  const empty = { sys_top: [], before_char: [], after_char: [], sys_bottom: [], at_depth: [] };
-  // Flatten all entries from all enabled (cached) tomes
-  const allEntries = Object.values(state.tomeCache)
-    .filter(tome => tome.enabled !== false)
-    .flatMap(tome => Object.values(tome.entries ?? {}));
-  if (!allEntries.length) return empty;
-
-  const globalDepth = state.tomeScanDepth ?? 4;
-  const messages    = state.messages;
-
-  // Age timed effects by one tick; capture which UIDs just exhausted sticky
-  const prevSticky = {};
-  for (const uid of Object.keys(tomeTimedEffects)) {
-    const e = tomeTimedEffects[uid];
-    prevSticky[uid] = e.stickyLeft;
-    if (e.stickyLeft  > 0) e.stickyLeft--;
-    if (e.cooldownLeft > 0) e.cooldownLeft--;
-  }
-
-  // Corpus getter factory
-  function makeGetCorpus(extra) {
-    return (depthOverride, entry) => {
-      const d = depthOverride !== null && depthOverride !== undefined ? depthOverride : globalDepth;
-      let text = buildScanText(messages, userInput, d, extra);
-      if (entry) {
-        // matchCharacterDescription / matchCharacterPersonality → Familiar's entity card
-        if ((entry.matchCharacterDescription || entry.matchCharacterPersonality) && state.characterProfile)
-          text += '\n' + state.characterProfile;
-        // matchPersonaDescription → user profile
-        if (entry.matchPersonaDescription && state.userProfile)
-          text += '\n' + state.userProfile;
-        // matchScenario → system prompt (closest equivalent)
-        if (entry.matchScenario && state.systemPrompt)
-          text += '\n' + state.systemPrompt;
-      }
-      return text;
-    };
-  }
-
-  // Initial scan pass
-  const activated = new Set();
-  for (const e of scanLoreEntries(allEntries, makeGetCorpus(''), activated, false)) {
-    activated.add(e.uid);
-  }
-
-  // Recursive passes
-  if (state.tomeRecursive) {
-    const maxSteps = state.tomeMaxRecursionSteps ?? 3;
-    let prevRecursionContent = '';
-    for (let step = 0; step < maxSteps; step++) {
-      const recursionContent = Array.from(activated)
-        .map(uid => allEntries.find(e => e.uid === uid))
-        .filter(e => e && !e.preventRecursion)
-        .map(e => e.content || '')
-        .join('\n');
-      if (!recursionContent || recursionContent === prevRecursionContent) break;
-      prevRecursionContent = recursionContent;
-      const newEntries = scanLoreEntries(allEntries, makeGetCorpus(recursionContent), activated, true);
-      if (!newEntries.length) break;
-      for (const e of newEntries) activated.add(e.uid);
-    }
-  }
-
-  // Resolve entries and apply group logic
-  let activatedEntries = Array.from(activated)
-    .map(uid => allEntries.find(e => e.uid === uid))
-    .filter(Boolean);
-  activatedEntries = applyGroupLogic(activatedEntries);
-
-  // Update timed effects for this activation pass
-  for (const e of activatedEntries) {
-    if (!tomeTimedEffects[e.uid]) tomeTimedEffects[e.uid] = { stickyLeft: 0, cooldownLeft: 0 };
-    if (e.sticky) tomeTimedEffects[e.uid].stickyLeft = e.sticky;
-  }
-  // Entries whose sticky just expired and weren't re-activated → start cooldown
-  const activatedSet = new Set(activatedEntries.map(e => e.uid));
-  for (const uid of Object.keys(prevSticky)) {
-    if (prevSticky[uid] > 0 && !(tomeTimedEffects[uid]?.stickyLeft > 0) && !activatedSet.has(uid)) {
-      const entry = allEntries.find(e => e.uid === uid);
-      if (entry?.cooldown) {
-        if (!tomeTimedEffects[uid]) tomeTimedEffects[uid] = { stickyLeft: 0, cooldownLeft: 0 };
-        tomeTimedEffects[uid].cooldownLeft = entry.cooldown;
-      }
-    }
-  }
-
-  // Sort by insertion_order then categorise by position
-  activatedEntries.sort((a, b) => (a.insertion_order ?? 100) - (b.insertion_order ?? 100));
-
-  return {
-    sys_top:     activatedEntries.filter(e => normEntryPos(e.position) === 2),
-    before_char: activatedEntries.filter(e => normEntryPos(e.position) === 0),
-    after_char:  activatedEntries.filter(e => normEntryPos(e.position) === 1),
-    sys_bottom:  activatedEntries.filter(e => normEntryPos(e.position) === 3),
-    at_depth:    activatedEntries.filter(e => normEntryPos(e.position) === 4),
-  };
 }
 
 // ── Tomes modal (manager) ─────────────────────────────────────────
@@ -12942,48 +12726,6 @@ function applyLorePositionLock() {
   if (hint) hint.classList.toggle('hidden', constant);
 }
 
-// Bulk action: relocate every non-constant entry that's sitting in a
-// system-message position (0–3, the cache-breaking ones) to @ depth 4.
-// Constant entries and entries already @ depth are left untouched —
-// they're already cache-safe. Operates on the currently-open tome.
-async function moveNonConstantToDepth() {
-  if (!_currentTomeId) return;
-  const tomeName = state.tomeCache[_currentTomeId]?.name ?? 'this tome';
-  if (!confirm(
-    `Move every non-constant entry in "${tomeName}" that's in a system-message position to @ chat depth 4?\n\n` +
-    `Keyword-triggered (non-constant) entries in the system message break the prompt cache when they flip on and off. ` +
-    `This relocates them below the cached prefix. Constant entries, and entries already @ depth, are left as they are.`
-  )) return;
-  try {
-    const res = await fetch(`/api/tomes/${_currentTomeId}`);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const tomeData = await res.json();
-    const entries = tomeData.entries ?? {};
-    let moved = 0;
-    for (const uid of Object.keys(entries)) {
-      const e = entries[uid];
-      if (e.constant !== true && normEntryPos(e.position) !== 4) {
-        e.position = 4;
-        e.depth = 4;
-        moved++;
-      }
-    }
-    if (moved === 0) {
-      alert('Nothing to move — every non-constant entry is already @ depth (or all entries are constant).');
-      return;
-    }
-    await fetch(`/api/tomes/${_currentTomeId}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ entries }),
-    });
-    state.tomeCache[_currentTomeId] = tomeData;
-    refreshTomeEntriesList();
-    alert(`Moved ${moved} non-constant ${moved === 1 ? 'entry' : 'entries'} to @ depth 4.`);
-  } catch (err) {
-    alert(`Failed to move entries: ${err.message}`);
-  }
-}
 
 function openLoreEditor(uid) {
   _loreEditUid = uid ?? null;
@@ -14925,12 +14667,33 @@ function loopsRowSummary(kind, e) {
     if (Number.isFinite(e.ms)) bits.push(`${Math.round(e.ms / 1000)}s`);
     if (e.retryAfterTools) bits.push('retry after tools had already run');
     if (e.replyFromReasoning) bits.push('reply taken from reasoning');
+    const share = turnCacheShare(e.tokens);
+    if (share) bits.push(`${share.pct}% of ${share.input.toLocaleString()} input tokens from cache`);
     if (e.error) bits.push(`error: ${e.error}`);
     const reason = rounds.map(r => `${r.closing ? 'closing' : 'round ' + r.round}: ${r.finishReason || '—'}`
       + (r.calls?.length ? ` (${r.dropped ? 'dropped' : 'ran'}: ${r.calls.join(', ')})` : '')).join(' · ');
     return { at, label, meta: bits.filter(Boolean).join(' · '), reason };
   }
   return { at, label: '—', meta: '', reason: '' };
+}
+
+// How much of a turn's input the provider served from its cache, when it says
+// (cache-stable prompts: the turn log has prompt_tokens and cached_tokens).
+function turnCacheShare(tokens) {
+  const input = Number(tokens?.prompt_tokens), cached = Number(tokens?.cached_tokens);
+  if (!(input > 0) || !Number.isFinite(cached)) return null;
+  return { input, cached, pct: Math.round(100 * Math.min(cached, input) / input) };
+}
+
+function turnsCacheSummary(entries) {
+  let input = 0, cached = 0, turns = 0;
+  for (const e of entries) {
+    const s = turnCacheShare(e?.tokens);
+    if (!s) continue;
+    input += s.input; cached += Math.min(s.cached, s.input); turns++;
+  }
+  if (!turns) return '';
+  return `${Math.round(100 * cached / input)}% of input tokens came from the provider's cache over these ${turns} turn${turns === 1 ? '' : 's'} (higher is cheaper and faster).`;
 }
 
 function renderLoopsLog(kind) {
@@ -14947,7 +14710,8 @@ function renderLoopsLog(kind) {
   const rows = raw.map(e => loopsRowSummary(kind, e))
     .filter(s => !q || `${s.label} ${s.meta} ${s.reason}`.toLowerCase().includes(q));
   if (!rows.length) { list.innerHTML = `<p class="logs-empty">Nothing matches “${teEscapeHtml(q)}”.</p>`; return; }
-  list.innerHTML = rows.map(s => {
+  const summary = kind === 'turns' ? turnsCacheSummary(raw) : '';
+  list.innerHTML = (summary ? `<p class="field-hint hint-keep">${teEscapeHtml(summary)}</p>` : '') + rows.map(s => {
     const when = teEscapeHtml(teIsoToLocalFriendly(s.at));
     const abs  = teEscapeHtml(s.at || '');
     return `

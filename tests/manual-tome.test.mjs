@@ -42,7 +42,7 @@ test('resolveTomeMacros: unknown tokens untouched, whitespace tolerant, never th
 test('foldLoreForPrompt applies the injected resolver to entry content', () => {
   const activated = { sys_top: [{ content: 'Vision: {{visionActive}}' }], before_char: [], after_char: [], sys_bottom: [], at_depth: [] };
   const folded = foldLoreForPrompt(activated, (t) => resolveTomeMacros(t, { visionEnabled: false }));
-  assert.equal(folded.lead, 'Vision: off');
+  assert.equal(folded.perTurn, 'Vision: off', 'a keyword entry rides per-turn');
 });
 
 // ── manual tome shape ──────────────────────────────────────────────

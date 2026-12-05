@@ -73,24 +73,28 @@ test("a hidden entry can't wake a visible one through recursion", () => {
   assert.deepEqual(uids(activateLore(tomesForRoom(t, { topicGrants: FRIENDS }), 'hello', opts)), [], 'the secret never ran, so it woke nothing');
 });
 
-test('pipeline: loreForTurn reads real files and gates them for the room; placeRoomLore puts it where web lore sits', async () => {
+test('pipeline: loreForTurn reads real files and gates them for the room; keyword lore is per-turn, stable lore goes in the system message', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'room-lore-'));
   writeFileSync(path.join(dir, 'Mine-Tome.json'), JSON.stringify({ name: 'Mine', enabled: true, entries: {
     top: { uid: 'top', enabled: true, content: 'TOP {{char}}', position: 'sys_top', keys: ['week'], contentTag: TOME_SELF_TAG },
+    always: { uid: 'always', enabled: true, constant: true, content: 'ALWAYS', position: 'sys_bottom', contentTag: TOME_SELF_TAG },
     deep: { uid: 'deep', enabled: true, content: 'DEEP', position: 4, keys: ['week'], contentTag: 'medical:sensitive' },
   } }));
   const settings = { charName: 'Synth' };
   const own = await loreForTurn({ content: 'the week', settings, topicGrants: OWN_ROOM, tomesDir: dir });
-  assert.equal(own.count, 2);
-  assert.match(own.lead, /TOP Synth/, 'macros resolve');
+  assert.equal(own.count, 3);
+  assert.match(own.perTurn, /TOP Synth/, 'macros resolve; a keyword entry rides per-turn whatever its slot');
+  assert.match(own.perTurn, /DEEP/);
+  assert.equal(own.lead, '', 'nothing stable at the top');
+  assert.equal(own.tail, 'ALWAYS', 'a constant entry keeps its slot');
   const room = await loreForTurn({ content: 'the week', settings, topicGrants: FRIENDS, tomesDir: dir });
-  assert.equal(room.count, 1);
-  assert.equal(room.atDepth, '', 'the medical entry stays out');
+  assert.equal(room.count, 2);
+  assert.ok(!room.perTurn.includes('DEEP'), 'the medical entry stays out');
 
   const placed = placeRoomLore([{ role: 'system', content: 'SYS' }, { role: 'user', content: 'a' }, { role: 'assistant', content: 'b' }, { role: 'user', content: 'c' }],
-    { lead: 'LEAD', tail: 'TAIL', atDepth: 'DEPTH' });
+    { lead: 'LEAD', tail: 'TAIL' });
   assert.equal(placed[0].content, 'LEAD\n\n---\n\nSYS\n\n---\n\nTAIL');
-  assert.deepEqual(placed.slice(-2), [{ role: 'system', content: 'DEPTH' }, { role: 'user', content: 'c' }]);
+  assert.equal(placed.length, 4, 'nothing is spliced into the history');
 });
 
 // ── guards on the shipped tomes ──────────────────────────────────────────────

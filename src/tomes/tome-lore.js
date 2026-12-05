@@ -237,23 +237,99 @@ const renderEntries = (arr, resolve) =>
   (arr ?? []).map(e => resolve(String(e?.content ?? '')).trim()).filter(Boolean).join('\n\n');
 
 /**
- * Fold activated lore into the shape the Discord/voice assembly needs:
- *   - `lead`  → the sys_top + before_char content, injected ABOVE the identity.
- *   - `tail`  → the after_char + sys_bottom content, injected BELOW the system block.
- *   - `atDepth` → the at_depth content, injected as a system message near the turn.
- * (The web's exact char-card boundary doesn't exist in the server assembly, so
- * top/before become the lead and after/bottom the tail — documented mapping.)
+ * A lore entry that renders the same on every turn: always on, nothing random
+ * or timed about it. Only these may sit in the system message, which the
+ * provider caches (CLAUDE.md → "Cache-stable prompts"); everything else
+ * changes from turn to turn and goes to the per-turn section. Pure.
+ */
+export function isStableLoreEntry(e) {
+  if (!e || e.constant !== true) return false;
+  if ((e.sticky ?? 0) > 0 || (e.cooldown ?? 0) > 0 || (e.delay ?? 0) > 0) return false;
+  if (e.useProbability !== false && (e.probability ?? 100) < 100) return false;
+  if (String(e.group ?? '').trim()) return false;
+  return true;
+}
+
+/**
+ * Fold activated lore into the prompt's two places (cache-stable prompts,
+ * pass 1, ward decision 2026-12-05):
+ *   - `lead`    → stable sys_top + before_char entries, above the identity;
+ *   - `tail`    → stable after_char + sys_bottom entries, below the system block;
+ *   - `perTurn` → everything else: keyword-activated entries from any slot
+ *                 and every at_depth entry, for the per-turn section at
+ *                 thalamusDynamicDepth.
+ * A slot only decides placement for a stable entry; a keyword entry in the
+ * system message would change the cached prefix whenever a different keyword
+ * fired, and an at_depth entry moves through the history as it grows.
  *
  * `resolve(text)` is applied to each entry's content — pass the tome-macro
  * resolver so live macros ({{visionActive}} …) render; defaults to identity.
  */
 export function foldLoreForPrompt(activated, resolve = (t) => t) {
   const a = activated ?? {};
+  const stable = (arr) => (arr ?? []).filter(isStableLoreEntry);
+  const moving = (arr) => (arr ?? []).filter(e => !isStableLoreEntry(e));
   return {
-    lead:    renderEntries([...(a.sys_top ?? []), ...(a.before_char ?? [])], resolve),
-    tail:    renderEntries([...(a.after_char ?? []), ...(a.sys_bottom ?? [])], resolve),
-    atDepth: renderEntries(a.at_depth ?? [], resolve),
+    lead:    renderEntries([...stable(a.sys_top), ...stable(a.before_char)], resolve),
+    tail:    renderEntries([...stable(a.after_char), ...stable(a.sys_bottom)], resolve),
+    perTurn: renderEntries([
+      ...moving(a.sys_top), ...moving(a.before_char), ...moving(a.after_char), ...moving(a.sys_bottom),
+      ...(a.at_depth ?? []),
+    ], resolve),
   };
+}
+
+// ── Sticky and cooldown timers ──────────────────────────────────────
+// A sticky entry stays active for `sticky` turns after its keyword fires; when
+// that run ends, `cooldown` turns pass before it can fire again. Timers are
+// { [uid]: { stickyLeft, cooldownLeft } }, kept per conversation (lore-timers.js).
+// The browser used to keep them per page and restarted a sticky entry's timer
+// on every turn it was carried, so a sticky entry never expired; here only a
+// fresh keyword activation starts the count.
+
+/** One turn passes: every timer counts down by one. Pure. */
+export function ageLoreTimers(timers) {
+  const out = {};
+  for (const [uid, t] of Object.entries(timers ?? {})) {
+    out[uid] = { stickyLeft: Math.max(0, (t?.stickyLeft ?? 0) - 1), cooldownLeft: Math.max(0, (t?.cooldownLeft ?? 0) - 1) };
+  }
+  return out;
+}
+
+/**
+ * After this turn's activation: fresh activations start their sticky run, a
+ * run that just ended starts its cooldown, and empty timers are dropped. Pure.
+ *   before  — the timers going into the turn (before ageing)
+ *   aged    — ageLoreTimers(before), which the activation scanned against
+ *   activatedEntries — the entries this turn activated
+ *   entryFor(uid) → the entry, for its sticky/cooldown values
+ */
+export function settleLoreTimers({ before = {}, aged = {}, activatedEntries = [], entryFor = () => null } = {}) {
+  const next = {};
+  for (const [uid, t] of Object.entries(aged)) next[uid] = { ...t };
+  const active = new Set();
+  for (const e of activatedEntries) {
+    if (!e?.uid) continue;
+    active.add(e.uid);
+    const carried = (aged[e.uid]?.stickyLeft ?? 0) > 0;
+    if (!carried && (e.sticky ?? 0) > 0) next[e.uid] = { ...(next[e.uid] ?? { cooldownLeft: 0 }), stickyLeft: e.sticky };
+  }
+  for (const [uid, t] of Object.entries(before)) {
+    const wasSticky = (t?.stickyLeft ?? 0) > 0;
+    const stillSticky = (next[uid]?.stickyLeft ?? 0) > 0;
+    if (wasSticky && !stillSticky && !active.has(uid)) {
+      const cooldown = entryFor(uid)?.cooldown ?? 0;
+      if (cooldown > 0) next[uid] = { stickyLeft: 0, cooldownLeft: cooldown };
+    }
+  }
+  for (const [uid, t] of Object.entries(next)) if (!t.stickyLeft && !t.cooldownLeft) delete next[uid];
+  return next;
+}
+
+/** Every activated entry, flattened from activateLore's slots. Pure. */
+export function activatedEntriesOf(activated) {
+  const a = activated ?? {};
+  return ['sys_top', 'before_char', 'after_char', 'sys_bottom', 'at_depth'].flatMap(k => a[k] ?? []);
 }
 
 /** True if any lore activated (cheap check before building blocks). */

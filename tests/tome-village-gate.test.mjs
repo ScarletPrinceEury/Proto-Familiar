@@ -110,12 +110,12 @@ test('pipeline: the boot migration converts the shipped flag once, leaves my hum
 
   const settings = { charName: 'Synth' };
   const sam = await loreForTurn({ content: 'the time', settings, ...SAMS_DM, tomesDir: dir });
-  const all = sam.lead + sam.atDepth;
+  const all = sam.lead + sam.tail + sam.perTurn;
   assert.match(all, /TIME TIP/);
   assert.doesNotMatch(all, /DIAGNOSIS LINE|KEPT/);
   assert.doesNotMatch(all, /SESSION about/, 'an unsorted session memory is general:sensitive; Friends only has general:open');
   const jo = await loreForTurn({ content: 'the time', settings, ...JOS_DM, tomesDir: dir });
-  const joAll = jo.lead + jo.atDepth;
+  const joAll = jo.lead + jo.tail + jo.perTurn;
   assert.match(joAll, /DIAGNOSIS LINE/, 'Close is trusted with mental health at sensitive');
   assert.match(joAll, /SESSION about/, 'and with general at sensitive');
   assert.doesNotMatch(joAll, /KEPT/);

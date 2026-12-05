@@ -124,9 +124,6 @@ const API_BASE = 'https://discord.com/api/v10';
 export const GATEWAY_INTENTS = (1 << 0) | (1 << 7) | (1 << 9) | (1 << 12) | (1 << 15);
 
 const DISCORD_REPLY_LIMIT   = 1900;       // hard API limit 2000; headroom
-// Shared rooms only: messages of session history per turn. My human's own
-// room has no cap (ward decision 2026-12-05), same as the web chat.
-const HISTORY_LIMIT         = 30;
 const INPUT_CHAR_CAP        = 4000;       // per inbound message
 const SUPERVISOR_TICK_MS    = 30_000;
 const MAX_BACKOFF_MS        = 60_000;
@@ -194,8 +191,7 @@ function formatMsgTime(isoString) {
 }
 
 // The user/assistant history a Discord turn feeds the model: tool scaffolding
-// collapsed (collapseToolTurns), the whole session in my human's own room and
-// the last HISTORY_LIMIT lines in a shared one, each line timestamp-
+// collapsed (collapseToolTurns), the whole session in every room, each line timestamp-
 // stamped and carrying its speaker + any media attachments. The live turn and
 // the [later:…] revisit path built this identically — one builder now.
 export function buildHistoryForPrompt(session, registry = null) {
@@ -206,17 +202,12 @@ export function buildHistoryForPrompt(session, registry = null) {
   const wardRoom = (session.audienceTag ?? 'ward-private') === 'ward-private';
   const kept = collapseToolTurns(withoutBlockedLines(session.messages ?? [], registry), { records: true, recordResults: wardRoom })
     .filter(m => m.role === 'user' || m.role === 'assistant' || isToolRecord(m) || isAppNote(m));
-  // My human's own room: the whole session, like the web chat (ward decision
-  // 2026-12-05; the 30-line cap was never signed off and cut into most long DM
-  // days). A session still starts fresh after 6 h of quiet. In a shared room the
-  // limit counts conversation lines; records and notes ride with the lines they
-  // follow, so turns that used tools don't shrink the window.
-  let start = 0;
-  for (let i = kept.length - 1, seen = 0; !wardRoom && i >= 0; i--) {
-    if (kept[i].role === 'system') continue;
-    if (++seen === HISTORY_LIMIT) { start = i; break; }
-  }
-  return kept.slice(start)
+  // The whole session, in every room, like the web chat (ward decisions
+  // 2026-12-05: the 30-line window was never signed off, and a window that
+  // slides moves the start of the history every turn, so nothing after the
+  // system message can be cached). A session still starts fresh after 6 h of
+  // quiet; a room that outgrows the model rolls over (cache-stable spec, Part D).
+  return kept
     .map(m => {
       if (isToolRecord(m) || isAppNote(m)) return { role: 'system', content: m.content };
       const clean = stripLlmTimestamps(m.content);
@@ -415,7 +406,10 @@ async function fireRevisit(item) {
   // Same four core prompts the live path folds in — a revisit is still the
   // Familiar being itself in this room, so it carries its identity too.
   const coreSeg = coreSystemSegment(settings);
-  const systemContent = [enriched.static, coreSeg, preamble].filter(Boolean).join('\n\n---\n\n');
+  // Presence describes this moment, so it rides in the per-turn section.
+  const { systemContent, dynamic: turnDynamic } = discordPromptParts({
+    staticBlock: enriched.static, coreSeg, presence: preamble, dynamic: enriched.dynamic,
+  });
   const history = buildHistoryForPrompt(session, registry);
 
   const phMsg = postHistoryMessage(settings);
@@ -438,7 +432,7 @@ async function fireRevisit(item) {
   // Pictures in the room's history read the same as on a live turn (stand-ins,
   // or live image parts on a connection that sees).
   const { messages: apiMessages } = await discordTurnVision([
-    ...assembleTurnMessages({ systemContent, convo, dynamic: enriched.dynamic, depth: resolveDynamicDepth(settings) }),
+    ...assembleTurnMessages({ systemContent, convo, dynamic: turnDynamic, depth: resolveDynamicDepth(settings) }),
     ...(revisitAnchor ? [{ role: 'system', content: revisitAnchor }] : []),
   ], { conn, settings, audienceTag, audienceVisible });
   recordOutgoingPrompt('discord-revisit', { messages: apiMessages, model: conn?.model, provider: conn?.provider });
@@ -1374,21 +1368,37 @@ function discordTomesOff() {
   return process.env.PROTO_FAMILIAR_DISCORD_TOMES_DISABLED === '1';
 }
 
-// Keyword-lore (tomes) for a Discord turn. The browser matches lore against its
-// own tome cache; a Discord turn has no browser, so the server reads the tome
-// files and runs the same engine — through room-lore.js, which gates the lore
-// for the room by content (0.14.90): my human's own DM gets everything, a
-// shared room only what its grants cover, my own lore (`self`) anywhere.
-// Returns { lead, tail, atDepth }; never throws into the turn.
+// Keyword-lore (tomes) for a Discord turn, through room-lore.js like every
+// surface: it gates the lore for the room by content (0.14.90): my human's own
+// DM gets everything, a shared room only what its grants cover, my own lore
+// (`self`) anywhere. Sticky/cooldown timers are kept per conversation, so my
+// human's DM shares them with the web chat. Returns { lead, tail, perTurn };
+// never throws into the turn.
 async function activeDiscordLore({ content, session, settings, locationKey, topicGrants = null, audiences = null, registry = null }) {
-  const none = { lead: '', tail: '', atDepth: '' };
+  const none = { lead: '', tail: '', perTurn: '' };
   if (discordTomesOff()) return none;
   const lore = await loreForTurn({
     content, messages: session.messages ?? [], settings, topicGrants, audiences, registry,
-    tomesDir: path.join(REPO_ROOT, 'tomes'),
+    tomesDir: path.join(REPO_ROOT, 'tomes'), timerKey: session.sessionId ?? null,
   });
   if (lore.count) console.log(`[discord] tomes: ${lore.count} lore entr${lore.count === 1 ? 'y' : 'ies'} activated in ${locationKey}${topicGrants == null ? '' : ' (gated for the room)'}`);
-  return { lead: lore.lead, tail: lore.tail, atDepth: lore.atDepth };
+  return { lead: lore.lead, tail: lore.tail, perTurn: lore.perTurn };
+}
+
+/**
+ * The two places a Discord turn's text goes (cache-stable prompts, pass 1,
+ * ward decision 2026-12-05). The system message holds only what's the same on
+ * every turn: stable lore, the identity block, the core prompts. Everything
+ * that describes this turn (the thalamus block, presence, availability, the
+ * turn's lore) goes in the per-turn section at thalamusDynamicDepth, so the
+ * system message and the history above it stay identical from turn to turn
+ * and the provider can cache them. Shared by the live and revisit paths. Pure.
+ */
+export function discordPromptParts({ staticBlock = '', coreSeg = '', lore = {}, presence = '', availability = '', dynamic = '' } = {}) {
+  return {
+    systemContent: [lore.lead, staticBlock, coreSeg, lore.tail].filter(Boolean).join('\n\n---\n\n'),
+    dynamic: [dynamic, presence, availability, lore.perTurn].filter(Boolean).join('\n\n'),
+  };
 }
 
 // Every Discord-turn call is bounded per round-trip; `signal` adds the turn's
@@ -2985,7 +2995,11 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     topicGrants: audienceTag === 'ward-private' ? null : (audienceTopics ?? {}),
     audiences: audienceVisible ?? [],
   });
-  const systemContent = [lore.lead, enriched.static, coreSeg, preamble, availability, lore.tail].filter(Boolean).join('\n\n---\n\n');
+  // Only what's the same every turn goes in the system message; presence,
+  // availability and this turn's lore ride in the per-turn section.
+  const { systemContent, dynamic: turnDynamic } = discordPromptParts({
+    staticBlock: enriched.static, coreSeg, lore, presence: preamble, availability, dynamic: enriched.dynamic,
+  });
   const history = buildHistoryForPrompt(session, registry);
 
   // Speakers are name-prefixed so a multi-party room stays legible to me
@@ -3066,15 +3080,14 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // history (the reported Discord ordering bug). The static system block leads;
   // the [Now] anchor rides separately, re-appended last on every tool round by
   // runToolCallLoop (matching web), so "now" stays at maximum salience as tool
-  // traffic grows the tail. at-depth lore stays near the turn.
+  // traffic grows the tail. This turn's lore rides in the per-turn section.
   const convo = [
     ...history.map(h => ({ ...h, content: emoteText(h.content) })),
-    ...(lore.atDepth ? [{ role: 'system', content: lore.atDepth }] : []),
     { role: 'user', content: emoteText(userContent), ...(!decision.isWard && turnSpeaker ? { speaker: turnSpeaker } : {}), ...turnAttField },
     ...(phMsg ? [phMsg] : []),
   ];
   let apiMessages = assembleTurnMessages({
-    systemContent, convo, dynamic: enriched.dynamic, depth: resolveDynamicDepth(settings),
+    systemContent, convo, dynamic: turnDynamic, depth: resolveDynamicDepth(settings),
   });
   // [Now] anchor — ward-zone clock + weather, kept separate and appended last
   // every tool round. Discord had no anchor at all before this; the Familiar's
