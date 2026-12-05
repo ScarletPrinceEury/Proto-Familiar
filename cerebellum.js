@@ -107,6 +107,7 @@ import { rekeyCueState } from './src/gcal/gcal-projection.js';
 import { TOOL_MODULES, CORE, MODULE_INDEX, normalizeRequestedModules, anchorWithToolRoster, toolCeiling, shouldSurface } from './tool-surfacing.js';
 import { describeRound } from './src/diagnostics/turn-log.js';
 import { settleTextToolCalls } from './src/util/text-tool-calls.js';
+import { runRoundCalls } from './src/util/round-calls.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
@@ -6566,6 +6567,7 @@ export async function runToolCallLoop({
   if (typeof callUpstream !== 'function') throw new Error('callUpstream is required');
   let currentMsgs    = baseMessages;
   const toolRounds   = [];
+  let callCapHit     = false;   // a reply asked for more calls than one may run (round-calls.js)
   let usage          = null;   // summed across every round (addUsage)
   let   data         = null;
   let claimRetried   = false;  // the one claim-check retry (claimed-actions.js)
@@ -6619,11 +6621,13 @@ export async function runToolCallLoop({
 
     const toolCalls = message.tool_calls;
     const timestamp = new Date().toISOString();
-    const results = await Promise.all(toolCalls.map(async tc => ({
-      tool_call_id: tc.id,
-      name:         tc.function?.name ?? '',
-      content:      await executeTool(tc.function?.name ?? '', tc.function?.arguments ?? '', toolCtx),
-    })));
+    // At most maxRounds calls per reply, repeats run once (round-calls.js);
+    // every call still gets a result, a held one a note that it didn't run.
+    const { results, held } = await runRoundCalls(toolCalls, {
+      max: maxRounds,
+      exec: (tc) => executeTool(tc.function?.name ?? '', tc.function?.arguments ?? '', toolCtx),
+    });
+    if (held) callCapHit = true;
     toolRounds.push({ toolCalls, results, content: message.content || null, timestamp });
     if (onToolRound) {
       try { await onToolRound({ round, toolCalls, results, content: message.content || null, timestamp }); }
@@ -6680,5 +6684,5 @@ export async function runToolCallLoop({
     }
   }
 
-  return { data, toolRounds, roundCapHit, usage, claimRetried, unbackedClaim };
+  return { data, toolRounds, roundCapHit, callCapHit, usage, claimRetried, unbackedClaim };
 }
