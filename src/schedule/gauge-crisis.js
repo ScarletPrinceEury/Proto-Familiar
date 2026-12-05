@@ -42,7 +42,7 @@
 import { flagDistress } from '../safety/threat-tracker.js';
 import { deliverToTrustedContact, readSettingsSync } from '../../cerebellum.js';
 import { gaugeEscalationCandidates } from '../../thalamus.js';
-import { activeMsInInterval } from './active-hours.js';
+import { activeMsInInterval, quietConfigFromSettings } from './active-hours.js';
 import {
   gaugeEscalationDisabled, readCheckState, writeCheckState,
 } from './gauge-escalation.js';
@@ -60,15 +60,9 @@ export function deadlineMsFor(escalation) {
   return (Number.isFinite(h) && h > 0 ? h : DEFAULT_DEADLINE_HOURS) * HOUR_MS;
 }
 
-/** Ward quiet-hours + zone from raw settings, normalized exactly like
- *  server.js `isWarmthQuietHours` (default 23→08; start===end disables). */
-export function quietConfigFromSettings(s) {
-  let quietStart = Number(s?.warmthQuietHoursStart);
-  let quietEnd   = Number(s?.warmthQuietHoursEnd);
-  if (!Number.isInteger(quietStart) || quietStart < 0 || quietStart > 23) quietStart = 23;
-  if (!Number.isInteger(quietEnd)   || quietEnd   < 0 || quietEnd   > 23) quietEnd   = 8;
-  return { quietStart, quietEnd, tz: s?.wardTimeZone || null };
-}
+// quietConfigFromSettings moved to active-hours.js (0.14.136) so callers that
+// only need my human's quiet hours don't load this module; re-exported here.
+export { quietConfigFromSettings };
 
 /**
  * PURE decision: which open checks have gone unanswered past their active-hours

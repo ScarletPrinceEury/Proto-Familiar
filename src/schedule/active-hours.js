@@ -22,6 +22,22 @@ import { wardLocalNowISO } from '../../relative-time.js';
 // for not hand-rolling midnight/DST interval algebra. Fine for a care deadline.
 export const ACTIVE_STEP_MS = 5 * 60_000;
 
+/** Ward quiet-hours + zone from raw settings (default 23→08; start===end
+ *  disables). The one parser: warm knocks, noticing, gauge escalation and the
+ *  avatar feed all read quiet hours through it. */
+export function quietConfigFromSettings(s) {
+  let quietStart = Number(s?.warmthQuietHoursStart);
+  let quietEnd   = Number(s?.warmthQuietHoursEnd);
+  if (!Number.isInteger(quietStart) || quietStart < 0 || quietStart > 23) quietStart = 23;
+  if (!Number.isInteger(quietEnd)   || quietEnd   < 0 || quietEnd   > 23) quietEnd   = 8;
+  return { quietStart, quietEnd, tz: s?.wardTimeZone || null };
+}
+
+/** Is it my human's quiet hours at `now`, on their clock? */
+export function isQuietNow({ quietStart, quietEnd, tz }, now = Date.now()) {
+  return isQuietHour(Number(wardLocalNowISO(tz, now).slice(11, 13)), quietStart, quietEnd);
+}
+
 /**
  * Is `hour` (0–23) inside the quiet window [start, end)? Wraps midnight when
  * start > end (e.g. 23 → 08). start === end disables the window (never quiet),

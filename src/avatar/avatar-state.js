@@ -59,9 +59,14 @@ export async function setMood(raw, { source = 'tool', surface = null, now = Date
   const hit = resolveMood(raw, vocabulary);
   if (!hit) return { ok: false, reason: 'unknown', vocabulary };
   const at = new Date(now).toISOString();
+  // The same mood again (a streamed reply's tag is seen twice: as it streams
+  // and as it's stored) only restarts the hold; apps hear about changes.
+  let prev = null;
+  try { prev = await readState(file); } catch { /* unreadable: treat as no mood */ }
+  const same = prev?.mood === hit.name && Date.parse(prev.setAt) && now - Date.parse(prev.setAt) < moodHoldMs(settings);
   _state = { mood: hit.name, setAt: at, source, surface };
   await writeJsonState(file, _state);
-  avatarEvents.emit('mood', { mood: hit.name, label: hit.label, source, surface, at });
+  if (!same) avatarEvents.emit('mood', { mood: hit.name, label: hit.label, source, surface, at });
   return { ok: true, mood: hit.name, label: hit.label };
 }
 

@@ -172,6 +172,22 @@ test('a mood holds, then reads as resting after the hold', async () => {
   assert.deepEqual([later.mood, later.label, later.resting], ['neutral', 'calm', true]);
 });
 
+test('the same mood again restarts the hold without a second event', async () => {
+  const t0 = Date.now();
+  await clients.registerClient('desk-buddy', BUDDY, { now: t0 });
+  const events = [];
+  const on = (e) => events.push(e.mood);
+  state.avatarEvents.on('mood', on);
+  try {
+    await state.setMood('sad', { settings: ON, now: t0 });
+    await state.setMood('sad', { settings: ON, now: t0 + 1000 });          // streamed, then stored
+    await state.setMood('happy', { settings: ON, now: t0 + 2000 });
+    await state.setMood('happy', { settings: ON, now: t0 + 5 * 3_600_000 }); // the hold had run out
+  } finally { state.avatarEvents.off('mood', on); }
+  assert.deepEqual(events, ['sad', 'happy', 'happy']);
+  assert.equal((await state.getMoodState({ now: t0 + 5 * 3_600_000 + 1000, settings: ON })).mood, 'happy');
+});
+
 test('a corrupt mood file reads as resting', async () => {
   const file = path.join(tmp, 'corrupt.json');
   await fsp.writeFile(file, '{ not json');

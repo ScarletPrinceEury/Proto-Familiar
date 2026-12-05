@@ -116,7 +116,7 @@ import {
   resolveAttribution, isIgnored, wardCalendarId,
   writeCalendarCache, readCalendarCache,
 } from './src/gcal/gcal-attribution.js';
-import { listOutbox, acknowledgeOutbox, clearAcknowledged, acknowledgePendingByKind } from './src/safety/outbox.js';
+import { listOutbox, acknowledgeOutbox, clearAcknowledged, acknowledgePendingByKind, markOutboxSeen } from './src/safety/outbox.js';
 import { startSilenceTriageLoop, stopSilenceTriageLoop, DEFAULT_RECHECK_MS } from './src/safety/silence-triage-loop.js';
 import { startReachoutLoop, stopReachoutLoop, reachoutBucketOriginId, isRunning as reachoutRunning } from './src/warmth/reachout-loop.js';
 import { startMemorySweepLoop, stopMemorySweepLoop, isRunning as memorySweepRunning } from './src/memory/memory-sweep-loop.js';
@@ -220,8 +220,10 @@ import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
 import { takeMoodTag, createMoodStreamGuard, chainStreamGuards } from './src/avatar/mood-tag.js';
-import { avatarEnabled, noteReplyMood, takeReplyMood, takeChoiceMood, getMoodState, moodForItem } from './src/avatar/avatar-state.js';
-import { loadAvatarClients, registerClient, unregisterClient, listClients, touchClient, moodVocabulary, resolveMood } from './src/avatar/avatar-clients.js';
+import { avatarEnabled, noteReplyMood, takeReplyMood, takeChoiceMood, moodForItem } from './src/avatar/avatar-state.js';
+import { loadAvatarClients, registerClient, unregisterClient, listClients, touchClient, markConnected, moodVocabulary, resolveMood } from './src/avatar/avatar-clients.js';
+import { feedSnapshot, subscribeFeed, PING_MS as AVATAR_PING_MS } from './src/avatar/avatar-feed.js';
+import { quietConfigFromSettings, isQuietNow } from './src/schedule/active-hours.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
 import { listKnocks, dismissKnock, listLocationKnocks, dismissLocationKnock, listServers, dismissServer } from './src/village/knocks.js';
 
@@ -6024,14 +6026,48 @@ app.delete('/api/avatar/clients/:id', async (req, res) => {
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// The mood as a face should show it now. `?client=<id>` also marks that app seen.
+// What a face should show now: mood, busy, sleepy, unread. `?client=<id>`
+// also marks that app seen. The same snapshot the feed opens with.
 app.get('/api/avatar/state', async (req, res) => {
   if (avatarOff(res)) return;
   try {
     if (typeof req.query.client === 'string') await touchClient(req.query.client);
-    const mood = await getMoodState();
-    res.json({ enabled: true, vocabulary: moodVocabulary(), ...(mood ? { mood } : { mood: null }) });
+    res.json({ enabled: true, ...(await feedSnapshot()) });
   } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// The live feed (SSE): hello (the snapshot), then mood / busy / idle / sleepy /
+// outbox as they happen, and a ping every 25 s. `?client=<id>` keeps that app
+// active while connected. A failure here only ends this feed.
+app.get('/api/avatar/events', async (req, res) => {
+  if (avatarOff(res)) return;
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  const send = (event, data) => {
+    if (!res.writableEnded) res.write(`event: ${event}
+data: ${JSON.stringify(data)}
+
+`);
+  };
+  const clientId = typeof req.query.client === 'string' && listClients().some(c => c.id === req.query.client)
+    ? req.query.client : null;
+  let off = null, ping = null;
+  res.on('close', () => {
+    off?.();
+    clearInterval(ping);
+    if (clientId) markConnected(clientId, false);
+  });
+  try {
+    if (clientId) { markConnected(clientId, true); await touchClient(clientId); }
+    send('hello', await feedSnapshot());
+    off = subscribeFeed(send);
+    ping = setInterval(() => send('ping', {}), AVATAR_PING_MS);
+  } catch (err) {
+    console.warn('[avatar] feed failed to start:', err?.message ?? err);
+    if (!res.writableEnded) res.end();
+  }
 });
 
 // Outbox (M11/M12 delivery surface)
@@ -6040,6 +6076,17 @@ app.get('/api/outbox', async (req, res) => {
   const limit = Number.isFinite(+req.query.limit) ? +req.query.limit : 50;
   try { res.json({ items: await listOutbox({ pendingOnly, limit }) }); }
   catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// A surface (an avatar app) showed this item. Recorded; never acknowledged.
+app.post('/api/outbox/:id/seen', async (req, res) => {
+  try {
+    const surface = typeof req.body?.surface === 'string' ? req.body.surface : '';
+    const r = await markOutboxSeen({ id: req.params.id, surface });
+    if (r.error) return res.status(400).json(r);
+    if (r.found === false) return res.status(404).json(r);
+    res.json(r);
+  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 app.post('/api/outbox/:id/acknowledge', async (req, res) => {
@@ -7727,14 +7774,7 @@ function startSilenceTriage() {
 // bug class 0.7.86 fixed for reminders. Start==end disables the window.
 // Defaults to 23:00–08:00 ward-local.
 function isWarmthQuietHours() {
-  const s = readSettingsSync();
-  let start = Number(s?.warmthQuietHoursStart);
-  let end   = Number(s?.warmthQuietHoursEnd);
-  if (!Number.isInteger(start) || start < 0 || start > 23) start = 23;
-  if (!Number.isInteger(end)   || end   < 0 || end   > 23) end   = 8;
-  if (start === end) return false; // window disabled
-  const h = Number(wardLocalNowISO(s?.wardTimeZone).slice(11, 13));
-  return start < end ? (h >= start && h < end) : (h >= start || h < end);
+  return isQuietNow(quietConfigFromSettings(readSettingsSync()));
 }
 
 function startReachout() {

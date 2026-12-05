@@ -27,6 +27,7 @@ import { APP_NOTE_KIND, CUT_OFF_NOTE_PREFIX } from '../../message-sanitize.mjs';
 import { appendSessionMessages, readSessionMessages } from './session-log.js';
 import { takeMoodTag } from '../avatar/mood-tag.js';
 import { noteReplyMood } from '../avatar/avatar-state.js';
+import { noteTurnActivity } from '../avatar/avatar-feed.js';
 
 const TURN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 export const isValidTurnId = (id) => typeof id === 'string' && TURN_ID_RE.test(id);
@@ -185,7 +186,7 @@ export function ranToolsHere(turnId) { return _ranTools.has(turnId); }
  * files what was said there for the people who were there, even when the room
  * changed mid-conversation. My human's own room leaves no stamp.
  */
-export function createTurnRecorder({ envelope, write, meta = {}, now = () => new Date().toISOString(), log = (...a) => console.warn('[turn-record]', ...a), onMood = noteReplyMood }) {
+export function createTurnRecorder({ envelope, write, meta = {}, now = () => new Date().toISOString(), log = (...a) => console.warn('[turn-record]', ...a), onMood = noteReplyMood, onActivity = noteTurnActivity }) {
   const { turnId, userMessage, replyMessageId } = envelope;
   const recorded = [];
   let begun = false, finished = false, rounds = 0, partial = '';
@@ -202,6 +203,11 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
     if (!mood) return m;
     try { onMood?.(mood, { surface: surface() }); } catch { /* the face never costs the record */ }
     return { ...m, content: text };
+  };
+  // A face on my human's desk shows when I'm working on a turn (avatar feed).
+  const activity = (type) => {
+    try { onActivity?.(type, { turnId, surface: surface(), audienceTag: meta?.audienceTag ?? null }); }
+    catch { /* the face never costs the record */ }
   };
   const persist = async (msgsIn, { remove = [] } = {}) => {
     const msgs = msgsIn.map(untag);
@@ -223,6 +229,7 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
     async begin() {
       if (begun) return;
       begun = true;
+      activity('busy');
       const room = meta?.audienceTag;
       await persist([room && room !== 'ward-private' ? { ...userMessage, audienceTag: room } : userMessage]);
     },
@@ -246,6 +253,7 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
       if (content.trim()) {
         await persist([replyMessage({ id: replyMessageId, turnId, content, timestamp: now() })], { remove: [cutOffNoteId(turnId)] });
       }
+      activity('idle');
     },
     /**
      * Called once the request is over, whatever happened. A turn that began and
@@ -264,6 +272,7 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
         if (msgs.length) await persist(msgs);
       } finally {
         finished = true;
+        activity('idle');
         if (_active.get(turnId) === done) _active.delete(turnId);
         settleDone();
       }
