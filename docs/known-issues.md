@@ -7,6 +7,19 @@ version that fixed it, rather than leaving it here stale.
 
 ---
 
+### "Next time we talk" intentions never come back on their own
+
+An intention with an `on_next_contact` trigger is stored in Unruh, but nothing
+puts it in front of the Familiar when my human is back: `intentions_due` skips
+that trigger by design ("surfaced elsewhere"), and no live-turn block lists
+them. The Familiar sees them only when it calls `intention_list` itself. So a
+homecoming gets the whole queue or none of it, quiet moments set duplicates of
+items they can't see, and 81% of them end dropped, mostly by noticing's
+five-day aging check. Promises caught without a time are filed the same way.
+Pondering's tells to my human live in a second store (the Ponderings tome's
+deferred tells), which does come back, once. Plan: D2, step 1 (and step 2 for
+the single store) in `known-issues-fix-plans.md`.
+
 ### A slow picture in a Discord DM or the web chat gets no late look
 
 0.14.123 gives a Discord guild room one more turn when a picture's description
