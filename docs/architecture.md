@@ -1444,7 +1444,14 @@ the whole deliberation — every round and every tool call — at
 and keeps what already ran: a reach-out that went out makes the tick `acted`
 (flagged `timedOut`); a cut-short turn with nothing proactive is
 `deliberation_failed` (no streak change, next tick looks again). Both land in
-`logs/noticing-events.jsonl` with `error` + `timedOut`. **A failed look isn't a
+`logs/noticing-events.jsonl` with `error` + `timedOut`. **The brief shows the
+"next time we talk" queue (ward-signed 0.14.131, D2 step 3):** `noticingDeliberate`
+lists my open next-contact intentions (`nextContactQueueFrom`, oldest five plus
+the total) in a "Waiting for the next time we talk" section, so a quiet moment
+checks before setting a duplicate and can drop or merge what's stale (real
+writes, so they persist). It's context only: never a wake condition, never a
+reason to act, and the "nothing specific is flagged" line still shows when
+nothing else is. **A failed look isn't a
 look (ward-signed 0.14.121, known-issues D1):** only a tick whose look ran (acted /
 stood down) or found nothing ready adds due ids to `_seenDue`; a
 `deliberation_failed` leaves them unseen. A failed look at a due intention gets

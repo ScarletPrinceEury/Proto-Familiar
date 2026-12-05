@@ -242,6 +242,7 @@ export function buildNoticingPrompt({
   threatTier = 'calm', hasFlagDistress = false, recentConversation = '', recentMemories = '',
   careFacts = '',
   closeTools = 'schedule_calibrate_link and schedule_resolve',
+  nextContactQueue = null,   // { items, total } — what's waiting for next time we talk (D2 step 3)
 }) {
   const hasOpen = Array.isArray(openEvents) && openEvents.length > 0;
 
@@ -269,7 +270,21 @@ export function buildNoticingPrompt({
   // NOT a reason to go quiet, least of all when concern is elevated.
   // careFacts (ward-signed 0.14.70): my human's care-critical standing facts,
   // already formatted (care-facts.js) — they no longer ride in my identity.
+  // What's waiting for the next time we talk (D2 step 3, ward-signed
+  // 2026-12-05). Without it a quiet moment set duplicates of items it couldn't
+  // see, and every homecoming got the whole pile. Context only: it never wakes
+  // me, and dropping or merging here persists because those are real writes.
+  const queueItems = Array.isArray(nextContactQueue?.items) ? nextContactQueue.items : [];
+  const queueTotal = Number(nextContactQueue?.total) || queueItems.length;
+  const queueSection = queueItems.length
+    ? `\n\nWaiting for the next time we talk (${queueTotal} in all, oldest first):\n` +
+      queueItems.map(i => `- (${i.id}) ${i.what} · ${i.closes === 'said' ? 'say' : 'do'}`).join('\n') +
+      (queueTotal > queueItems.length ? `\n- …and ${queueTotal - queueItems.length} more (intention_list shows them).` : '') +
+      `\nBefore I set a new one for next time, I check it isn't already here. If two say the same thing I keep one and drop the other (intention_drop), and one that isn't true any more I let go.`
+    : '';
+
   const contextSection =
+    queueSection +
     (recentConversation ? `\n\nOur current conversation:\n${recentConversation}` : '') +
     (recentMemories     ? `\n\nWhat I remember from today and yesterday:\n${recentMemories}` : '') +
     (careFacts          ? `\n\n${careFacts}` : '');
