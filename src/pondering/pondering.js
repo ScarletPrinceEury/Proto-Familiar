@@ -123,8 +123,16 @@ export function buildGroundingBlock(grounding) {
 
   // D2 step 4: this thread keeps coming back and nothing I've planned links to
   // it yet, so I get to make it a plan of my own (code links it to the thread).
+  // D2 step 5: a project of my own, which pondering picked up in my free time.
+  // The topic line above is the project itself; "where I got to last time"
+  // (same topic) carries the progress between sittings.
+  if (grounding.project?.what) {
+    const why = grounding.project.why ? ` — ${String(grounding.project.why).trim()}` : '';
+    parts.push(`This is one of my own projects, something I set out to do for myself${why}. I spend this bit of free time on it: where it's at, and what the next step is. If it's finished, I say so with "project_done": true.`);
+  }
+
   if (grounding.planOffer?.label) {
-    parts.push(`This one keeps coming back to me. If there's something I'd like to actually do about it — make something, try something, look into it, ask someone — I write it in "intentions" as a plan for myself. It stays linked to this thread.`);
+    parts.push(`This one keeps coming back to me. If there's something I'd like to actually do about it — make something, try something, look into it, ask someone — I write it in "intentions" as a plan for myself. It stays linked to this thread and comes back when I've got free time to think, like now.`);
   }
 
   // People from the Village I can carry a thought toward — the roster is
@@ -188,7 +196,8 @@ I return ONLY valid JSON with this exact shape (no markdown fences, no commentar
     }
   ],
   "drawn_to": ["a new thread I want to keep thinking about"]${grounding?.planOffer?.label ? `,
-  "intentions": [{ "what": "what I mean to do, first person", "why": "what I'm reaching for" }]` : ''}
+  "intentions": [{ "what": "what I mean to do, first person", "why": "what I'm reaching for" }]` : ''}${grounding?.project?.what ? `,
+  "project_done": false` : ''}
 }
 
 ${grounding?.planOffer?.label ? 'wants_to_save, drawn_to and intentions are all OPTIONAL' : 'wants_to_save and drawn_to are both OPTIONAL'} — I omit them or leave them [] when nothing genuine came up. Each intent carries its kind and a short summary so future-me knows what to file and where, or what I wanted to bring up.`;
@@ -439,6 +448,11 @@ export function parsePondering(raw) {
     }
     if (labels.length) result.drawn_to = labels;
   }
+  // project_done (D2 step 5): on a ponder about a project of my own, I say when
+  // it's finished. Only a literal true counts; anything else leaves it open.
+  if (parsed.project_done === true) {
+    result.project_done = true;
+  }
   // intentions (Initiative Pass 3): reflection can end in COMMITMENTS, not
   // just grades — "the last three alerts landed too late → every morning I
   // widen the lead times." Each is routed to the intentions store by the
@@ -446,7 +460,7 @@ export function parsePondering(raw) {
   // flood the store; malformed entries dropped. Trigger/condition/refs are
   // optional and pass through to intention_set's own validation.
   if (Array.isArray(parsed.intentions)) {
-    const TRIGGER_KINDS = new Set(['at', 'phase', 'on_next_contact', 'none']);
+    const TRIGGER_KINDS = new Set(['at', 'phase', 'on_next_contact', 'free_time', 'none']);
     const out = [];
     for (const raw of parsed.intentions) {
       if (out.length >= 3) break;
@@ -665,6 +679,8 @@ export async function ponderOnce({
     // Missing from this return since the routing was added (0.8.65), so no
     // reflection commitment was ever stored; fixed 0.14.132.
     intentions:              parsed.intentions ?? [],
+    // A project ponder said the project is finished (D2 step 5).
+    project_done:            parsed.project_done === true,
   };
 }
 

@@ -50,7 +50,7 @@ import {
   shutdownUnruh, shutdownPhylactery, markPeersShuttingDown,
   reportSurfacingOutcomes, listBookmarks,
   memByTimerange, getRecentMemoryLines,
-  setIntention, roundsForWard, listIntentions, getDueIntentions, completeIntention,
+  setIntention, roundsForWard, listIntentions, getDueIntentions, completeIntention, markIntentionFired,
   addVillagerTell,
   listTrackers, readTracker, archiveTracker, dropTracker, trackerReflectionSeries,
   ensureTrackerFromTemplate, createTrackerFromTemplate, listTrackerTemplates, logTrackerEntry, useTrackerItem,
@@ -68,12 +68,12 @@ import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
 import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
 import { pendingTellsFrom, nextContactQueueFrom } from './src/schedule/next-contact.js';
-import { matchInterestLabel, closestPulls, planOfferFor, planIntentionFrom } from './src/pondering/interest-plans.js';
+import { matchInterestLabel, closestPulls, planOfferFor, planIntentionFrom, freeTimeProjectsFrom } from './src/pondering/interest-plans.js';
 import { consolidatePonderings, consolidateYearlyPonderings, restorePonderingConsolidation } from './src/pondering/pondering-consolidate.js';
 import { createHolisticBackup, extractBackup, layDownFileStores } from './src/backup/holistic-backup.js';
 import { startPonderingLoop, stopPonderingLoop, isRunning as ponderingRunning, clampChance } from './src/pondering/pondering-loop.js';
 import { startNoticingLoop, stopNoticingLoop, resetNoticingCooldown, isRunning as noticingRunning } from './src/safety/noticing-loop.js';
-import { buildNoticingPrompt, noticingMessages, runNoticingToolLoop, AGING_INTENT_MS, AGING_TASK_MS, OVERDUE_EVENT_GRACE_MS } from './src/safety/noticing.js';
+import { buildNoticingPrompt, noticingMessages, runNoticingToolLoop, AGING_TASK_MS, OVERDUE_EVENT_GRACE_MS, agingUntriggered } from './src/safety/noticing.js';
 import { readAskedMap, writeAskedMap, filterRecentlyAsked, stampAsked, pruneAsked } from './src/safety/noticing-outcomes.js';
 import { holdForChat, releaseHeld } from './src/safety/noticing-held.js';
 import { connectionChain } from './src/util/connection-chain.js';
@@ -6855,6 +6855,24 @@ function startAutonomousPondering() {
     // Threads: one hop along a related_to edge, so a ponder can wander from
     // the topic it was drawn from instead of always sampling by weight.
     getRelated: (id) => relatedInterests(id),
+    // D2 step 5: my own projects (free_time intentions) join the pick, each at
+    // most once a day (not yet pondered on my human's local today).
+    getProjects: async () => {
+      const listed = await listIntentions({ limit: 200 }).catch(() => ({ intentions: [] }));
+      const today = wardLocalNowISO(readSettingsSync()?.wardTimeZone || null).slice(0, 10);
+      return freeTimeProjectsFrom(listed?.intentions, today);
+    },
+    // After a sitting on a project: mark it pondered today, and close it if the
+    // ponder said it's finished.
+    onProjectPondered: async ({ project, result }) => {
+      await markIntentionFired({ id: project.id });
+      if (result?.project_done) {
+        const r = await completeIntention({ id: project.id });
+        console.log(`[pondering] project "${String(project.what).slice(0, 60)}" → ${r?.ok !== false ? 'finished' : `couldn't close: ${r?.error ?? 'unknown'}`}`);
+      } else {
+        console.log(`[pondering] spent some free time on my project "${String(project.what).slice(0, 60)}"`);
+      }
+    },
     threadChance: () => clampChance(readSettingsSync().ponderThreadChance),   // Settings → "Wander chance"
     runPonder: async (topic /* string OR { mode:'reflection', ... } */, picked = null, opts = {}) => {
       const s    = readSettingsSync();
@@ -6925,6 +6943,8 @@ function startAutonomousPondering() {
           memories, recent, threadFrom: opts?.threadFrom ?? null,
           knownPulls: closestPulls(topic, liveInterests),
           ...(planOffer ? { planOffer } : {}),
+          // A sitting on a project of my own (D2 step 5).
+          ...(opts?.project?.what ? { project: { what: opts.project.what, why: opts.project.why ?? null } } : {}),
         };
 
         // Creation path #2: give the ponder a roster of Village people it may
@@ -7835,9 +7855,8 @@ async function gatherNoticingWakeInputs() {
 
   // Aging: my own intentions with no firing trigger, older than the threshold,
   // plus any still-unsaid tells. Capped so the report stays legible.
-  const untriggered = (allIntents?.intentions ?? []).filter(i =>
-    (i.trigger?.kind === 'none' || i.trigger?.kind === 'on_next_contact')
-    && i.created_at && (nowMs - Date.parse(i.created_at) > AGING_INTENT_MS));
+  // (free_time projects age only when pondering hasn't picked them up — D2 step 5)
+  const untriggered = agingUntriggered(allIntents?.intentions, nowMs);
   // Every unsaid tell counts, whatever its age, as before D2 step 2: they're
   // 'said' next-contact intentions now, plus any still in the tome because
   // Unruh couldn't take them yet. De-duplicated (an old tell is also untriggered).

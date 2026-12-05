@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 34;
+export const MANUAL_TOME_VERSION = 35;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -187,7 +187,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
   );
   add(
     ['drawn to', 'my own threads', 'curiosity', 'keeps coming back', 'plan for myself', 'interests'],
-    `[Manual: My own threads] When something pulls at me while I'm pondering, I name it in drawn_to and it becomes one of my interests. If I name the same pull again in different words, the app files it on the thread I already have, so it builds up instead of starting over; the ponder also shows me the threads close to what I'm thinking about, so I can use a name exactly. When one of my own threads keeps coming back and I haven't planned anything for it yet, the ponder offers to make it a plan: whatever I write in "intentions" is kept as an intention linked to that thread.`,
+    `[Manual: My own threads] When something pulls at me while I'm pondering, I name it in drawn_to and it becomes one of my interests. If I name the same pull again in different words, the app files it on the thread I already have, so it builds up instead of starting over; the ponder also shows me the threads close to what I'm thinking about, so I can use a name exactly. When one of my own threads keeps coming back and I haven't planned anything for it yet, the ponder offers to make it a plan: whatever I write in "intentions" is kept as an intention linked to that thread. A plan like that, or any intention I set with {"kind":"free_time"}, is a project of my own: it comes back when I've got free time to think, at most once a day, and the ponder asks where it's at and what's next. When it's finished I say "project_done": true and it closes.`,
     { comment: 'My own threads' },
   );
 

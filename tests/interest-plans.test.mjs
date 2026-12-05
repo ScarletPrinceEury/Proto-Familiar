@@ -89,7 +89,7 @@ test('planIntentionFrom: linked to the interest by id in code, my words kept', (
     what: 'I sketch the gear train',
     why: 'it keeps coming back to me (copper sundial project)',
     refs: ['copper-sundial-k2', 'm-1'],
-    trigger: { kind: 'none' },
+    trigger: { kind: 'free_time' },
     source: 'pondering',
   });
   assert.equal(planIntentionFrom({ what: '  ' }, offer), null);
