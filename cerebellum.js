@@ -3245,13 +3245,13 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'search_conversation',
-      description: "I look back through what my human and I have actually SAID — the raw messages in our recent sessions, not my distilled memory of them. I reach for this when I need to know how something specific went or what we decided and it isn't in front of me: I can search by words we'd likely have used, OR hand it a stretch of time (since_hours) to read back everything from then. That time mode is the reliable one right after I notice an outcome I was about to ask about — my human's answer often doesn't repeat the event's name (\"it wasn't as scary\"), so I read the window rather than guess keywords. For my distilled memories and facts I use recall instead; this is the verbatim transcript. It reads my own chats with my human and the group rooms we share (not a villager's private DM), and it only ever runs in my own private thinking — nothing it turns up is shown to anyone else.",
+      description: "I look back through what my human and I have actually SAID — the raw messages in our sessions, all the way back, not my distilled memory of them. I reach for this when I need to know how something specific went or what we decided and it isn't in front of me: I can search by words we'd likely have used, OR hand it a stretch of time (since_hours) to read back everything from then. That time mode is the reliable one right after I notice an outcome I was about to ask about — my human's answer often doesn't repeat the event's name (\"it wasn't as scary\"), so I read the window rather than guess keywords. For my distilled memories and facts I use recall instead; this is the verbatim transcript. It reads my own chats with my human and the group rooms we share (not a villager's private DM), and it only ever runs in my own private thinking — nothing it turns up is shown to anyone else.",
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Words or a phrase we\'d likely have used. Optional if I give since_hours instead.' },
           since_hours: { type: 'number', description: 'Read back everything we said in the last this-many hours (e.g. 9 to cover since this morning). Optional — the keyword-free way to check whether my human already told me an outcome.' },
-          days: { type: 'number', description: 'How many days back to search when I don\'t give since_hours (default 14, max 60).' },
+          days: { type: 'number', description: 'Only look this many days back. Optional: without it I search everything we\'ve ever said.' },
           limit: { type: 'number', description: 'Most matches to return (default 8).' },
         },
         required: [],

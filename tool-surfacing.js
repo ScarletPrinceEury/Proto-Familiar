@@ -235,7 +235,9 @@ const TRIGGERS = {
   files: {
     // list/read my own folder + search my past sessions. The glance-back intent
     // ("where did I say that", "in the group chat") surfaces search_sessions.
-    text: /\b(your (files|folder|logs?)|session logs?|our (conversation|chat|talk|sessions?) (on|from|about)|read (the|your) \w+ (file|log|tome)|where (did|do) (i|we|you) (say|mention|talk|bring (it|that) up)|find (that|the|our|where) (conversation|chat|session|thread)|search (my|our|your|the|back through) (logs?|sessions?|chats?|conversations?)|in the (group|other) (chat|room|server)|glance back)\b/i,
+    // So does being asked to remember a conversation ("do you remember when we…",
+    // ward decision 2026-12-05): without it I answered from memory alone.
+    text: /\b(your (files|folder|logs?)|session logs?|our (conversation|chat|talk|sessions?) (on|from|about)|read (the|your) \w+ (file|log|tome)|where (did|do) (i|we|you) (say|mention|talk|bring (it|that) up)|find (that|the|our|where) (conversation|chat|session|thread)|search (my|our|your|the|back through) (logs?|sessions?|chats?|conversations?)|in the (group|other) (chat|room|server)|glance back|(do|did|don'?t|can) you (still )?(remember|recall)|remember (when|that time|the time|how|what) (we|i|you)|(we|you and i|i) (talked|spoke|chatted|were talking) about|the (other|last) time we|(a while|some time) (back|ago) we)\b/i,
     blocks: [],
   },
   maintenance: {

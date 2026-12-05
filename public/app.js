@@ -6522,6 +6522,14 @@ function closeLogsModal() {
 }
 
 let _logsSortMode = 'recent';   // 'recent' | 'location'
+// Search (ward decision 2026-12-05): with hundreds of conversations and no
+// way to jump, older ones looked gone. The box matches where and when right
+// away, and what was said once the server has looked (/api/logs/search).
+let _logsSessions = [];
+let _logsQuery = '';
+let _logsContentHits = null;    // Set of sessionIds whose messages matched, or null
+let _logsSearchTimer = null;
+let _logsSearchSeq = 0;
 
 async function refreshLogsList() {
   const container = $('logs-list');
@@ -6557,6 +6565,21 @@ async function refreshLogsList() {
       _logsSortMode = e.target.value === 'location' ? 'location' : 'recent';
       refreshLogsList();
     });
+    const search = document.createElement('input');
+    search.type = 'search';
+    search.id = 'logs-search';
+    search.className = 'vl-search logs-search';
+    search.placeholder = 'Search conversations…';
+    search.setAttribute('aria-label', 'Search conversations by place, date, or what was said');
+    search.autocomplete = 'off';
+    search.value = _logsQuery;
+    search.addEventListener('input', () => {
+      _logsQuery = search.value;
+      _logsContentHits = null;
+      renderLogRows();
+      scheduleLogsContentSearch();
+    });
+    bar.prepend(search);
 
     // "Close all open" — finalize every unfinished session at once (skips the
     // active one). Only shown when there's more than one still open, so it stays
@@ -6578,8 +6601,91 @@ async function refreshLogsList() {
       bar.appendChild(closeAll);
     }
     container.appendChild(bar);
+    const rows = document.createElement('div');
+    rows.id = 'logs-rows';
+    container.appendChild(rows);
+    _logsSessions = sessions;
+    renderLogRows();
+    if (_logsQuery.trim()) scheduleLogsContentSearch();
+  } catch (err) {
+    container.innerHTML = `<p class="logs-error">⚠ Failed to load sessions: ${esc(String(err.message))}</p>`;
+  }
+}
 
-    for (const s of sessions) {
+/** Month heading text for a session in the newest-first list. */
+function logMonthLabel(s) {
+  if (!s.startedAt) return null;
+  const d = new Date(s.startedAt);
+  return Number.isNaN(d.getTime()) ? null : d.toLocaleString([], { month: 'long', year: 'numeric' });
+}
+
+/** The sessions the search box lets through: place, date, model, or (once the
+ *  server has looked) something said in them. */
+function visibleLogSessions(sessions) {
+  const q = _logsQuery.trim().toLowerCase();
+  if (!q) return sessions;
+  const terms = q.split(/\s+/).filter(Boolean);
+  return sessions.filter((s) => {
+    if (_logsContentHits?.has(s.sessionId)) return true;
+    const d = s.startedAt ? new Date(s.startedAt) : null;
+    const hay = [
+      s.locationLabel || 'Web chat', s.platform, s.provider, s.model,
+      d && !Number.isNaN(d.getTime()) ? d.toLocaleString([], { month: 'long', day: 'numeric', year: 'numeric' }) : '',
+      d && !Number.isNaN(d.getTime()) ? d.toLocaleString([], { month: 'short', year: 'numeric' }) : '',
+      // English month names too, whatever language the browser is set to.
+      d && !Number.isNaN(d.getTime()) ? d.toLocaleString('en', { month: 'long', day: 'numeric', year: 'numeric' }) : '',
+      s.startedAt?.slice(0, 10) ?? '',
+    ].join(' ').toLowerCase();
+    return terms.every(t => hay.includes(t));
+  });
+}
+
+/** Ask the server to look through what was said, a moment after typing stops. */
+function scheduleLogsContentSearch() {
+  clearTimeout(_logsSearchTimer);
+  const q = _logsQuery.trim();
+  if (q.length < 3) return;
+  _logsSearchTimer = setTimeout(async () => {
+    const seq = ++_logsSearchSeq;
+    const note = $('logs-search-note');
+    if (note) note.textContent = 'Looking through what was said…';
+    try {
+      const res = await fetch(`/api/logs/search?q=${encodeURIComponent(q)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (seq !== _logsSearchSeq || q !== _logsQuery.trim()) return;   // a newer search took over
+      _logsContentHits = new Set((data.hits ?? []).map(h => h.sessionId));
+      renderLogRows();
+    } catch {
+      if (seq === _logsSearchSeq && $('logs-search-note')) $('logs-search-note').textContent = "Couldn't search what was said just now; place and date still work.";
+    }
+  }, 450);
+}
+
+function renderLogRows() {
+  const rows = $('logs-rows');
+  if (!rows) return;
+  rows.innerHTML = '';
+  const shown = visibleLogSessions(_logsSessions);
+  if (_logsQuery.trim()) {
+    const note = document.createElement('p');
+    note.id = 'logs-search-note';
+    note.className = 'logs-search-note';
+    const said = _logsContentHits ? ` (${_logsContentHits.size} by what was said)` : '';
+    note.textContent = `${shown.length} conversation${shown.length === 1 ? '' : 's'} found${said}.`;
+    rows.appendChild(note);
+  }
+  if (!shown.length) return;
+  let lastMonth = null;
+  for (const s of shown) {
+    const month = _logsSortMode === 'recent' ? logMonthLabel(s) : null;
+    if (month && month !== lastMonth) {
+      const h = document.createElement('div');
+      h.className = 'logs-month';
+      h.textContent = month;
+      rows.appendChild(h);
+      lastMonth = month;
+    }
       const isActive  = s.sessionId === state.sessionId;
 
       // Build human-readable date/time label: "May 11, 2026, 14:30 → 17:45"
@@ -6673,10 +6779,7 @@ async function refreshLogsList() {
       });
       actions.appendChild(delBtn);
 
-      container.appendChild(row);
-    }
-  } catch (err) {
-    container.innerHTML = `<p class="logs-error">⚠ Failed to load sessions: ${esc(String(err.message))}</p>`;
+      rows.appendChild(row);
   }
 }
 

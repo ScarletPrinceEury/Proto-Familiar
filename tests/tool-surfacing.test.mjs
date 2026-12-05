@@ -893,4 +893,18 @@ import { explainSelection } from '../tool-surfacing.js';
   );
 }
 
+{
+  // Being asked to remember a conversation brings the session search
+  // (ward decision 2026-12-05): without it I answered from memory alone.
+  for (const turnText of [
+    'do you remember when we planned the garden?',
+    "Don't you remember what I said about June?",
+    'remember when we talked about the silkies',
+    'the other time we went over this',
+    'we talked about it a few months ago',
+  ]) assert.ok(selectModules({ turnText }).has('files'), turnText);
+  assert.ok(!selectModules({ turnText: 'remember to drink water' }).has('files'), 'a plain reminder is not a look back');
+}
+
 console.log('[tool-surfacing] All tests passed');
+

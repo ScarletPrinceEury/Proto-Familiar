@@ -3117,6 +3117,24 @@ app.get('/api/logs', async (_req, res) => {
 });
 
 // GET /api/logs/:id — retrieve a full session log
+// GET /api/logs/search?q= — which sessions mention these words (all of them in
+// one message), newest first. The Sessions list's search box uses it to find a
+// conversation by what was said (ward decision 2026-12-05). The same helper as
+// my search_sessions tool. Registered before /api/logs/:id so "search" isn't
+// read as a session id.
+app.get('/api/logs/search', async (req, res) => {
+  const q = String(req.query.q ?? '').trim().slice(0, 200);
+  if (q.length < 2) return res.json({ hits: [] });
+  try {
+    const { searchSessions } = await import('./own-files.js');
+    const r = await searchSessions(q, { limit: 500, maxSnippetsPerFile: 1 });
+    if (!r.ok) return res.status(400).json({ error: r.error, hits: [] });
+    res.json({ hits: r.hits.map(h => ({ sessionId: h.sessionId, when: h.when })), truncated: r.truncated });
+  } catch (err) {
+    res.status(500).json({ error: err?.message ?? String(err), hits: [] });
+  }
+});
+
 app.get('/api/logs/:id', async (req, res) => {
   const { id } = req.params;
   if (!isValidSessionId(id))

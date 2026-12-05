@@ -42,6 +42,8 @@ export const RETIRED_LIMITS = Object.freeze([
   { id: 'noticing-retries', version: '0.14.121', text: 'When something I meant to do comes due and the model isn\'t answering, the app tries again (and tries my human\'s backup models), and if it still can\'t, it tells me in our next chat.' },
   { id: 'next-contact', version: '0.14.129', text: 'My "next time we talk" intentions come back on their own now: when my human is back after a quiet stretch, they show under [Next time we talk], so I don\'t have to open my list to find them.' },
   { id: 'measure-image', version: '0.14.134', text: 'I can measure a picture\'s shape (measure_image): its edges, its colours, and a text grid of where it sits. Works even when I can\'t see pictures.' },
+  { id: 'discord-dm-full-history', version: '0.14.139', text: "In my human's Discord DM I read our whole conversation now, like the web chat, not just the last 30 messages." },
+  { id: 'search-all-history', version: '0.14.141', text: 'search_conversation looks through all our conversations now, not just the last two weeks (days narrows it if I want). Being asked "do you remember…" also brings search_sessions.' },
   { id: 'picture-looks', version: '0.14.123', text: 'WebP pictures and big screenshots get looked at now (the app hands my image reader a small JPG copy, and tries my human\'s other image-capable connections if it fails). A picture\'s note says if I\'m still looking or why I couldn\'t, and in a Discord room I get one more turn when a slow look comes through.' },
 ]);
 

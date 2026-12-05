@@ -117,3 +117,17 @@ test('a query with nothing matching, and a missing dir, both yield []', async ()
     assert.deepEqual(await searchSessionLogs({ logsDir: path.join(dir, 'nope'), query: 'x' }), []);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('with no window given, the search reaches all the way back (ward decision 2026-12-05)', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'pf-search-old-'));
+  try {
+    await fs.writeFile(path.join(dir, 'june.json'), JSON.stringify({
+      sessionId: 'june', audienceTag: null,
+      messages: [{ role: 'user', content: 'the silkie hatch day was perfect', timestamp: iso(T0 - 200 * 24 * HOUR) }],
+    }));
+    const all = await searchSessionLogs({ logsDir: dir, query: 'silkie hatch', now: () => T0 });
+    assert.equal(all.length, 1, 'a conversation from 200 days ago is found');
+    assert.deepEqual(await searchSessionLogs({ logsDir: dir, query: 'silkie hatch', now: () => T0, days: 30 }), [],
+      'asking for the last 30 days still narrows it');
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
