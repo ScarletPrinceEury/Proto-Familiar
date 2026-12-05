@@ -75,19 +75,22 @@ export function isWardReadableLog(log) {
  *
  * @param {string}  query          words/phrase; matched case-insensitively (terms ≥2 chars). Optional.
  * @param {number}  sinceMs        only messages at/after this epoch-ms. Optional; overrides `days`.
- * @param {number}  days           lookback when no `sinceMs` (default 14, clamped 1–60).
+ * @param {number}  days           only this many days back, when no `sinceMs`. Optional: without
+ *                                 it every log is searched (ward decision 2026-12-05: the old
+ *                                 14-day default and 60-day ceiling were never signed off, and
+ *                                 hid everything older from me).
  * @param {number}  limit          max matches (default 8, clamped 1–20).
  * @param {boolean} includeVillagerDms also read villager 1:1 DMs (default false — held back).
  */
 export async function searchSessionLogs({
-  logsDir, query = '', sinceMs = null, days = 14, limit = 8,
+  logsDir, query = '', sinceMs = null, days = null, limit = 8,
   now = Date.now, includeVillagerDms = false,
 } = {}) {
   if (!logsDir) return [];
   const q = String(query ?? '').trim().toLowerCase();
   const terms = q ? q.split(/\s+/).filter(t => t.length >= 2) : [];
-  const dayN = Math.min(60, Math.max(1, Number(days) || 14));
-  const cutoff = Number.isFinite(sinceMs) ? sinceMs : now() - dayN * 86400_000;
+  const dayN = Number(days) > 0 ? Math.max(1, Number(days)) : null;
+  const cutoff = Number.isFinite(sinceMs) ? sinceMs : dayN ? now() - dayN * 86400_000 : -Infinity;
 
   let files;
   try { files = (await fsp.readdir(logsDir)).filter(f => f.endsWith('.json')); }

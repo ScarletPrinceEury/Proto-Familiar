@@ -2090,6 +2090,15 @@ button { cursor: pointer; font-family: var(--font); }
   justify-content: flex-end;
   margin-bottom: 8px;
 }
+.logs-toolbar { gap: 8px; align-items: center; }
+.logs-search { flex: 1 1 auto; min-width: 0; }
+.logs-search-note { font-size: 0.78rem; color: var(--text-dim); margin: 0 0 6px; }
+.logs-month {
+  position: sticky; top: 0; z-index: 1;
+  padding: 6px 4px 4px; margin-top: 6px;
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-dim); background: var(--surface);
+}
 .logs-sort-label {
   font-size: 0.73rem;
   color: var(--text-dim);
