@@ -7532,6 +7532,13 @@ function init() {
   $('ke-trk-refresh')?.addEventListener('click', keLoadTrackers);
   $('ke-trk-show-archived')?.addEventListener('change', keLoadTrackers);
   $('ke-trk-new')?.addEventListener('click', keToggleTrackerTemplates);
+  $('ke-disc-refresh')?.addEventListener('click', keLoadDisclosures);
+  $('ke-disc-search')?.addEventListener('input', keRenderDisclosures);
+  $('ke-disc-fine-everyday')?.addEventListener('click', keDisclosuresEverydayFine);
+  $('ke-disc-list')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-id]');
+    if (btn) keDisclosureAction(btn);
+  });
   $('ke-snap-create').addEventListener('click', keCreateSnapshot);
   $('ke-snap-refresh').addEventListener('click', keLoadSnapshots);
   $('ke-backup-export').addEventListener('click', keExportBackup);
@@ -10636,13 +10643,14 @@ async function toggleVoicePreview(row, button, label) {
 // hit /api/entity/* endpoints; destructive ones auto-snapshot server-side
 // so the Snapshots tab is the always-on undo.
 
-const KE_TABS = ['memories', 'coverage', 'graph', 'identity', 'trackers', 'remember', 'snapshots', 'sessions', 'prompts', 'behaviour'];
+const KE_TABS = ['memories', 'coverage', 'graph', 'identity', 'trackers', 'remember', 'disclosures', 'snapshots', 'sessions', 'prompts', 'behaviour'];
 
 function openKnowledgeModal() {
   $('knowledge-modal').classList.remove('hidden');
   bindResizableModal('knowledge-modal-inner', 'pf-knowledge-modal-size');
   keGraphClosePopover();
   keSwitchTab('memories');
+  keRefreshDisclosureCount();
 }
 // Same modal, opened straight on the Sessions tab (Chat sidebar shortcut).
 function openKnowledgeModalOnSessions() {
@@ -10714,6 +10722,7 @@ function keSwitchTab(tab) {
   if (tab === 'identity')   keLoadIdentity();
   if (tab === 'trackers')   keLoadTrackers();
   if (tab === 'remember')   keOpenRememberMap();
+  if (tab === 'disclosures') keLoadDisclosures();
   if (tab === 'snapshots')  keLoadSnapshots();
   if (tab === 'sessions')   refreshLogsList();
   if (tab === 'prompts')    loadPrivateIdentifiers();
@@ -12554,6 +12563,114 @@ async function keOpenRememberMap() {
 }
 
 // ── Snapshots tab ───────────────────────────────────────────────────────
+// ── Opened for sharing (content-regate.js, ward decision 2026-12-05) ──
+// Facts about my human the re-tag pass moved from strictly private to their
+// sharing rules. They review them here, sensitive ones first: "Keep private"
+// puts one back, "Fine" settles it. The Familiar's own turn only carries a
+// count, so this is where the list lives.
+let _keDisc = [];
+
+function keSetDisclosureCount(n) {
+  const el = $('ke-disc-count');
+  if (!el) return;
+  el.textContent = n ? String(n) : '';
+  el.hidden = !n;
+}
+
+async function keRefreshDisclosureCount() {
+  try {
+    const res = await fetch('/api/disclosures');
+    if (res.ok) keSetDisclosureCount((await res.json()).total ?? 0);
+  } catch { /* the count is a hint; the tab still loads the list */ }
+}
+
+async function keLoadDisclosures() {
+  const list = $('ke-disc-list');
+  list.innerHTML = '<p class="logs-loading">Loading…</p>';
+  try {
+    const res = await fetch('/api/disclosures');
+    if (!res.ok) throw new Error(await keReadServerError(res));
+    _keDisc = (await res.json()).items ?? [];
+    keRenderDisclosures();
+  } catch (err) { list.innerHTML = keError(err, "Couldn't load the list."); }
+}
+
+function keRenderDisclosures() {
+  const list = $('ke-disc-list');
+  keSetDisclosureCount(_keDisc.length);
+  const everyday = _keDisc.filter(i => !i.sensitive).length;
+  const bulk = $('ke-disc-fine-everyday');
+  if (bulk) {
+    bulk.disabled = !everyday;
+    bulk.textContent = everyday ? `Everyday ones are fine (${everyday})` : 'Everyday ones are fine';
+  }
+  if (!_keDisc.length) {
+    list.innerHTML = '<p class="logs-empty">Nothing waiting. When your Familiar opens one of your facts to your sharing rules, it shows up here.</p>';
+    return;
+  }
+  const q = ($('ke-disc-search')?.value ?? '').trim().toLowerCase();
+  const shown = q ? _keDisc.filter(i => `${i.brief} ${i.topic} ${i.day ?? ''}`.toLowerCase().includes(q)) : _keDisc;
+  if (!shown.length) { list.innerHTML = '<p class="logs-empty">Nothing matches that search.</p>'; return; }
+  const row = (i) => `
+    <div class="ke-row ke-disc-row" data-id="${esc(i.id)}">
+      <div class="ke-disc-text">${esc(i.brief)}${i.brief.length >= 120 ? '…' : ''}</div>
+      <div class="ke-row-sub"><span class="ke-badge ${i.sensitive ? 'ke-badge-tag-sensitive' : 'ke-badge-tag-open'}">${esc(i.topic)}</span>${i.day ? esc(i.day) : ''}</div>
+      <div class="ke-actions">
+        <button class="btn-secondary ke-disc-private" data-id="${esc(i.id)}">Keep private</button>
+        <button class="btn-ghost ke-disc-fine" data-id="${esc(i.id)}">Fine</button>
+        ${i.brief.length >= 120 ? `<button class="btn-ghost ke-disc-more" data-id="${esc(i.id)}">Show all of it</button>` : ''}
+      </div>
+    </div>`;
+  const group = (title, items) => items.length
+    ? `<div class="ke-row-header">${esc(title)} (${items.length})</div>${items.map(row).join('')}` : '';
+  list.innerHTML = group('Sensitive topics', shown.filter(i => i.sensitive)) + group('Everyday', shown.filter(i => !i.sensitive));
+}
+
+async function keDisclosureAction(btn) {
+  const id = btn.dataset.id;
+  const rowEl = btn.closest('.ke-disc-row');
+  if (btn.classList.contains('ke-disc-more')) {
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/entity/memories/by-id/${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error(await keReadServerError(res));
+      const m = await res.json();
+      const text = m?.content ?? m?.memory?.content ?? m?.result?.content;
+      if (typeof text === 'string' && text.trim()) { rowEl.querySelector('.ke-disc-text').textContent = text; btn.remove(); }
+      else btn.textContent = "Couldn't find the rest";
+    } catch (err) { btn.textContent = "Couldn't load it"; btn.disabled = false; }
+    return;
+  }
+  const keep = btn.classList.contains('ke-disc-private');
+  rowEl.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  try {
+    const res = keep
+      ? await fetch(`/api/disclosures/${encodeURIComponent(id)}/keep-private`, { method: 'POST' })
+      : await fetch('/api/disclosures/fine', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: [id] }) });
+    if (!res.ok) throw new Error(await keReadServerError(res));
+    _keDisc = _keDisc.filter(i => i.id !== id);
+    keRenderDisclosures();
+  } catch (err) {
+    rowEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
+    alert(`${keep ? "Couldn't set that back to private" : "Couldn't save that"}: ${err.message}`);
+  }
+}
+
+async function keDisclosuresEverydayFine() {
+  const ids = _keDisc.filter(i => !i.sensitive).map(i => i.id);
+  if (!ids.length) return;
+  if (!confirm(`Mark all ${ids.length} everyday facts as fine? They stay open to your sharing rules; this only takes them off the list.`)) return;
+  const bulk = $('ke-disc-fine-everyday');
+  bulk.disabled = true;
+  try {
+    const res = await fetch('/api/disclosures/fine', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }) });
+    if (!res.ok) throw new Error(await keReadServerError(res));
+    const done = new Set(ids);
+    _keDisc = _keDisc.filter(i => !done.has(i.id));
+  } catch (err) { alert(`Couldn't save that: ${err.message}`); }
+  keRenderDisclosures();
+}
+
 async function keLoadSnapshots() {
   const list = $('ke-snap-list');
   list.innerHTML = '<p class="logs-loading">Loading…</p>';

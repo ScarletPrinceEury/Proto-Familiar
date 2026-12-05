@@ -1112,6 +1112,7 @@
         <button class="ke-tab"               data-tab="identity"  role="tab">Identity</button>
         <button class="ke-tab"               data-tab="trackers"  role="tab">Trackers</button>
         <button class="ke-tab"               data-tab="remember"  role="tab">Remember</button>
+        <button class="ke-tab"               data-tab="disclosures" role="tab">Opened for sharing<span class="ke-tab-count" id="ke-disc-count" hidden></span></button>
         <button class="ke-tab"               data-tab="snapshots" role="tab">Snapshots</button>
         <button class="ke-tab"               data-tab="sessions"  role="tab">Sessions</button>
         <button class="ke-tab"               data-tab="prompts"   role="tab">Prompts</button>
@@ -1262,6 +1263,16 @@
           <div class="ke-detail" id="ke-remember-detail">
             <p class="logs-loading">Loading remember settings…</p>
           </div>
+        </div>
+
+        <div class="ke-pane" id="ke-pane-disclosures">
+          <div class="ke-toolbar">
+            <input type="search" id="ke-disc-search" class="vl-search" placeholder="Search…" aria-label="Search the facts opened for sharing" autocomplete="off">
+            <button id="ke-disc-fine-everyday" class="btn-secondary">Everyday ones are fine</button>
+            <button id="ke-disc-refresh" class="btn-ghost">Refresh</button>
+          </div>
+          <p class="field-hint">While sorting older private notes, your Familiar moved these facts about you over to your sharing rules: someone only ever sees one if you've trusted their circle with its topic. "Keep private" puts a fact back to just the two of you. "Fine" takes it off this list and leaves it as it is.</p>
+          <div class="ke-list ke-list-full" id="ke-disc-list"></div>
         </div>
 
         <div class="ke-pane" id="ke-pane-snapshots">

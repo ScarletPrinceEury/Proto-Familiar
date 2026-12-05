@@ -2623,6 +2623,20 @@ button { cursor: pointer; font-family: var(--font); }
 .ke-badge-tag-open      { background: #16302c; color: #7fd6c0; }
 .ke-badge-tag-sensitive { background: #37281a; color: #f0b878; }
 
+/* Opened for sharing (Knowledge tab): the fact text wraps, it isn't clipped. */
+.ke-tab-count {
+  display: inline-block; margin-left: 6px; min-width: 1.4em; padding: 0 6px;
+  border-radius: 9px; font-size: 0.7rem; font-weight: 700; text-align: center;
+  background: var(--accent-dim, #1c3a5e); color: var(--accent, #7ab4f5);
+}
+.ke-disc-row { cursor: default; }
+.ke-disc-row:hover { background: transparent; }
+.ke-disc-text { font-size: 0.86rem; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ke-disc-row .ke-row-sub .ke-badge { margin-left: 0; margin-right: 6px; }
+.ke-disc-row .ke-actions { margin: 6px 0 2px; }
+/* Buttons here are their own size; the shared .btn-secondary/.btn-ghost grow to fill a row. */
+.ke-disc-row .ke-actions button, #ke-pane-disclosures .ke-toolbar button { flex: 0 0 auto; }
+
 /* ── Coverage calendar ─────────────────────────────────────────── */
 .ke-cov-month { font-weight: 600; min-width: 9em; text-align: center; }
 .ke-cov-legend { display: flex; gap: 12px; margin-left: auto; align-items: center; flex-wrap: wrap; }

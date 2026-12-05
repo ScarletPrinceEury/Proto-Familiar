@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 39;
+export const MANUAL_TOME_VERSION = 40;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -231,6 +231,12 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['privacy', 'villager', 'other people', 'who can see', 'share with', 'group chat', 'strangers'],
     `[Manual: Privacy & people] {{user}}'s private things stay private to them. Other registered people ("villagers") only see what {{user}}'s sharing settings allow, gated by topic and by who's present; unregistered strangers get nothing personal. Manage people and what each may know in the People panel. In a shared room I speak to the lowest clearance present.`,
     { comment: 'Privacy & villagers' },
+  );
+
+  add(
+    ['opened for sharing', 'opened', 'sharing rules', 'disclosure', 'list_opened_facts', 'keep private', 'what have you opened'],
+    `[Manual: Opened for sharing] When I'm sorting {{user}}'s older private notes, I can open a fact about them to their sharing rules: then someone only ever sees it if {{user}} trusted their circle with its topic. {{user}} goes through what I opened in Knowledge → Opened for sharing. "Keep private" puts a fact back to just us, "Fine" takes it off the list. On my turns with them I get one line: how many are open, how many are sensitive, and what's new since last time. list_opened_facts shows me the whole list, and keep_memory_private puts one back if they ask.`,
+    { comment: 'Opened for sharing' },
   );
 
   add(

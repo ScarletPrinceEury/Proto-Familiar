@@ -122,6 +122,7 @@ import { startReachoutLoop, stopReachoutLoop, reachoutBucketOriginId, isRunning 
 import { startMemorySweepLoop, stopMemorySweepLoop, isRunning as memorySweepRunning } from './src/memory/memory-sweep-loop.js';
 import { startTomeGraduationLoop, stopTomeGraduationLoop } from './src/tomes/tome-graduation-loop.js';
 import { startContentRegateLoop, stopContentRegateLoop } from './src/memory/content-regate-loop.js';
+import { readDisclosureNotices, disclosureReviewList, markDisclosuresFine, keepFactPrivate } from './src/memory/content-regate.js';
 import { startNeedsTrackingLoop, stopNeedsTrackingLoop } from './src/schedule/needs-tracking-loop.js';
 import { startTrackerProjectionLoop, stopTrackerProjectionLoop } from './src/schedule/tracker-projection-loop.js';
 import { startMediaRetentionLoop, stopMediaRetentionLoop } from './src/vision/media-retention-loop.js';
@@ -4732,6 +4733,35 @@ app.delete('/api/entity/memories/by-id/:id', async (req, res) => {
   const result = await deleteMemoryById({ id });
   if (!result.ok) return gatewayDown(res, result.error);
   res.json(result.result ?? { ok: true });
+});
+
+// ── Opened for sharing (ward decision 2026-12-05) ───────────────────
+// My human's review of the facts the re-tag pass opened to their sharing
+// rules (content-regate.js): Knowledge → Opened for sharing lists them,
+// sensitive first. "Fine" settles a notice; "keep private" puts the fact back
+// to strictly private. The same functions my acknowledge_disclosure and
+// keep_memory_private tools use.
+app.get('/api/disclosures', async (_req, res) => {
+  const items = disclosureReviewList(await readDisclosureNotices());
+  res.json({ items, total: items.length, sensitive: items.filter(i => i.sensitive).length });
+});
+
+app.post('/api/disclosures/fine', async (req, res) => {
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== 'string' || !VALID_MEMORY_ID_RE.test(id))) {
+    return badRequest(res, 'ids must be a non-empty array of memory ids');
+  }
+  const r = await markDisclosuresFine(ids);
+  if (r.failed) return res.status(500).json({ ok: false, error: "Couldn't save that. Nothing was changed.", ...r });
+  res.json({ ok: true, ...r });
+});
+
+app.post('/api/disclosures/:id/keep-private', async (req, res) => {
+  const { id } = req.params;
+  if (!VALID_MEMORY_ID_RE.test(id)) return badRequest(res, 'invalid id');
+  const r = await keepFactPrivate(id, { updateMemory: updateMemoryById });
+  if (!r.ok) return gatewayDown(res, r.error);
+  res.json({ ok: true });
 });
 
 app.post('/api/entity/memories/by-id/:id/move', async (req, res) => {
