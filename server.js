@@ -50,7 +50,7 @@ import {
   shutdownUnruh, shutdownPhylactery, markPeersShuttingDown,
   reportSurfacingOutcomes, listBookmarks,
   memByTimerange, getRecentMemoryLines,
-  setIntention, roundsForWard, listIntentions, getDueIntentions,
+  setIntention, roundsForWard, listIntentions, getDueIntentions, completeIntention,
   addVillagerTell,
   listTrackers, readTracker, archiveTracker, dropTracker, trackerReflectionSeries,
   ensureTrackerFromTemplate, createTrackerFromTemplate, listTrackerTemplates, logTrackerEntry, useTrackerItem,
@@ -66,7 +66,8 @@ import { fetchReadable } from './src/search/websearch.js';
 import { startPageWatchLoop, stopPageWatchLoop, isRunning as pageWatchRunning } from './src/browser/page-watch-loop.js';
 import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page-watch.js';
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
-import { ponderOnce } from './src/pondering/pondering.js';
+import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
+import { pendingTellsFrom } from './src/schedule/next-contact.js';
 import { consolidatePonderings, consolidateYearlyPonderings, restorePonderingConsolidation } from './src/pondering/pondering-consolidate.js';
 import { createHolisticBackup, extractBackup, layDownFileStores } from './src/backup/holistic-backup.js';
 import { startPonderingLoop, stopPonderingLoop, isRunning as ponderingRunning, clampChance } from './src/pondering/pondering-loop.js';
@@ -92,7 +93,7 @@ import {
   tagRaisedOutcomes,
   migrateStraySurfaceEvents,
 } from './src/pondering/surface-events.js';
-import { getRecentPonderings, deletePondering, markIntentActedOn, getUnactedIntents } from './src/memory/recent-ponderings.js';
+import { getRecentPonderings, deletePondering, markIntentActedOn, getUnactedIntents, moveTellsToIntentions } from './src/memory/recent-ponderings.js';
 import { startRemindersLoop, stopRemindersLoop } from './src/schedule/reminders-loop.js';
 import {
   selectDueEventAlerts, formatEventAlert, alertWindowBounds,
@@ -6362,6 +6363,19 @@ async function startVillageSync() {
 // get the lock primitive.
 startThalamus();
 
+// One store for "next time" (D2 step 2): unsaid tells still in my Ponderings
+// tome move into Unruh as 'said' next-contact intentions. Idempotent; one
+// Unruh can't take stays in the tome (the [Deferred intents] block still shows
+// it) and the next boot tries again. Fire-and-forget, logged.
+startThalamus()
+  .then(() => moveTellsToIntentions({ storeTell: storeTellAsIntention, listIntentions }))
+  .then(r => {
+    if (r?.moved) console.log(`[pondering] moved ${r.moved} unsaid tell(s) from the Ponderings tome into next-contact intentions`);
+    if (r?.failed) console.warn(`[pondering] ${r.failed} tell(s) couldn't move yet — they stay in the tome; next boot retries`);
+    if (r && r.ok === false) console.warn(`[pondering] moving tells skipped: ${r.error ?? 'unknown'}`);
+  })
+  .catch(err => console.error('[pondering] moving tells failed:', err?.message ?? err));
+
 /**
  * Phylactery housekeeping, serialised. Never throws — every step is
  * fire-and-forget by nature and retries on the next boot.
@@ -6921,6 +6935,8 @@ function startAutonomousPondering() {
         baseUrl:  conn.baseUrl,
         settings: s,
         grounding,
+        // A tell for my human becomes a 'said' next-contact intention (D2 step 2).
+        storeTell: storeTellAsIntention,
       });
       // A curiosity of my own that surfaced while pondering takes root in the
       // interest layer right here, in code — the only self-originated route
@@ -7618,10 +7634,12 @@ function startReachout() {
     getThreat,
     getLastActivity: getLastUserActivity,
     isQuietHours: async () => isWarmthQuietHours(),
+    // My unsaid tells: 'said' next-contact intentions noted in my quiet moments
+    // (D2 step 2 — one store for "next time"), addressed by intention id.
     getPendingTells: async () => {
       try {
-        const intents = await getUnactedIntents({ limit: 5 });
-        return intents.filter(t => t.kind === 'tell');
+        const listed = await listIntentions({ limit: 200 });
+        return pendingTellsFrom(listed?.intentions).slice(0, 5).map(t => ({ id: t.id, summary: t.what }));
       } catch { return []; }
     },
     getWarmVillagers: async () => {
@@ -7646,9 +7664,10 @@ function startReachout() {
         recordReachOut({ message, about, why, channel: 'ward-banner', source })
           .catch(err => console.error('[reachout] recordReachOut failed:', err?.message ?? err));
       }
-      if (enq?.id && !enq?.deduped && tell?.uid && Number.isInteger(tell.index)) {
-        markIntentActedOn({ uid: tell.uid, index: tell.index })
-          .catch(err => console.error('[reachout] markIntentActedOn failed:', err?.message ?? err));
+      // Saying it was the whole action of a tell, so the knock closes it.
+      if (enq?.id && !enq?.deduped && tell?.id) {
+        completeIntention({ id: tell.id })
+          .catch(err => console.error('[reachout] closing the said tell failed:', err?.message ?? err));
       }
       return { ok: !!enq?.id, deduped: !!enq?.deduped };
     },
@@ -7791,8 +7810,20 @@ async function gatherNoticingWakeInputs() {
   const untriggered = (allIntents?.intentions ?? []).filter(i =>
     (i.trigger?.kind === 'none' || i.trigger?.kind === 'on_next_contact')
     && i.created_at && (nowMs - Date.parse(i.created_at) > AGING_INTENT_MS));
-  const agingTells = (Array.isArray(tells) ? tells : []).filter(t => t.kind === 'tell');
-  const agingIntents = [...untriggered, ...agingTells].slice(0, 3);
+  // Every unsaid tell counts, whatever its age, as before D2 step 2: they're
+  // 'said' next-contact intentions now, plus any still in the tome because
+  // Unruh couldn't take them yet. De-duplicated (an old tell is also untriggered).
+  const tellsNow = [
+    ...pendingTellsFrom(allIntents?.intentions),
+    ...(Array.isArray(tells) ? tells : []).filter(t => t.kind === 'tell'),
+  ];
+  const seenAging = new Set();
+  const agingIntents = [...untriggered, ...tellsNow].filter(i => {
+    const key = i?.id ?? `${i?.uid}:${i?.index}`;
+    if (seenAging.has(key)) return false;
+    seenAging.add(key);
+    return true;
+  }).slice(0, 3);
 
   // Aging floating tasks — my human's, no time set, unresolved, drifting past
   // the aging threshold. Floating tasks ride in `nodes` regardless of the time

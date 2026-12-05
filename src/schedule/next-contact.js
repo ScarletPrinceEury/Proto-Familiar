@@ -68,3 +68,28 @@ export function capNextContact(items, cap = NEXT_CONTACT_CAP) {
 export function saidIdsOf(shown) {
   return (Array.isArray(shown) ? shown : []).filter(i => i?.closes === 'said').map(i => i.id);
 }
+
+// Sources that write intentions in my quiet moments, outside a conversation.
+// A next-contact intention from one of these comes up the next time my human
+// writes; one set in chat waits for the next conversation. Mirror of
+// BACKGROUND_SOURCES in unruh/src/unruh/intention.py — keep the two in step.
+export const BACKGROUND_SOURCES = Object.freeze(['pondering', 'reflection', 'noticing']);
+
+/**
+ * My pending tells (D2 step 2): things I noted in a quiet moment that I want to
+ * say to my human, not yet said. Since step 2 they're 'said' next-contact
+ * intentions in Unruh, not entries in the Ponderings tome. One definition for
+ * every reader (warm reach-out's candidates, noticing's aging input), oldest
+ * first. Pure; takes the list intention_list returns.
+ */
+export function pendingTellsFrom(intentions) {
+  return (Array.isArray(intentions) ? intentions : [])
+    .filter(i => i && i.id && i.what
+      && (i.status ?? 'active') === 'active'
+      && i.trigger?.kind === 'on_next_contact'
+      && i.closes === 'said'
+      && !i.surfaced_at
+      && !i.last_fired_date
+      && BACKGROUND_SOURCES.includes(i.source))
+    .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+}

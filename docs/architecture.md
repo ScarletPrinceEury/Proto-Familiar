@@ -1284,12 +1284,13 @@ messages for continuity, is given **recent memories (today + yesterday) via
 `getRecentMemoryLines`** so it cross-checks whether the thing it would raise was
 already answered (the prompt suppresses a redundant re-ask without dampening a
 genuinely fresh reach-out — the reported "brings it up even though we discussed
-it" fix), and is given the pending `tell` intents
-(`getUnactedIntents`, filtered to kind `tell`) and the warm-villager list
+it" fix), and is given the pending tells (since 0.14.130: 'said' next-contact
+intentions from my quiet moments, `pendingTellsFrom`, addressed by intention id
+as `tellId`; an id that wasn't offered closes nothing) and the warm-villager list
 (`getWarmVillagers`: `relationToFamiliar==='warm'` AND Discord-reachable —
 the dormant tag's first real use). On `reach_out` it routes to either a
-ward banner (outbox `kind:'reachout'`, dedup-bucketed; marks the `tell`
-acted-on if one was cited) or a warm-villager DM (`relayToDiscord`, always
+ward banner (outbox `kind:'reachout'`, dedup-bucketed; closes the cited tell
+as done, since saying it was its whole action) or a warm-villager DM (`relayToDiscord`, always
 mirrored to the ward — no covert contact). The prompt is warm-framed, not
 crisis-framed, and follows the proactivity rules (both costs named at equal
 weight; no bias-toward-quiet). This loop never gates a *safety* action —
@@ -1369,8 +1370,21 @@ intentions used to have no way back. Now:
 - Intentions set during a contact wait for the next one.
 - Off-switch: `PROTO_FAMILIAR_NEXT_CONTACT_DISABLED=1` (no contact passed, so
   nothing is listed or closed).
-- Pondering's tells still live in their own store (the Ponderings tome); folding
-  them in is D2 step 2.
+- **One store for "next time" (0.14.130, D2 step 2).** Pondering's tells to my
+  human are kept as 'said' next-contact intentions (`storeTellAsIntention`,
+  source `pondering`), not tome entries; the server passes it to `ponderOnce`
+  (scripts and tests keep the tome path, so a test never spawns Unruh). An
+  intention from a quiet moment (`BACKGROUND_SOURCES`: pondering, reflection,
+  noticing, mirrored in Unruh) is due on the next live turn even mid-contact,
+  the old tell timing; one set in chat waits for the next contact.
+  - At boot `moveTellsToIntentions` moves any unsaid ward tells left in the
+    tome (idempotent; one Unruh can't take stays in the tome, where
+    `[Deferred intents]` still shows it).
+  - Warm reach-out and noticing's aging input read the same tells
+    (`pendingTellsFrom`). Noticing still counts every unsaid tell whatever its
+    age, plus any still in the tome.
+  - Filing intents, session follow-ups and villager tells keep their own
+    stores.
 Reflection can also END in commitments: the pondering output schema gains
 `intentions[]` (≤3/tick, `source:'reflection'`, routed via `setIntention`).
 **The Familiar's rounds** is a ward-facing read-only view (`GET /api/rounds`, routine

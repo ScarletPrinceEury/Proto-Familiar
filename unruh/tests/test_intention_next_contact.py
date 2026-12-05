@@ -107,6 +107,43 @@ def test_contact_since_with_an_offset_is_read_as_local(conn):
     assert [i["id"] for i in intentions.next_contact_due(conn, contact_since="2026-12-05T18:00:00.123")] == [iid]
 
 
+# ── Where it came from decides when it's due (D2 step 2) ─────────────
+
+
+def _set_from(conn, what, source, *, created_at, closes="said"):
+    r = intentions.set_intention(conn, what=what, trigger={"kind": "on_next_contact"},
+                                 closes=closes, source=source)
+    conn.execute("UPDATE intentions SET created_at=? WHERE id=?", (created_at, r["id"]))
+    return r["id"]
+
+
+def test_a_quiet_moment_thought_comes_up_on_the_next_turn(conn):
+    # Pondered mid-conversation, after this contact started: it's for the next
+    # time my human writes, as a deferred tell always was.
+    tell = _set_from(conn, "I ask how the interview went", "pondering", created_at="2026-12-05T18:20:00")
+    due = intentions.next_contact_due(conn, contact_since=CONTACT, now="2026-12-05T18:25:00")
+    assert [i["id"] for i in due] == [tell]
+
+
+def test_one_set_in_chat_still_waits_for_the_next_conversation(conn):
+    _set_from(conn, "I ask how the interview went", "chat", created_at="2026-12-05T18:20:00", closes="done")
+    assert intentions.next_contact_due(conn, contact_since=CONTACT, now="2026-12-05T18:25:00") == []
+
+
+def test_a_quiet_moment_thought_from_after_this_turn_is_not_due_yet(conn):
+    _set_from(conn, "I ask how the interview went", "noticing", created_at="2026-12-05T18:30:00")
+    assert intentions.next_contact_due(conn, contact_since=CONTACT, now="2026-12-05T18:25:00") == []
+
+
+def test_background_sources_match_the_node_mirror():
+    import pathlib, re
+    js = (pathlib.Path(__file__).resolve().parents[2] / "src" / "schedule" / "next-contact.js").read_text(encoding="utf-8")
+    m = re.search(r"BACKGROUND_SOURCES = Object\.freeze\(\[([^\]]*)\]\)", js)
+    assert m, "BACKGROUND_SOURCES not found in next-contact.js"
+    node = [s.strip().strip("'\"") for s in m.group(1).split(",") if s.strip()]
+    assert tuple(node) == intentions.BACKGROUND_SOURCES
+
+
 # ── said: shown once, then closed ────────────────────────────────────
 
 

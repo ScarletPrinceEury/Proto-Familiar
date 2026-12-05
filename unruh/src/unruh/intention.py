@@ -48,6 +48,11 @@ CLOSES          = {"said", "done"}
 DEFAULT_CLOSES  = "done"
 # Most ids one mark_surfaced call takes (a live turn shows a handful at most).
 MAX_SURFACED_IDS = 50
+# Sources that write intentions outside a conversation, in my quiet moments.
+# A next-contact intention from one of these is for the next time my human
+# writes, even mid-conversation (the old deferred-tell timing); one set in chat
+# is for the next conversation. Mirrored in src/schedule/next-contact.js.
+BACKGROUND_SOURCES = ("pondering", "reflection", "noticing")
 # The condition vocabulary — a tiny rules-engine tripwire. Each key is an
 # extra gate the Node side applies to a trigger-due intention before it acts.
 CONDITION_KEYS  = {"minContactGapMs", "needsStatus", "unresolvedRefs"}
@@ -339,24 +344,39 @@ def intentions_due(
     return out
 
 
-def next_contact_due(conn: sqlite3.Connection, *, contact_since: str | None) -> list[dict[str, Any]]:
-    """The 'on_next_contact' intentions waiting for this contact: set before the
-    current contact started (`contact_since`, local-naive; code works it out
-    from my human's activity clock, never the model), still active, never
-    fired, and, for a 'said' one, not shown yet. Oldest first. Intentions set
-    during this contact wait for the next one: that's what "next time we talk"
-    means. The Node side caps how many it renders and marks the 'said' ones it
-    actually showed (mark_surfaced)."""
+def next_contact_due(
+    conn: sqlite3.Connection,
+    *,
+    contact_since: str | None,
+    now: str | None = None,
+) -> list[dict[str, Any]]:
+    """The 'on_next_contact' intentions waiting for this turn, oldest first.
+    Still active, never fired, and, for a 'said' one, not shown yet. When one
+    is due depends on where it came from:
+      - set in a conversation (chat, a caught promise): set before the current
+        contact started (`contact_since`, local-naive; code works it out from
+        my human's activity clock, never the model). One set during this
+        contact waits for the next: that's what "next time we talk" means
+        there.
+      - noted in a quiet moment (BACKGROUND_SOURCES): set before this turn
+        (`now`), so it comes up the next time my human writes, as a deferred
+        tell always did.
+    No contact (a gated room, someone else speaking, a background caller)
+    means nothing is due. The Node side caps how many it renders and marks the
+    'said' ones it actually showed (mark_surfaced)."""
     since = to_local_naive(contact_since) if contact_since else None
     if not since:
         return []
+    turn = to_local_naive(now) or now_iso()
+    marks = ",".join("?" * len(BACKGROUND_SOURCES))
     rows = conn.execute(
-        """SELECT * FROM intentions
+        f"""SELECT * FROM intentions
            WHERE status='active' AND trigger_kind='on_next_contact'
-             AND last_fired_date IS NULL AND created_at < ?
+             AND last_fired_date IS NULL
+             AND (created_at < ? OR (source IN ({marks}) AND created_at <= ?))
              AND NOT (closes='said' AND surfaced_at IS NOT NULL)
            ORDER BY created_at ASC, id ASC""",
-        (since,),
+        (since, *BACKGROUND_SOURCES, turn),
     ).fetchall()
     return [_row_to_dict(r) for r in rows]
 

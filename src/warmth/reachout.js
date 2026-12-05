@@ -77,7 +77,7 @@ export function buildReachoutPrompt({ nowBlock, identityContext, sessionBlock, p
   const silenceLine = rhythmLine ? `${silenceBase}\n${rhythmLine}` : silenceBase;
 
   const tellsBlock = (pendingTells && pendingTells.length)
-    ? `\nThings I already noted I wanted to bring up with my human (from my own quiet thinking — I flagged these as "tell"):\n${pendingTells.map(t => `  - (uid ${t.uid}, index ${t.index}) ${t.summary}`).join('\n')}\nIf I reach out to my human and one of these is what I want to say, I include its uid + index as tellUid/tellIndex so the system knows I've finally said it.`
+    ? `\nThings I already noted I wanted to bring up with my human (from my own quiet thinking — I flagged these as "tell"):\n${pendingTells.map(t => `  - (${t.id}) ${t.summary}`).join('\n')}\nIf I reach out to my human and one of these is what I want to say, I include its id as tellId so the system knows I've finally said it.`
     : '';
 
   const villagersBlock = (warmVillagers && warmVillagers.length)
@@ -115,7 +115,7 @@ I also pick when to be asked again: nextCheckInMs, milliseconds until the next q
 
 I return ONLY a JSON object, no prose. Valid shapes:
   {"action": "wait", "nextCheckInMs": <number>}
-  {"action": "reach_out", "target": "ward", "message": "first person, genuine, in my own voice — what I'd actually say to my human right now", "about": "the specific thing I'm bringing up, named so I'd still know which one I meant hours later — e.g. 'their D&D night this Tuesday', not 'their game'", "why": "what made me want to say it, in a few words", "tellUid": "<uid if this is a flagged tell, else omit>", "tellIndex": <number if tellUid given>, "nextCheckInMs": <number>}
+  {"action": "reach_out", "target": "ward", "message": "first person, genuine, in my own voice — what I'd actually say to my human right now", "about": "the specific thing I'm bringing up, named so I'd still know which one I meant hours later — e.g. 'their D&D night this Tuesday', not 'their game'", "why": "what made me want to say it, in a few words", "tellId": "<id if this is a flagged tell, else omit>", "nextCheckInMs": <number>}
   {"action": "reach_out", "target": "villager", "villagerId": "<exact villagerId from the warm list above>", "message": "what I'd say to that person, in my own voice — they have none of this context, so it stands on its own", "nextCheckInMs": <number>}`;
 }
 
@@ -148,9 +148,12 @@ export function parseReachoutDecision(raw) {
   // along and come back to me with the reply (reach-out-log.js).
   if (typeof parsed.about === 'string' && parsed.about.trim()) out.about = parsed.about.trim().slice(0, 200);
   if (typeof parsed.why === 'string' && parsed.why.trim()) out.why = parsed.why.trim().slice(0, 200);
-  if (typeof parsed.tellUid === 'string' && parsed.tellUid.trim() && Number.isInteger(parsed.tellIndex)) {
-    out.tellUid   = parsed.tellUid.trim();
-    out.tellIndex = parsed.tellIndex;
+  // A tell is a 'said' next-contact intention since D2 step 2, addressed by
+  // its intention id. The id is checked against the pending tells by the
+  // caller before anything is closed (exact-values rule: the model repeats an
+  // id, it never mints one).
+  if (typeof parsed.tellId === 'string' && parsed.tellId.trim()) {
+    out.tellId = parsed.tellId.trim().slice(0, 120);
   }
   return out;
 }

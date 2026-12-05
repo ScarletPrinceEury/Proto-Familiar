@@ -7,16 +7,6 @@ version that fixed it, rather than leaving it here stale.
 
 ---
 
-### "Next time" lives in two stores
-
-My `on_next_contact` intentions (Unruh) come back at a contact since 0.14.129,
-but pondering's tells to my human live in a second store, the Ponderings
-tome's deferred tells, with their own `[Deferred intents]` block. Two lists
-for one job, with different closing rules, and warm reach-out and noticing's
-aging check each read the tome one separately. Plan: D2 step 2 in
-`known-issues-fix-plans.md` (ward sign-off, because it changes what noticing
-reads).
-
 ### A slow picture in a Discord DM or the web chat gets no late look
 
 0.14.123 gives a Discord guild room one more turn when a picture's description
@@ -187,6 +177,13 @@ yet; the provenance direction above is what's left.
 
 <!--
 Resolved:
+- "Next time" lived in two stores. Fixed 0.14.130 (D2 step 2, ward-signed
+  2026-12-05). Pondering's tells to my human were Ponderings-tome entries beside
+  the Unruh next-contact intentions. Now a tell is a 'said' next-contact
+  intention (source pondering) that comes up the next time my human writes;
+  unsaid tells left in the tome move over at boot; warm reach-out cites them by
+  intention id; noticing's aging input reads the same items. Filing intents,
+  session follow-ups and villager tells keep their own stores.
 - "Next time we talk" intentions never came back on their own. Fixed 0.14.129
   (D2 step 1). An on_next_contact intention was stored in Unruh, but
   intentions_due skipped that trigger and no live-turn block listed them, so
