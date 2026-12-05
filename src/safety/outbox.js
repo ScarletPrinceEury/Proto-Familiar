@@ -20,6 +20,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { promises as fsp, mkdirSync } from 'fs';
+import { EventEmitter } from 'events';
 import { outboxSlugId, isLegacyId } from '../../slug-ids.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
@@ -28,6 +29,15 @@ const DEFAULT_TOMES_DIR = path.join(REPO_ROOT, 'tomes');
 const FILENAME = '.outbox.json';
 
 const HISTORY_CAP = 200;
+
+/**
+ * 'enqueued' → the new item, after it's written (not on a dedup). Lets the
+ * avatar feed tell a desk app about a message the moment it exists. A
+ * listener can never break an enqueue: it runs after the write, and its
+ * errors are caught.
+ */
+export const outboxEvents = new EventEmitter();
+outboxEvents.setMaxListeners(50);
 
 function file(tomesDir) { return path.join(tomesDir, FILENAME); }
 
@@ -102,7 +112,30 @@ export async function enqueueOutbox({ kind, originId, title, body = '', ts, meta
     };
     items.push(item);
     await writeAll(tomesDir, items);
+    queueMicrotask(() => {
+      try { outboxEvents.emit('enqueued', { ...item }); }
+      catch (err) { console.warn('[outbox] an enqueue listener failed:', err?.message ?? err); }
+    });
     return { id, deduped: false };
+  });
+}
+
+/**
+ * A surface showed this item to my human (the avatar feed's desk app, say).
+ * Recorded as seenBy[surface] = time. It never acknowledges the item: the web
+ * chat is still where a message becomes part of the conversation, and a triage
+ * item still settles only when my human replies.
+ */
+export async function markOutboxSeen({ id, surface, at = new Date().toISOString(), tomesDir = DEFAULT_TOMES_DIR }) {
+  if (!id || typeof surface !== 'string' || !surface.trim()) return { ok: false, error: 'id and surface required' };
+  return await withLock(async () => {
+    const items = await readAll(tomesDir);
+    const item  = items.find(i => i.id === id);
+    if (!item) return { ok: false, found: false };
+    const prev = item.seenBy && typeof item.seenBy === 'object' ? item.seenBy : {};
+    item.seenBy = { ...prev, [surface.trim().slice(0, 40)]: at };
+    await writeAll(tomesDir, items);
+    return { ok: true, found: true };
   });
 }
 

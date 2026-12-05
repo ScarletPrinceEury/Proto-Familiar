@@ -1,6 +1,6 @@
 # Familiar avatar piping — build spec
 
-> **Status: DRAFT — waiting on the ward's go.** Familiar gets the *piping* for a face: the Familiar
+> **Status: Pass 1 shipped (0.14.135), Pass 2 shipped (0.14.136).** Familiar gets the *piping* for a face: the Familiar
 > can pick its own mood, and any avatar app can register with Familiar, follow that mood, and get a
 > live feed of what the Familiar is doing (thinking, sleepy, a new message for my human). **Familiar
 > itself ships no face, no art and no Live2D.** The first client is the maintainer's own desktop app,

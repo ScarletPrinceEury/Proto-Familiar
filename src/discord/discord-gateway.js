@@ -3010,7 +3010,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   session.audienceTag = audienceTag;
   const rec = createTurnRecorder({
     envelope: { turnId, userMessage: userTurn, replyMessageId: randomUUID() },
-    meta: { surface: 'discord' },
+    meta: { surface: 'discord', audienceTag },
     write: (msgs, { remove = [] } = {}) => {
       const drop = new Set(remove);
       const list = (session.messages ?? []).filter(x => !(x?.id && drop.has(x.id)));
