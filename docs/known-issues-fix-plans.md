@@ -25,7 +25,7 @@ CLAUDE.md reserves for the ward.
 | B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) | built 0.14.106; item 7 watched |
 | C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) | C1 built 0.14.110; C2 built 0.14.122 |
 | A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no | A1–A4 built 0.14.112–0.14.116; A5 built 0.14.117–0.14.118 |
-| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 steps 1–3 built 0.14.129–0.14.131; steps 4–5 in progress |
+| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 steps 1–4 built 0.14.129–0.14.132; step 5 in progress |
 
 They were built in the suggested order: B, C1, A, D1, C2. B came first because
 pass 1 found a bug that affected every Discord turn that used tools (see B.1).
@@ -1100,6 +1100,19 @@ the ward can see) and a version bump.
        the section removed.
 4. **Interests build up, and can become plans (adjustment 6).** Pondering
    only; no sign-off needed.
+   - **Built (0.14.132).**
+     - `src/pondering/interest-plans.js`: label reuse (`matchInterestLabel`),
+       close threads in the ponder (`closestPulls`), and the plan offer for my
+       own pull that keeps coming back (effective weight ≥ 1.5, no plan linked
+       yet), stored with the interest's id in its refs.
+     - The match line (0.6 of all content words, at least two shared) came
+       from replaying all 503 real labels: at 0.5 two different ideas merged;
+       at 0.6 the 18 merges are all the same thread reworded.
+     - Found on the way: `ponderOnce` never returned its parsed intentions, so
+       no reflection commitment was stored since 0.8.65. Fixed.
+     - Tests: `tests/interest-plans.test.mjs`, three guards watched failing.
+     - The default trigger for such a plan is `none` until step 5 adds
+       `free_time`.
 5. **Own projects get free time (adjustment 7).** The description wording goes
    to the ward under the voice rules, and the aging rule needs **ward
    sign-off**.

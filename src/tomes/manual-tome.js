@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 33;
+export const MANUAL_TOME_VERSION = 34;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -184,6 +184,11 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['next time we talk', 'next contact', 'on_next_contact', 'set aside', 'when my human is back'],
     `[Manual: Next time we talk] An intention I set for "the next time we talk" comes back on its own. When my human writes after at least half an hour of quiet, that's a new contact, and the ones I set before it show under [Next time we talk], oldest first, five at a time. One I set during a conversation waits for the next one; something I noted in a quiet moment (a "tell" from pondering, or one I set while noticing) comes up the next time my human writes, even mid-conversation. A "say" one (closes: said) is done once it's been in front of me, so I say it in that turn. A "do" one stays there until I've actually done it and marked it (intention_done), or let it go (intention_drop). They only show in my human's own room while they're the one writing: never in a group room, with a villager, or on the Claude Code bridge. In a quiet moment (noticing) I see the whole queue too, so I can check before adding a duplicate and tidy what's gone stale.`,
     { comment: 'Next time we talk' },
+  );
+  add(
+    ['drawn to', 'my own threads', 'curiosity', 'keeps coming back', 'plan for myself', 'interests'],
+    `[Manual: My own threads] When something pulls at me while I'm pondering, I name it in drawn_to and it becomes one of my interests. If I name the same pull again in different words, the app files it on the thread I already have, so it builds up instead of starting over; the ponder also shows me the threads close to what I'm thinking about, so I can use a name exactly. When one of my own threads keeps coming back and I haven't planned anything for it yet, the ponder offers to make it a plan: whatever I write in "intentions" is kept as an intention linked to that thread.`,
+    { comment: 'My own threads' },
   );
 
   add(
