@@ -58,7 +58,7 @@ test('parseReachoutDecision: ward reach-out carries tell uid+index', () => {
 });
 
 test('parseReachoutDecision: villager reach-out needs a villagerId', () => {
-  const ok = parseReachoutDecision('{"action":"reach_out","target":"villager","villagerId":"v1","message":"hi Chen"}');
+  const ok = parseReachoutDecision('{"action":"reach_out","target":"villager","villagerId":"v1","message":"hi Rowan"}');
   assert.equal(ok.target, 'villager');
   assert.equal(ok.villagerId, 'v1');
   // Missing villagerId → falls back to wait, never a malformed send.
@@ -103,10 +103,10 @@ test('buildReachoutPrompt: lists warm villagers with ids and the no-covert mirro
   const p = buildReachoutPrompt({
     nowBlock: '', identityContext: '', sessionBlock: '',
     pendingTells: [],
-    warmVillagers: [{ id: 'v1', name: 'Chen', relationToWard: 'friend', commStyleNotes: '' }],
+    warmVillagers: [{ id: 'v1', name: 'Rowan', relationToWard: 'friend', commStyleNotes: '' }],
     wardSilencePhrase: '1 hour',
   });
-  assert.match(p, /Chen/);
+  assert.match(p, /Rowan/);
   assert.match(p, /v1/);
   assert.match(p, /mirror/i);
 });

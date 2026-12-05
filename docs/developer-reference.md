@@ -233,7 +233,7 @@ The **Enable tool use** checkbox controls whether each request opts into the ser
 | `save_to_tome` | Saves a fact learned during the conversation as a new entry in the first enabled Tome, with trigger keywords for future activation. |
 | `save_memory` | Writes a new time-stamped entry to Phylactery's long-term memory at the chosen granularity (`daily`/`weekly`/`monthly`/`yearly`/`significant`). |
 | `update_identity` | Appends a durable fact to one of Phylactery's identity files (`user_notes.md` or `relationship_notes.md`). |
-| `find_graph_node` | Looks up the underlying graph id for an entity by name (e.g. `"Chen"` → `1747...c4d8`). Used before the editing tools when the entity isn't in the prompt's graph-ids legend. |
+| `find_graph_node` | Looks up the underlying graph id for an entity by name (e.g. `"Rowan"` → `1747...c4d8`). Used before the editing tools when the entity isn't in the prompt's graph-ids legend. |
 | `find_graph_edges` | Lists a node's 1-hop edges with their ids, ready to paste into the edge editing tools. |
 | `update_memory` | Overwrites an existing memory entry to correct an inaccuracy. Auto-snapshots first. |
 | `delete_memory` | Permanently deletes a memory entry. Use only when fully obsolete; prefer `save_memory` (contradicting newer entry) when the change has historical value. Auto-snapshots first. |

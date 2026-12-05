@@ -54,7 +54,7 @@ test('gather: no inputs → no wake', () => {
 
 test('gather: a due intention whose condition passes wakes; one that fails does not', () => {
   const due = [
-    { id: 'a', what: 'reach Chen', condition: { minContactGapMs: HOUR } },
+    { id: 'a', what: 'reach Rowan', condition: { minContactGapMs: HOUR } },
     { id: 'b', what: 'no-cond', condition: {} },
   ];
   const g = gatherWakeConditions({ dueIntentions: due, signals: { contactGapMs: 30 * 60_000 } });
@@ -110,7 +110,7 @@ test('gather: an unresolved-attribution memory wakes the turn', () => {
 test('report: renders each kind, caps at 5, due intentions first', () => {
   const conditions = [
     { kind: 'aging_intent', intent: { id: 'i', what: 'aged thing' } },
-    { kind: 'due_intention', intention: { id: 'd1', what: 'reach Chen', why: 'it has been a while' } },
+    { kind: 'due_intention', intention: { id: 'd1', what: 'reach Rowan', why: 'it has been a while' } },
     { kind: 'rhythm_deviation', contactGapMs: 19 * HOUR, p90GapMs: 4 * HOUR, weekdayClass: 'weekday' },
     { kind: 'readiness_gap', item: { label: 'photos' } },
     { kind: 'due_intention', intention: { id: 'd2', what: 'x' } },
@@ -118,7 +118,7 @@ test('report: renders each kind, caps at 5, due intentions first', () => {
   ];
   const lines = buildSituationReport(conditions, { relInterval: (ms) => `${Math.round(ms / HOUR)}h` });
   assert.equal(lines.length, SITUATION_REPORT_CAP);
-  assert.match(lines[0], /intention of mine has come due: reach Chen/);
+  assert.match(lines[0], /intention of mine has come due: reach Rowan/);
   assert.match(lines[0], /because it has been a while/);
   assert.match(lines.join('\n'), /past our usual weekday rhythm/);
 });
@@ -279,7 +279,7 @@ test('clampNoticingCooldown: floors and ceilings; null on nonsense', () => {
 function baseTick(overrides = {}) {
   return {
     getThreat:     async () => ({ tier: 'calm', disabled: false }),
-    getWakeInputs: async () => ({ dueIntentions: [{ id: 'd', what: 'reach Chen', condition: {} }] }),
+    getWakeInputs: async () => ({ dueIntentions: [{ id: 'd', what: 'reach Rowan', condition: {} }] }),
     isQuietHours:  async () => false,
     deliberate:    async () => ({ toolNamesCalled: [] }),
     relInterval:   (ms) => `${Math.round(ms / HOUR)}h`,

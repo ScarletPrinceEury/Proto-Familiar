@@ -85,7 +85,7 @@ Node text…
 
 [Temporal Context]
 Current phase: morning correspondence (10:00–13:00)
-  14:00 — Chen's appointment
+  14:00 — Rowan's appointment
   22:00 — cat play + dinner
 ```
 

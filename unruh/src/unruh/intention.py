@@ -4,7 +4,7 @@ itself.
 A first-class "my intention" object with a what, a why, refs, a trigger, and
 an optional condition. The substrate for planning, follow-through, and
 *rounds* (phase-bound standing intentions — "every morning I go over the
-calendar", "every noon I check in on Chen if we haven't talked in an hour").
+calendar", "every noon I check in on my human if we haven't talked in an hour").
 
 Pure functions over a sqlite3.Connection, same shape as schedule.py /
 interest.py / handoff.py — trivially unit-testable with an in-memory DB.

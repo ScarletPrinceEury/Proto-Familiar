@@ -810,7 +810,7 @@ export function resolveMentions(content, { mentions = [], botUserId = null, char
  *
  * The guard is surgical (span-level redaction of near-unambiguous
  * adversarial patterns; everything else byte-identical), so a villager
- * genuinely relaying distress ("Chen needs help right now") passes
+ * genuinely relaying distress ("Rowan needs help right now") passes
  * untouched — sanitization can never swallow a crisis signal, only the
  * adversarial span itself. And it is DELIBERATELY skipped for my human:
  * their words are never altered (threat scoring must read exactly what

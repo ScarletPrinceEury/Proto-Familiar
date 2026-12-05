@@ -69,7 +69,7 @@ def test_rekeys_legacy_ids_and_follows_references():
 
 def test_idempotent():
     c = _conn()
-    _seed_legacy(c, _HEX2, "Chen is visiting Berlin")
+    _seed_legacy(c, _HEX2, "Rowan is visiting Berlin")
     c.commit()
     first = memory.ids_to_slugs(conn=c)
     assert first["remapped"] == 1

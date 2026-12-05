@@ -227,7 +227,7 @@ Alongside schedule nodes and interest weight, `intention.py` gives the Familiar 
 `trigger` (`at` a specific time, `phase` of the ward's routine, `on_next_contact`, or `none`),
 and an optional `condition` [@intention-py]. A phase intention can be marked `recurring`, which
 makes it a **round** — a standing, phase-bound habit such as "every morning I go over the
-calendar" or "every noon I check on Chen if we haven't talked in an hour." This shipped as
+calendar" or "every noon I check on my human if we haven't talked in an hour." This shipped as
 Initiative Session C (0.8.65-alpha), the intention-store follow-on to
 [Contact-rhythm baselines](../decisions/contact-rhythm-baselines)'s Session B, and is the data
 the [Autonomous loops](autonomous-loops) noticing tick (Session D) reads to decide whether

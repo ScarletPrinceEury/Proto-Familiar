@@ -183,7 +183,7 @@ A sibling Python MCP module (`unruh/`, alpha) adds a `[Temporal Context]` block 
 
 ### Schedule
 
-Events, tasks, phases, reminders, and states on a timeline. The block shows the **current phase** (e.g. "morning correspondence") plus an upcoming **window** of events/tasks, rendered in your local timezone as natural phrasing ("tomorrow at 10am — Chen's appointment" / "in 30 minutes — take meds") rather than ISO timestamps. Seed a default daily rhythm with `cd unruh && uv run python -m unruh seed-routine`.
+Events, tasks, phases, reminders, and states on a timeline. The block shows the **current phase** (e.g. "morning correspondence") plus an upcoming **window** of events/tasks, rendered in your local timezone as natural phrasing ("tomorrow at 10am — Rowan's appointment" / "in 30 minutes — take meds") rather than ISO timestamps. Seed a default daily rhythm with `cd unruh && uv run python -m unruh seed-routine`.
 
 **The consequence graph (Schedule → Map).** Unruh is a graph, not a flat list — the reason a graph was chosen is so events can *relate to each other* and the Familiar can reason about consequence: the interview **causes** the anxiety, the prep **is required** before it, the late plans **block** an early start. The Temporal editor's Schedule tab has a **Map** view (alongside List and Calendar) that draws this graph on the same canvas as the knowledge map: nodes are events/tasks/phases/states (resolved ones faded), edges are the `causes`/`requires`/`depends_on`/`blocks`/`during`/`carries_forward` links, hued by kind. Click a node to see its links and **+ connect** it to another item (target + kind). The Familiar authors the same links from its side with the `schedule_link` tool — so the graph fills in from both directions.
 

@@ -70,7 +70,7 @@ conversation as calendar, event tome, and requirement graph: what is happening a
 given *kind* of event requires; and how those requirements connect to their own prerequisites and
 lead times, so the system can reason backward from a future event to the earliest actionable step
 today [@mvp-scoping-conversation]. The worked example is exactly the feeling the maintainer
-started with: "Monday-Chen isn't stressed about Friday-doctor. Eury is holding that thread for
+started with: "Monday-[my human] isn't stressed about Friday-doctor. Eury is holding that thread for
 her" [@mvp-scoping-conversation].
 
 This is a design brief, not an implementation — the conversation predates the code — but the

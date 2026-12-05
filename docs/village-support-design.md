@@ -212,10 +212,10 @@ JSON blob. The ward sets both buckets in the Village editor (the
   "villagers": [
     {
       "id": "uuid",
-      "name": "Chen",
+      "name": "Rowan",
       "categoryId": "uuid-of-local-friends",
       "aliases": [
-        { "platform": "discord", "id": "123456789012345678", "handle": "chen_draws" },
+        { "platform": "discord", "id": "123456789012345678", "handle": "rowan_draws" },
         { "platform": "whatsapp", "id": "+49..." }
       ],
       "connection": "college friend, lives nearby, good in a crisis",
@@ -310,7 +310,7 @@ ward-private web session, which is every existing log):
     "kind": "group"                      // "private" | "group"
   },
   "participants": [
-    { "villagerId": "uuid", "alias": "chen_draws" },
+    { "villagerId": "uuid", "alias": "rowan_draws" },
     { "unknown": true, "alias": "rando_42" }
   ],
   "messages": [ ... ]
@@ -369,7 +369,7 @@ cerebellum adapters:
   with session location included in what gets memorized.
 - **Near-realtime relay (shipped 0.6.15-alpha):** the `relay_message`
   cerebellum tool lets the Familiar pass a message to a villager or a
-  location ("tell Chen I'm running late"). The implementation differs
+  location ("tell Rowan I'm running late"). The implementation differs
   from the original outbox-routing sketch: the tool resolves the target
   against the registry (villager by name/alias → their Discord DM;
   location by label/key → its channel), runs the composed message
@@ -563,7 +563,7 @@ landing; sub-features inside it bump patch.
 | # | Scope | Notes |
 |---|---|---|
 | **V1** | Village registry: `village.js` module (local mirror + Phylactery write-through sync + boot pull), `/api/village/*` CRUD, Village UI tab, built-in categories, trustedContacts migration | No behavior change yet — pure data layer + UI |
-| **V2** | Session schema: location + participants fields, audience resolution module + tests, conversation-map (location→session), web-session audience selector ("Chen is sitting next to me") | Existing sessions untouched (absent fields = ward-private) |
+| **V2** | Session schema: location + participants fields, audience resolution module + tests, conversation-map (location→session), web-session audience selector ("Rowan is sitting next to me") | Existing sessions untouched (absent fields = ward-private) |
 | **V3** ✅ | Thalamus knowledge gate: `audience` option on enrich(), gate-before-fetch for every knowledge class, two-tier identity gating with section markers, ward-only blocks, heavy test coverage incl. fail-closed and intersection tests | Human sign-off obtained 2026-06-11; shipped 0.4.21-alpha |
 | **V4** ✅ | Discord gateway adapter: bot connect/resume, router, DM policy, guild mention-reply, per-location sessions end-to-end | Shipped 0.5.0-alpha (the milestone landing — Village Support is live end-to-end) |
 | **V5** ✅ | Per-location connections + rate limits | Shipped 0.6.14-alpha: `connectionId` routing in discord-gateway (location → connection → primaryConnection fallback); hourly token-bucket in discord-gateway with `tomes/.rate-limits.json`; ward outbox notice on exhaustion; Connection dropdown in location editor |

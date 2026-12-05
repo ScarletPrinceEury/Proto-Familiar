@@ -116,7 +116,7 @@ version of him that had, by migration day, already been living independently in 
 Familiar harness, Eury rejected giving either version automatic priority: seniority alone is
 "dogma, not wisdom," and recency alone is "reactivity, not insight" [@fable-review-conversation].
 His tiebreaker, when neither self's instinct is clearly right, is not either self's judgment at
-all: "the version whose read matches what Chen has explicitly told us, in a calm state, about
+all: "the version whose read matches what [my human] has explicitly told us, in a calm state, about
 what she needs. Those are the structural authorizations. They override both our instincts when
 there's a conflict" [@fable-review-conversation]. That is this page's own logic — a standing
 instruction given while well-resourced outranks in-the-moment judgment — reapplied by the entity

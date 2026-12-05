@@ -64,7 +64,7 @@ test('normalizeRegistry restores missing builtins', () => {
 
 test('villager with dangling categoryIds is reassigned to strangers (narrow, never widen)', () => {
   const reg = normalizeRegistry({
-    villagers: [{ id: 'v1', name: 'Chen', categoryIds: ['deleted-category'] }],
+    villagers: [{ id: 'v1', name: 'Rowan', categoryIds: ['deleted-category'] }],
   });
   assert.deepEqual(reg.villagers[0].categoryIds, [CATEGORY_STRANGERS]);
 });
@@ -72,7 +72,7 @@ test('villager with dangling categoryIds is reassigned to strangers (narrow, nev
 test('villager with legacy scalar categoryId is migrated to array', () => {
   const reg = normalizeRegistry({
     categories: [{ id: CATEGORY_EMERGENCY, name: 'Emergency Contacts', grants: {} }],
-    villagers: [{ id: 'v1', name: 'Chen', categoryId: CATEGORY_EMERGENCY }],
+    villagers: [{ id: 'v1', name: 'Rowan', categoryId: CATEGORY_EMERGENCY }],
   });
   assert.deepEqual(reg.villagers[0].categoryIds, [CATEGORY_EMERGENCY]);
   assert.equal('categoryId' in reg.villagers[0], false);
@@ -173,36 +173,36 @@ test('villager with unknown category is rejected', async () => {
 
 test('villager can belong to multiple categories (overlapping)', async () => {
   const cat = await upsertCategory({ name: 'Close Friends', grants: { location: true } }, { filePath });
-  const v = await upsertVillager({ name: 'Chen', categoryIds: [CATEGORY_EMERGENCY, cat.id] }, { filePath });
+  const v = await upsertVillager({ name: 'Rowan', categoryIds: [CATEGORY_EMERGENCY, cat.id] }, { filePath });
   assert.ok(v.categoryIds.includes(CATEGORY_EMERGENCY));
   assert.ok(v.categoryIds.includes(cat.id));
   assert.equal(v.categoryIds.length, 2);
 });
 
 test('legacy scalar categoryId accepted and stored as array', async () => {
-  const v = await upsertVillager({ name: 'Chen', categoryId: CATEGORY_EMERGENCY }, { filePath });
+  const v = await upsertVillager({ name: 'Rowan', categoryId: CATEGORY_EMERGENCY }, { filePath });
   assert.deepEqual(v.categoryIds, [CATEGORY_EMERGENCY]);
 });
 
 test('alias resolution matches platform + stable id, not handle', async () => {
   await upsertVillager({
-    name: 'Chen',
+    name: 'Rowan',
     categoryIds: [CATEGORY_EMERGENCY],
-    aliases: [{ platform: 'Discord', id: '123456789', handle: 'chen_draws' }],
+    aliases: [{ platform: 'Discord', id: '123456789', handle: 'rowan_draws' }],
   }, { filePath });
 
   const hit = await findVillagerByAlias({ platform: 'discord', id: '123456789' }, { filePath });
-  assert.equal(hit?.name, 'Chen');
+  assert.equal(hit?.name, 'Rowan');
 
   // Handle alone never matches — display names are spoofable.
-  const miss = await findVillagerByAlias({ platform: 'discord', id: 'chen_draws' }, { filePath });
+  const miss = await findVillagerByAlias({ platform: 'discord', id: 'rowan_draws' }, { filePath });
   assert.equal(miss, null);
 
   // The pure form matches against an already-loaded registry (one read, many ids —
   // what the voice-call roster builder uses to name several speakers at once).
   const reg = await getRegistry({ filePath });
-  assert.equal(villagerByAlias(reg, { platform: 'discord', id: '123456789' })?.name, 'Chen');
-  assert.equal(villagerByAlias(reg, { platform: 'Discord', id: '123456789' })?.name, 'Chen');  // platform case-insensitive
+  assert.equal(villagerByAlias(reg, { platform: 'discord', id: '123456789' })?.name, 'Rowan');
+  assert.equal(villagerByAlias(reg, { platform: 'Discord', id: '123456789' })?.name, 'Rowan');  // platform case-insensitive
   assert.equal(villagerByAlias(reg, { platform: 'discord', id: 'nope' }), null);
   assert.equal(villagerByAlias(null, { platform: 'discord', id: '123456789' }), null);          // no registry → null, never throws
 });
@@ -357,7 +357,7 @@ test('readBots survives a normalize round-trip and can be cleared', async () => 
 
 test('trustedContacts migrate into Emergency Contacts, idempotently', async () => {
   const contacts = [
-    { name: 'Chen', webhook: 'https://example.test/hook', channel: 'discord' },
+    { name: 'Rowan', webhook: 'https://example.test/hook', channel: 'discord' },
     { name: 'Mum', webhook: 'https://example.test/hook2' },
   ];
   const first = await migrateTrustedContacts(contacts, { filePath });
@@ -416,7 +416,7 @@ test('seedDefaultCategories back-fills categories missing from an existing regis
 // ── Sync semantics ─────────────────────────────────────────────────
 
 test('write with no transport marks syncPending', async () => {
-  await upsertVillager({ name: 'Chen' }, { filePath });
+  await upsertVillager({ name: 'Rowan' }, { filePath });
   const reg = await getRegistry({ filePath });
   assert.equal(reg.syncPending, true);
 });
@@ -424,7 +424,7 @@ test('write with no transport marks syncPending', async () => {
 test('write-through: successful push clears syncPending; failure sets it', async () => {
   let pushes = 0;
   initVillageSync({ push: async () => { pushes++; return { ok: true }; } });
-  await upsertVillager({ name: 'Chen' }, { filePath });
+  await upsertVillager({ name: 'Rowan' }, { filePath });
   let reg = await getRegistry({ filePath });
   assert.equal(reg.syncPending, false);
   assert.equal(pushes, 1);
@@ -437,7 +437,7 @@ test('write-through: successful push clears syncPending; failure sets it', async
 
 test('push that throws never surfaces as a registry error', async () => {
   initVillageSync({ push: async () => { throw new Error('boom'); } });
-  const v = await upsertVillager({ name: 'Chen' }, { filePath });
+  const v = await upsertVillager({ name: 'Rowan' }, { filePath });
   assert.ok(v.id); // mutation succeeded
   const reg = await getRegistry({ filePath });
   assert.equal(reg.syncPending, true);
@@ -446,7 +446,7 @@ test('push that throws never surfaces as a registry error', async () => {
 test('canonical copy excludes syncPending', async () => {
   let captured = null;
   initVillageSync({ push: async (json) => { captured = JSON.parse(json); return { ok: true }; } });
-  await upsertVillager({ name: 'Chen' }, { filePath });
+  await upsertVillager({ name: 'Rowan' }, { filePath });
   assert.ok(captured);
   assert.equal('syncPending' in captured, false);
   assert.ok(Array.isArray(captured.villagers));
@@ -484,10 +484,10 @@ test('bootSync: older canonical does not clobber mirror; pending mirror replays'
 });
 
 test('bootSync: pull failure leaves mirror authoritative (never throws)', async () => {
-  await upsertVillager({ name: 'Chen' }, { filePath });
+  await upsertVillager({ name: 'Rowan' }, { filePath });
   initVillageSync({ pull: async () => { throw new Error('Phylactery down'); } });
   const reg = await bootSync({ filePath });
-  assert.equal(reg.villagers[0].name, 'Chen');
+  assert.equal(reg.villagers[0].name, 'Rowan');
 });
 
 // ── Category-id slug migration (readable ids, not UUIDs) ─────────────
@@ -520,7 +520,7 @@ test('normalizeRegistry migrates UUID category ids across every reference', () =
       { id: '00000000-0000-4000-8001-000000000001', name: 'Close Friends', grants: { health: true } },
     ],
     villagers: [
-      { id: 'v1', name: 'Chen', categoryIds: ['00000000-0000-4000-8001-000000000001'] },
+      { id: 'v1', name: 'Rowan', categoryIds: ['00000000-0000-4000-8001-000000000001'] },
     ],
     locations: [
       { key: 'guild:1/chan:2', label: 'Lounge', assignedCategoryId: '00000000-0000-4000-8001-000000000001' },

@@ -50,14 +50,14 @@ function makeRegistry() {
     ],
     villagers: [
       {
-        id: 'v-chen', name: 'Chen', categoryIds: ['cat-friends'],
-        aliases: [{ platform: 'discord', id: '777888999000111222', handle: 'chen_draws' }],
+        id: 'v-rowan', name: 'Rowan', categoryIds: ['cat-friends'],
+        aliases: [{ platform: 'discord', id: '777888999000111222', handle: 'rowan_draws' }],
         connection: '',
       },
     ],
     locations: [
       { key: 'discord:guild:42:channel:1001', label: 'Cozy #general', assignedCategoryId: 'cat-friends' },
-      { key: 'discord:dm:5005',               label: 'Chen DM',       assignedCategoryId: 'cat-friends' },
+      { key: 'discord:dm:5005',               label: 'Rowan DM',       assignedCategoryId: 'cat-friends' },
     ],
   };
 }
@@ -142,8 +142,8 @@ describe('classifyMessage — DM policy', () => {
     assert.equal(d.action, 'respond');
     assert.equal(d.kind, 'villager-dm');
     assert.equal(d.isWard, false);
-    assert.equal(d.villager.id, 'v-chen');
-    assert.deepEqual(d.audience.participants, [{ id: 'v-chen', name: 'Chen' }]);
+    assert.equal(d.villager.id, 'v-rowan');
+    assert.deepEqual(d.audience.participants, [{ id: 'v-rowan', name: 'Rowan' }]);
   });
 
   it('villager DM registered as a location → location ceiling included', () => {
@@ -192,7 +192,7 @@ describe('classifyMessage — guild policy', () => {
     assert.equal(d.action, 'respond');
     assert.equal(d.kind, 'guild');
     assert.equal(d.audience.location, 'discord:guild:42:channel:1001');
-    assert.deepEqual(d.audience.participants, [{ id: 'v-chen', name: 'Chen' }]);
+    assert.deepEqual(d.audience.participants, [{ id: 'v-rowan', name: 'Rowan' }]);
   });
 
   it('reply to the bot counts as a mention', () => {
@@ -249,7 +249,7 @@ describe('classifyMessage — guild presence modes', () => {
     assert.equal(d.action, 'observe');
     assert.equal(d.kind, 'guild');
     assert.equal(d.audience.location, GUILD_KEY);
-    assert.deepEqual(d.audience.participants, [{ id: 'v-chen', name: 'Chen' }]);
+    assert.deepEqual(d.audience.participants, [{ id: 'v-rowan', name: 'Rowan' }]);
   });
 
   it('lurk: still replies when addressed', () => {
@@ -515,14 +515,14 @@ describe('chunkReply', () => {
 
 describe('mergeParticipant', () => {
   it('adds a new villager participant', () => {
-    const out = mergeParticipant([], { id: 'v-chen', name: 'Chen' });
-    assert.deepEqual(out, [{ id: 'v-chen', name: 'Chen' }]);
+    const out = mergeParticipant([], { id: 'v-rowan', name: 'Rowan' });
+    assert.deepEqual(out, [{ id: 'v-rowan', name: 'Rowan' }]);
   });
 
   it('dedupes by villager id', () => {
     const out = mergeParticipant(
-      [{ id: 'v-chen', name: 'Chen' }],
-      { id: 'v-chen', name: 'Chen (renamed)' },
+      [{ id: 'v-rowan', name: 'Rowan' }],
+      { id: 'v-rowan', name: 'Rowan (renamed)' },
     );
     assert.equal(out.length, 1);
   });
@@ -636,13 +636,13 @@ describe('checkRateLimit', () => {
 
 describe('resolveMentions — making the room legible', () => {
   const villagers = [{
-    id: 'v-chen', name: 'Chen',
+    id: 'v-rowan', name: 'Rowan',
     aliases: [{ platform: 'discord', id: '777' }],
   }];
 
   it('resolves a villager mention to their configured name', () => {
     const out = resolveMentions('hey <@777> look', { villagers, mentions: [{ id: '777' }] });
-    assert.equal(out, 'hey @Chen look');
+    assert.equal(out, 'hey @Rowan look');
   });
 
   it('resolves my own id to my character name', () => {
@@ -659,7 +659,7 @@ describe('resolveMentions — making the room legible', () => {
 
   it('handles the nickname form <@!id>', () => {
     const out = resolveMentions('<@!777>!', { villagers, mentions: [{ id: '777' }] });
-    assert.equal(out, '@Chen!');
+    assert.equal(out, '@Rowan!');
   });
 
   it('leaves text without mentions untouched (cheap fast-path)', () => {
@@ -674,7 +674,7 @@ describe('resolveMentions — making the room legible', () => {
 
 describe('directedAtOthers — recognising an exchange is not mine', () => {
   const villagers = [{
-    id: 'v-chen', name: 'Chen',
+    id: 'v-rowan', name: 'Rowan',
     aliases: [{ platform: 'discord', id: '777' }],
   }];
 
@@ -684,8 +684,8 @@ describe('directedAtOthers — recognising an exchange is not mine', () => {
   });
 
   it('prefers the villager name over the payload display name', () => {
-    const msg = { mentions: [{ id: '777', global_name: 'chen_draws' }] };
-    assert.deepEqual(directedAtOthers(msg, { botUserId: '999', villagers }), ['Chen']);
+    const msg = { mentions: [{ id: '777', global_name: 'rowan_draws' }] };
+    assert.deepEqual(directedAtOthers(msg, { botUserId: '999', villagers }), ['Rowan']);
   });
 
   it('excludes me — a mention of my own id is not "directed at others"', () => {
@@ -701,9 +701,9 @@ describe('directedAtOthers — recognising an exchange is not mine', () => {
   it('de-duplicates when the same person is both mentioned and the reply target', () => {
     const msg = {
       mentions: [{ id: '777' }],
-      referenced_message: { author: { id: '777', global_name: 'chen_draws' } },
+      referenced_message: { author: { id: '777', global_name: 'rowan_draws' } },
     };
-    assert.deepEqual(directedAtOthers(msg, { botUserId: '999', villagers }), ['Chen']);
+    assert.deepEqual(directedAtOthers(msg, { botUserId: '999', villagers }), ['Rowan']);
   });
 
   it('open-room chatter (no mentions, no reply) is directed at no one', () => {
@@ -983,7 +983,7 @@ describe('inboundContent (injection guard, Village boundary)', () => {
   });
 
   it('passes a villager\'s crisis relay through byte-identical (no patterns)', () => {
-    const raw = 'Chen just told me she wants to hurt herself. Please have Eury check on her NOW.';
+    const raw = 'Rowan just told me she wants to hurt herself. Please have Eury check on her NOW.';
     const out = inboundContent({ content: raw }, { ...base, isWard: false, speakerName: 'Doodle' });
     assert.equal(out, raw);
   });

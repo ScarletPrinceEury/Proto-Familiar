@@ -45,7 +45,7 @@ def _migrated(c, mid, content):
 def test_backfill_embeds_the_gap_and_is_idempotent():
     c = _conn()
     _migrated(c, "m1", "My human loves jasmine tea")
-    _migrated(c, "m2", "Chen is visiting Berlin")
+    _migrated(c, "m2", "Rowan is visiting Berlin")
     # An already-embedded row must be left alone.
     c.execute("INSERT INTO memories(id,kind,granularity,content,audience,created_at,updated_at) "
               "VALUES('m3','narrative','daily','has a cat','ward-private','t','t')")

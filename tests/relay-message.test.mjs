@@ -21,8 +21,8 @@ function makeRegistry() {
     ],
     villagers: [
       {
-        id: 'v-chen', name: 'Chen', categoryIds: ['cat-friends'],
-        aliases: [{ platform: 'discord', id: '777888999000111222', handle: 'chen_draws' }],
+        id: 'v-rowan', name: 'Rowan', categoryIds: ['cat-friends'],
+        aliases: [{ platform: 'discord', id: '777888999000111222', handle: 'rowan_draws' }],
       },
       {
         id: 'v-pat', name: 'Pat', categoryIds: ['cat-friends'],
@@ -61,7 +61,7 @@ test('discordChannelIdFromKey: parses guild + dm keys, rejects others', () => {
 test('relay_message: missing args produce readable hints, never throw', async () => {
   initCerebellumTools({ getVillageRegistry: async () => makeRegistry(), relayToDiscord: async () => ({ ok: true }) });
   assert.match(await relay({ message: 'hi' }), /who to reach/i);
-  assert.match(await relay({ to: 'Chen' }), /message to carry/i);
+  assert.match(await relay({ to: 'Rowan' }), /message to carry/i);
 });
 
 // ── Target resolution ───────────────────────────────────────────────
@@ -76,15 +76,15 @@ test('relay_message: delivers to a villager with a Discord alias and mirrors to 
     mirrorToWard:       async (item) => { mirrored.push(item); return { id: 'm1' }; },
   });
 
-  const out = await relay({ to: 'Chen', message: "I'm running late." });
-  assert.match(out, /Sent to Chen/);
+  const out = await relay({ to: 'Rowan', message: "I'm running late." });
+  assert.match(out, /Sent to Rowan/);
   assert.equal(sent.length, 1);
   assert.equal(sent[0].recipientUserId, '777888999000111222');
   assert.equal(sent[0].message, "I'm running late.");
   // No covert contact: a ward mirror always fires.
   assert.equal(mirrored.length, 1);
   assert.equal(mirrored[0].kind, 'relay');
-  assert.match(mirrored[0].body, /Chen/);
+  assert.match(mirrored[0].body, /Rowan/);
 });
 
 test('relay_message: delivers to a Discord location by label', async () => {
@@ -140,7 +140,7 @@ test('relay_message: restricted-memory hit holds the message back, no send, no m
     searchRestricted:   async () => ({ hit: true, topic: 'health' }),
     mirrorToWard:       async () => { mirrors++; return {}; },
   });
-  const out = await relay({ to: 'Chen', message: 'Something ward-private.' });
+  const out = await relay({ to: 'Rowan', message: 'Something ward-private.' });
   assert.match(out, /held that back/i);
   assert.match(out, /health/);
   assert.equal(sends, 0, 'nothing is sent when the gate hits');
@@ -155,8 +155,8 @@ test('relay_message: gate failure fails OPEN (a benign relay still goes through)
     searchRestricted:   async () => { throw new Error('phylactery down'); },
     mirrorToWard:       async () => ({}),
   });
-  const out = await relay({ to: 'Chen', message: 'hi' });
-  assert.match(out, /Sent to Chen/);
+  const out = await relay({ to: 'Rowan', message: 'hi' });
+  assert.match(out, /Sent to Rowan/);
   assert.equal(sends, 1);
 });
 
@@ -170,8 +170,8 @@ test('relay_message: a failed Discord send surfaces the error, no mirror', async
     searchRestricted:   async () => ({ hit: false }),
     mirrorToWard:       async () => { mirrors++; return {}; },
   });
-  const out = await relay({ to: 'Chen', message: 'hi' });
-  assert.match(out, /couldn't get that to Chen: channel gone/);
+  const out = await relay({ to: 'Rowan', message: 'hi' });
+  assert.match(out, /couldn't get that to Rowan: channel gone/);
   assert.equal(mirrors, 0);
 });
 

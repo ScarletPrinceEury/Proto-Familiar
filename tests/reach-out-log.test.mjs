@@ -128,7 +128,7 @@ test('recipientId keys a knock to a villager and filters the reader (0.12.12)', 
   const dir = await tmp();
   try {
     await recordReachOut({ message: 'to my human', tomesDir: dir });                       // ward (no recipientId)
-    await recordReachOut({ message: 'hey Chen', recipientId: 'chen-x1', channel: 'villager-dm', tomesDir: dir });
+    await recordReachOut({ message: 'hey Rowan', recipientId: 'rowan-x1', channel: 'villager-dm', tomesDir: dir });
     await recordReachOut({ message: 'hi Mara', recipientId: 'mara-z2', channel: 'villager-dm', tomesDir: dir });
 
     // Omitted → every knock (back-compat).
@@ -137,8 +137,8 @@ test('recipientId keys a knock to a villager and filters the reader (0.12.12)', 
     const wardOnly = await recentReachOuts({ tomesDir: dir, recipientId: null });
     assert.deepEqual(wardOnly.map(i => i.message), ['to my human']);
     // a villager id → only that villager's knocks.
-    const chen = await recentReachOuts({ tomesDir: dir, recipientId: 'chen-x1' });
-    assert.deepEqual(chen.map(i => i.message), ['hey Chen']);
-    assert.equal(chen[0].recipientId, 'chen-x1', 'recipientId is stored on the item');
+    const rowan = await recentReachOuts({ tomesDir: dir, recipientId: 'rowan-x1' });
+    assert.deepEqual(rowan.map(i => i.message), ['hey Rowan']);
+    assert.equal(rowan[0].recipientId, 'rowan-x1', 'recipientId is stored on the item');
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });

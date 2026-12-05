@@ -15602,7 +15602,7 @@ function vlRenderPersonDetail(villager) {
     <div class="vl-detail-head">${isNew ? 'Add person' : esc(villager.name)}</div>
     <div>
       <label class="vl-field-label" for="vl-p-name">Name</label>
-      <input type="text" id="vl-p-name" value="${isNew ? '' : esc(villager.name)}" placeholder="e.g. Chen" style="width:100%">
+      <input type="text" id="vl-p-name" value="${isNew ? '' : esc(villager.name)}" placeholder="e.g. Rowan" style="width:100%">
     </div>
     <div>
       <label class="vl-field-label" for="vl-p-pronouns">Pronouns <span class="field-hint">(optional)</span></label>
@@ -16335,7 +16335,7 @@ function vlRenderLocDetail(loc) {
     </div>
     <div>
       <label class="vl-field-label" for="vl-l-label">Label</label>
-      <input type="text" id="vl-l-label" value="${isNew ? '' : esc(loc.label)}" placeholder="e.g. #general in Chen's server" style="width:100%">
+      <input type="text" id="vl-l-label" value="${isNew ? '' : esc(loc.label)}" placeholder="e.g. #general in Rowan's server" style="width:100%">
     </div>
     <div>
       <label class="vl-field-label" for="vl-l-cat">Trust ceiling <span class="field-hint">(anyone here is treated as at most this)</span></label>

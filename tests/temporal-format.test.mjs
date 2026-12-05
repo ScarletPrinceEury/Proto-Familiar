@@ -62,15 +62,15 @@ test('renders open threads as strings or objects', () => {
 test('renders intentions coming due with why, condition, and the marker (Pass 3)', () => {
   const out = formatTemporalContext({
     intentions_due: [
-      { id: 'check-in-on-chen-x7', what: 'I check in on Chen', why: 'we haven\'t spoken in a while',
+      { id: 'check-in-on-rowan-x7', what: 'I check in on Rowan', why: 'we haven\'t spoken in a while',
         condition: { minContactGapMs: 3600000 } },
       { id: 'review-calendar-k3', what: 'I review the calendar', condition: {} },
     ],
   });
   // The marker string is what surfaces the intentions tool module.
   assert.match(out, /\[Intentions coming due\]/);
-  assert.match(out, /check-in-on-chen-x7/);
-  assert.match(out, /I check in on Chen/);
+  assert.match(out, /check-in-on-rowan-x7/);
+  assert.match(out, /I check in on Rowan/);
   assert.match(out, /because we haven't spoken in a while/);
   assert.match(out, /only if we haven't talked in at least 1h/);
   assert.match(out, /intention_mark_fired/);
@@ -86,13 +86,13 @@ test('renders current phase and schedule window', () => {
     schedule: {
       phase: { id: 'morning-correspondence', label: 'morning correspondence' },
       window: [
-        { when: '14:00', label: "Chen's appointment" },
+        { when: '14:00', label: "Rowan's appointment" },
         { when: '22:00', label: 'cat play' },
       ],
     },
   });
   assert.match(out, /Current phase: morning correspondence/);
-  assert.match(out, /14:00 — Chen's appointment/);
+  assert.match(out, /14:00 — Rowan's appointment/);
   assert.match(out, /22:00 — cat play/);
 });
 
@@ -170,9 +170,9 @@ test('renders tomorrow items in tomorrow-relative phrasing', (t) => {
   const tomorrow = new Date(Date.now() + 86_400_000);
   tomorrow.setHours(14, 0, 0, 0);
   const out = formatTemporalContext({
-    schedule: { phase: null, window: [{ when: tomorrow.toISOString(), label: 'Chen' }] },
+    schedule: { phase: null, window: [{ when: tomorrow.toISOString(), label: 'Rowan' }] },
   });
-  assert.match(out, /Chen/);
+  assert.match(out, /Rowan/);
   assert.match(out, /tomorrow at 2pm/);
 });
 

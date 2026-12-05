@@ -28,14 +28,14 @@ const LEGEND = [
 // ── Prompt side ──────────────────────────────────────────────────────────────
 
 test('no tracker legend → prompt omits tracker_observations entirely (backward compatible)', () => {
-  const p = buildPrompt(MSGS, null, 'Chen');
+  const p = buildPrompt(MSGS, null, 'Rowan');
   assert.ok(p, 'prompt built');
   assert.doesNotMatch(p, /tracker_observations/);
   assert.doesNotMatch(p, /Tracker legend/);
 });
 
 test('tracker legend present → prompt advertises the field, the legend, and the legend-ids-only rule', () => {
-  const p = buildPrompt(MSGS, null, 'Chen', [], true, '', LEGEND);
+  const p = buildPrompt(MSGS, null, 'Rowan', [], true, '', LEGEND);
   assert.match(p, /tracker_observations/);
   assert.match(p, /Tracker legend/);
   assert.match(p, /sleep \[series\] = sleep-x7 · fields: hours, quality/);
@@ -48,7 +48,7 @@ test('T2: buildSharedRoomPrompt NEVER carries a tracker legend or field, even co
   // The shared-room prompt takes no tracker legend argument at all; assert the
   // rendered prompt is free of the whole apparatus so a villager slice can never
   // seed the ward's private ledgers.
-  const p = buildSharedRoomPrompt(MSGS, null, 'Chen', '');
+  const p = buildSharedRoomPrompt(MSGS, null, 'Rowan', '');
   assert.ok(p, 'shared-room prompt built');
   assert.doesNotMatch(p, /tracker_observations/);
   assert.doesNotMatch(p, /Tracker legend/);
@@ -56,7 +56,7 @@ test('T2: buildSharedRoomPrompt NEVER carries a tracker legend or field, even co
 
 test('tracker legend entries without id or label are skipped; legend caps at 20', () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ id: `t-${i}`, label: `Ledger ${i}`, archetype: 'state' }));
-  const p = buildPrompt(MSGS, null, 'Chen', [], true, '', [{ label: 'no id' }, { id: 'no-label' }, ...many]);
+  const p = buildPrompt(MSGS, null, 'Rowan', [], true, '', [{ label: 'no id' }, { id: 'no-label' }, ...many]);
   assert.doesNotMatch(p, /no id/);
   assert.doesNotMatch(p, /no-label/);
   assert.match(p, /Ledger 0 \[state\] = t-0/);

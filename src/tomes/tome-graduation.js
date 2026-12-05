@@ -109,7 +109,7 @@ const GRAD_REGISTERS = new Set(['ward', 'me']);
 /**
  * Resolve a graph node by exact (case-insensitive) label, or create it.
  * Exact-label reuse is deliberately conservative — it reuses an existing
- * "Chen" but won't wrongly merge two distinct entities whose labels differ.
+ * "Rowan" but won't wrongly merge two distinct entities whose labels differ.
  * The LLM is told to use the canonical labels it sees in the graph block.
  */
 async function resolveOrCreateNode(node, deps) {

@@ -35,7 +35,7 @@
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -239,7 +239,7 @@ function readRepoFile(rel) {
 }
 
 async function renderCareCheck(entry) {
-  const mod = await import(join(ROOT, entry.file));
+  const mod = await import(pathToFileURL(join(ROOT, entry.file)).href);
   const build = mod.buildCareCheckBlock;
   if (typeof build !== 'function') throw new Error(`[${entry.id}] buildCareCheckBlock not exported`);
   const tiers = ['mild', 'moderate', 'high', 'severe'];
@@ -270,7 +270,7 @@ async function gatherPrompts() {
 
 // ── Gather tools ────────────────────────────────────────────────────────────
 async function gatherTools() {
-  const mod = await import(join(ROOT, 'cerebellum.js'));
+  const mod = await import(pathToFileURL(join(ROOT, 'cerebellum.js')).href);
   const tools = mod.BUILTIN_TOOLS;
   if (!Array.isArray(tools)) throw new Error('BUILTIN_TOOLS not an array — cannot enumerate tools');
   const src = readRepoFile('cerebellum.js');
