@@ -177,6 +177,80 @@ export function createMoodStreamGuard({ onTag = () => {} } = {}) {
   };
 }
 
+// ── The [name] shorthand ─────────────────────────────────────────────
+// I often open a reply with [mad] or [hearts] instead of [mood:mad]; on
+// 2026-12-05 six replies did, and each one posted the bracket as text and
+// changed nothing. So a reply that OPENS with one or more [name] tags, where
+// every name is a mood the face actually has, counts as a mood tag. Only at the
+// very start and only for known names, so ordinary brackets stay text.
+
+const SHORTHAND_RE = /^\s*\[([A-Za-z0-9][A-Za-z0-9 _-]{0,39}?)\]/;
+
+/** Known mood names (and labels), normalised, as a Set. */
+function knownSet(known) {
+  return new Set((Array.isArray(known) ? known : []).map(normalizeMoodName).filter(Boolean));
+}
+
+/**
+ * Take a leading run of [name] tags off a reply. `known` lists the moods (names
+ * and labels) the face has. Returns { text, mood }: the reply without the tags
+ * and the whitespace after them, and the last tag's name (null when the reply
+ * doesn't open with a known one). Pure.
+ */
+export function takeLeadingMoodShorthand(text, known = []) {
+  const names = knownSet(known);
+  if (typeof text !== 'string' || !names.size) return { text, mood: null };
+  let rest = text, mood = null, m;
+  while ((m = SHORTHAND_RE.exec(rest))) {
+    const name = normalizeMoodName(m[1]);
+    if (!names.has(name)) break;
+    mood = name;
+    rest = rest.slice(m[0].length);
+  }
+  if (!mood) return { text, mood: null };
+  return { text: rest.replace(/^\s+/, ''), mood };
+}
+
+/**
+ * The shorthand on a live stream: holds the very start of a reply while it
+ * could still be a run of [name] tags, drops the known ones (reporting each
+ * through onTag), and lets everything through untouched from the first thing
+ * that isn't one.
+ */
+export function createMoodShorthandGuard({ known = [], onTag = () => {} } = {}) {
+  const names = knownSet(known);
+  let pending = '';
+  let done = names.size === 0;
+  let took = false;
+  const finish = () => {
+    done = true;
+    const out = took ? pending.replace(/^\s+/, '') : pending;
+    pending = '';
+    return out;
+  };
+  function drain(final) {
+    if (done) { const out = pending; pending = ''; return out; }
+    for (;;) {
+      const m = SHORTHAND_RE.exec(pending);
+      if (m) {
+        const name = normalizeMoodName(m[1]);
+        if (!names.has(name)) return finish();
+        try { onTag(name); } catch { /* the face is never worth a broken reply */ }
+        took = true;
+        pending = pending.slice(m[0].length);
+        continue;
+      }
+      // Still possibly the start of a tag: only whitespace, or "[" and a name so far.
+      if (!final && (/^\s*$/.test(pending) || /^\s*\[[A-Za-z0-9 _-]{0,40}$/.test(pending))) return '';
+      return finish();
+    }
+  }
+  return {
+    push(delta) { pending += String(delta ?? ''); return drain(false); },
+    end() { return drain(true); },
+  };
+}
+
 /**
  * Several stream guards in a row (DSML first, then the mood tag): each one's
  * output is the next one's input, and end() flushes them in order.

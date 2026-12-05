@@ -2160,15 +2160,21 @@ async function handleConnectionInteraction(gw, d) {
   }
 }
 
-async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, settings, channelId, session, locationKey, regLoc, priorMessages = [], signal, turnId = null }) {
+/**
+ * Text of mine on its way into a room, cleaned the one way every Discord send
+ * uses: the room gate, then machine timestamps, the mood tag, written-out
+ * calls and leading control tags taken off. Returns '' when nothing is left
+ * to send (a reply that was only control tags means I chose silence).
+ */
+async function prepareRoomText({ rawText, audienceTag, apiMessages, conn, settings, signal, locationKey }) {
   // The room gate (outgoing-filter.js gateRoomReply): the Pillar D semantic
   // filter, then my human's keep-between-us list swapped for "[private]".
   // Ward-private (the ward's own DM) fast-paths; every other room goes
   // through it before I say anything.
-  let reply = rawReply;
-  if (audienceTag !== 'ward-private' && rawReply) {
+  let reply = rawText;
+  if (audienceTag !== 'ward-private' && rawText) {
     const gated = await gateRoomReply({
-      draftText:    rawReply,
+      draftText:    rawText,
       audienceTag,
       // Bounded like every turn call; a timed-out rewrite fails CLOSED to the
       // filter's safe refusal, never through to the unfiltered draft.
@@ -2195,20 +2201,49 @@ async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, sett
     console.log(`[discord] stripped leading control tag before delivery (audience=${audienceTag})`);
     reply = untagged;
   }
+  return reply || '';
+}
+
+/** After text of mine reached a room: the desk face, and "recently, elsewhere". */
+function noteSentText({ text, audienceTag, settings, locationKey, turnId = null }) {
+  // A face on my human's desk says it too, when it was said to them alone.
+  noteReply({ text, surface: 'discord', audienceTag, turnId });
+  // Record my own words into the cross-channel buffer so "recently, elsewhere"
+  // carries both sides of a Discord exchange onto my other surfaces.
+  // Fire-and-forget; 'me' is trusted (not injection-guarded).
+  if (settings?.hippocampusEnabled !== false && process.env.PROTO_FAMILIAR_HIPPOCAMPUS_DISABLED !== '1') {
+    hippoRecord({ surface: 'discord', locationKey, speaker: 'me', audienceTag: audienceTag || 'ward-private', text }).catch(() => {});
+  }
+}
+
+/**
+ * What I wrote alongside a tool round goes out when that round ends, the way
+ * the web chat streams it. On 2026-12-05 a whole answer written in a round
+ * that also filed memories never reached my human: only the last round's text
+ * was posted, and that round said nothing but that it had closed. Same
+ * cleaning and room gate as a reply; the turn's record already holds the text.
+ * Never throws into the turn.
+ */
+export async function postRoundText(gw, { content, audienceTag, apiMessages, conn, settings, channelId, locationKey, signal, turnId = null }) {
+  try {
+    if (typeof content !== 'string' || !content.trim()) return;
+    const text = await prepareRoomText({ rawText: content, audienceTag, apiMessages, conn, settings, signal, locationKey });
+    if (!text) return;
+    await sendChannelMessage(gw.config.token, channelId, text);
+    noteSentText({ text, audienceTag, settings, locationKey, turnId });
+  } catch (err) {
+    console.warn(`[discord] couldn't post the text from a tool round in ${locationKey}:`, err?.message ?? err);
+  }
+}
+
+async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, settings, channelId, session, locationKey, regLoc, priorMessages = [], signal, turnId = null }) {
+  const reply = await prepareRoomText({ rawText: rawReply, audienceTag, apiMessages, conn, settings, signal, locationKey });
   if (!reply) {
     console.log(`[discord] reply was only control tags — nothing sent to ${locationKey}`);
     return;
   }
   await sendChannelMessage(gw.config.token, channelId, reply);
-  // A face on my human's desk says it too, when it was said to them alone.
-  noteReply({ text: reply, surface: 'discord', audienceTag, turnId });
-
-  // Record my Familiar's own reply into the cross-channel buffer so "recently,
-  // elsewhere" carries both sides of a Discord exchange onto its other surfaces.
-  // Fire-and-forget; 'me' is trusted (not injection-guarded).
-  if (settings?.hippocampusEnabled !== false && process.env.PROTO_FAMILIAR_HIPPOCAMPUS_DISABLED !== '1') {
-    hippoRecord({ surface: 'discord', locationKey, speaker: 'me', audienceTag: audienceTag || 'ward-private', text: reply }).catch(() => {});
-  }
+  noteSentText({ text: reply, audienceTag, settings, locationKey, turnId });
 
   // Persist the turn. Sessions land in logs/ exactly like web sessions
   // and stay listable by the ward in the UI — no hidden conversations.
@@ -3301,7 +3336,15 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         getTools:     recomposeDiscordTools,
         rosterTools:  discordTools,         // the end-of-context tool roster (web parity)
         onRound:      (r) => { turnDiag?.rounds.push(r); },
-        onToolRound:  (r) => rec.round(r),  // stored as it finishes (turn-record.js)
+        // Stored as it finishes (turn-record.js), and anything I wrote with
+        // the calls goes out now, the way the web chat streams it.
+        onToolRound:  async (r) => {
+          await rec.round(r);
+          await postRoundText(gw, {
+            content: r.content, audienceTag, apiMessages, conn, settings,
+            channelId: msg.channel_id, locationKey: decision.locationKey, signal: turnSignal, turnId,
+          });
+        },
         executeTool,
         toolCtx,
         // My human's own turns get the ward-configurable round budget ("check

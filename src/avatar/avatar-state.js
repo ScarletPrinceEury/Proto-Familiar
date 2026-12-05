@@ -14,7 +14,7 @@ import { EventEmitter } from 'node:events';
 import { REPO_ROOT } from '../../repo-root.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 import { readSettingsSync } from '../../settings-store.js';
-import { takeMoodTag } from './mood-tag.js';
+import { takeMoodTag, takeLeadingMoodShorthand } from './mood-tag.js';
 import { moodVocabulary, resolveMood, restingMood } from './avatar-clients.js';
 
 const LIVE_FILE = path.join(REPO_ROOT, 'tomes', '.avatar-state.json');
@@ -52,7 +52,18 @@ async function readState(file) {
  * Set the mood. Returns what happened, for the tool's plain-fact result.
  * @returns {Promise<{ok:true, mood, label}|{ok:false, reason:'disabled'|'no-clients'|'unknown', vocabulary}>}
  */
-export async function setMood(raw, { source = 'tool', surface = null, now = Date.now(), settings = readSettingsSync(), file = _paths.file } = {}) {
+// One mood change at a time. Three set_mood calls in one reply ran at once on
+// 2026-12-05: each read the old mood before any had saved, so the last one
+// (hearts) thought it was already showing and stayed silent. The face stuck on
+// the second, and every later hearts call looked like "no change".
+let _moodChain = Promise.resolve();
+export function setMood(raw, opts = {}) {
+  const run = _moodChain.then(() => setMoodNow(raw, opts));
+  _moodChain = run.catch(() => {});
+  return run;
+}
+
+async function setMoodNow(raw, { source = 'tool', surface = null, now = Date.now(), settings = readSettingsSync(), file = _paths.file } = {}) {
   const vocabulary = moodVocabulary({ now });
   if (!avatarEnabled(settings)) return { ok: false, reason: 'disabled', vocabulary };
   if (!vocabulary.length) return { ok: false, reason: 'no-clients', vocabulary };
@@ -99,12 +110,27 @@ export function noteReplyMood(name, { surface = null, source = 'reply' } = {}) {
   }).catch(err => console.warn('[avatar] couldn\'t set the mood:', err?.message ?? err));
 }
 
+/** The names and labels of the moods the face has right now (for the [name] shorthand). */
+export function knownMoodWords({ now = Date.now() } = {}) {
+  return moodVocabulary({ now }).flatMap(m => [m.name, m.label]).filter(Boolean);
+}
+
+/**
+ * A reply's mood, whichever way it was written: [mood:name] anywhere, or a
+ * leading [name] for a mood the face has. Returns { text, mood }. No side effects.
+ */
+export function splitReplyMood(text, { now = Date.now() } = {}) {
+  const tagged = takeMoodTag(text);
+  if (tagged.mood) return tagged;
+  return takeLeadingMoodShorthand(text, knownMoodWords({ now }));
+}
+
 /**
  * Strip the tag from a reply on its way out and set the mood from it.
  * Returns the clean text. The one call for every outgoing reply boundary.
  */
 export function takeReplyMood(text, { surface = null } = {}) {
-  const { text: clean, mood } = takeMoodTag(text);
+  const { text: clean, mood } = splitReplyMood(text);
   if (mood) noteReplyMood(mood, { surface });
   return clean;
 }

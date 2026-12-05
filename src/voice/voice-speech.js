@@ -25,7 +25,7 @@
  */
 
 import { stripLlmTimestamps } from '../../message-sanitize.mjs';
-import { takeMoodTag } from '../avatar/mood-tag.js';
+import { splitReplyMood } from '../avatar/avatar-state.js';
 import { MAX_CHAR_IN_SENTENCE, MIN_CHAR_IN_SENTENCE } from './voice-generation.js';
 
 /**
@@ -145,7 +145,7 @@ export function speakableText(input) {
   // measured.
   let s = stripLlmTimestamps(input);
   // A [mood:…] tag is for my face, never for my voice.
-  s = takeMoodTag(s).text;
+  s = splitReplyMood(s).text;
 
   // Fenced code — summarised, never spelled out.
   s = s.replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_m, lang, body) => {

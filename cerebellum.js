@@ -6200,7 +6200,7 @@ export function composeActiveTools(customTools, settings = readSettingsSync(), o
 export function setMoodDescription(moods = []) {
   const list = moods.map(m => (m.label && m.label !== m.name ? `${m.name} (${m.label})` : m.name)).join(', ');
   return "I use this to change my face on {{user}}'s screen. Faces I've got right now: "
-    + `${list}. I can also put [mood:name] at the very start of a reply and my face changes as I say it — the tag never shows.`;
+    + `${list}. I can also put [mood:name] (or just [name]) at the very start of a reply and my face changes as I say it — the tag never shows.`;
 }
 
 // Deep-clone a tool definition, substituting macros in every `description`
