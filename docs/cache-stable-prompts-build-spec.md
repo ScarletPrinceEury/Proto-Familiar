@@ -230,9 +230,12 @@ to leave it as is and note it. The ward decides (§10).
   what the web's "Clear chat" does today, server-side:
   - stamp `endedAt` on the current session;
   - enqueue it for memorization (the same queue the 6-hour rotation uses);
-  - write the handoff note (reuse the server half of
-    `generateAndStoreHandoff`);
-  - point the binding at a fresh `s-YYYYMMDD-xxxx` session.
+  - write the handoff (Part F);
+  - point the binding at a fresh `s-YYYYMMDD-xxxx` session that opens with
+    that handoff.
+
+  The same function serves a guild room's `!new` and a rollover (Part D),
+  scoped to that room's session.
 - **C.2 Web.** "Clear chat" calls `POST /api/session/new`, then does its
   local reset with the returned id. An open page notices that the binding
   moved, through `GET /api/session/active` in its live-sync poll, and
@@ -250,19 +253,114 @@ to leave it as is and note it. The ward decides (§10).
   - The `!` help listings name it.
   - Console↔UI parity holds: the web button is the twin.
 
-## 6. Part D: when a conversation outgrows the model (RULE B)
+## 6. Part D: rolling over when a conversation outgrows the model (RULE B)
 
-A provider rejection for context length (a 400 or 413 whose body mentions
-context length, maximum context, too many tokens or the prompt being too
-long) is never silent:
-- **(a) What my human sees, on the web and in the DM:** "This conversation
-  has grown past what {model} can take in at once. Start a fresh one with
-  New conversation (or `!new` on Discord); this one goes to memory."
-- **(b) What the Familiar is told:** an app note recorded on the turn
-  (`turn-record.js`), so he knows the turn didn't run.
-- **(c) The log:** one log line.
+Ward decision (2026-12-05): a conversation that gets too big for the model
+rolls over to a fresh one, and he says so in his own voice first. It's never
+a dead end, and it's never silent.
 
-Nothing is trimmed automatically.
+- **D.1 Detecting it.** A provider rejection for context length is a 400 or
+  413 whose body mentions context length, maximum context, too many tokens
+  or the prompt being too long. One helper, `isContextOverflow(status,
+  body)`, used by `/api/chat` (both paths), the Discord turn path and the
+  revisit path.
+- **D.2 The line, in his own voice.** First, a short line to whoever he's
+  talking with. It comes from one small call: his identity (`static`
+  enrichment), no history, through `callProviderChat` (RULE A), with a short
+  budget, about 10 seconds. The call is asked for one short line saying the
+  conversation got too big to hold at once, he's moving it to a fresh one,
+  and he's bringing a note of where they were.
+
+  If that call fails or is slow, a plain first-person default goes out
+  instead, so the rollover never waits: "One sec, this conversation's gotten
+  too big for me to hold at once. I'm moving us to a fresh one and bringing
+  a note of where we were."
+
+  The line is stored as his last message in the old conversation and sent
+  on the surface: streamed on the web, posted in the DM or room on Discord,
+  spoken on voice.
+- **D.3 The rollover.** `startNewConversation` (Part C) for that
+  conversation: the handoff (Part F), then the fresh session that opens
+  with it.
+- **D.4 The message that didn't fit is answered in the new conversation,**
+  so nobody has to resend it.
+  - **No tool ran yet** (the usual case, since the first call is the one
+    that's too big): the message is carried into the new conversation as
+    its first message and answered there.
+    - On the web, the server returns `_rolledOver: {sessionId, line}`; the
+      page shows the line, switches to the new conversation (C.2) and
+      sends the message again there.
+    - On Discord, the turn re-runs in the new session.
+  - **Tools already ran this turn** (the context outgrew the model
+    mid-turn): the turn ends as a cut-off with its record kept, because a
+    turn whose tools ran never runs again (`turn-record.js`). The handoff
+    says what ran and what didn't. The new conversation opens with the line
+    and a "Go on" offer instead of a re-send.
+- **D.5 What he's told and the log.** The old conversation's record gets the
+  app note that it rolled over and why. The new one opens with the handoff.
+  A log line names the conversation, its size and the model.
+- **D.6 Nothing is trimmed silently.** If the rollover itself fails (the
+  memory store is down, the disk write fails), my human sees the plain
+  reason and how to start fresh by hand. The turn isn't silently dropped.
+
+## 6a. Part F: a handoff for every conversation that ends
+
+The handoff is the note that carries the gist of one conversation into the
+next: what he was doing, and what's still open. Checked on 2026-12-05, it
+had three gaps, and the last one on record was from November 25:
+
+1. **Only an open web page wrote one** (`generateAndStoreHandoff` in
+   `public/app.js`, on Clear chat or the idle timeout). Discord's 6-hour
+   rotation never did.
+2. **It read only the last 12 messages.**
+3. **It asked for at most 400 tokens.** A model that thinks before
+   answering (GLM) spends that on thinking and returns nothing (RULE A),
+   and a failed handoff was dropped without a word.
+
+The fix:
+
+- **F.1 One server function,** `writeHandoff(session, { reason })`, in a
+  focused module, `src/sessions/handoff.js`. The browser's
+  `generateAndStoreHandoff` retires; the web asks the server, so it isn't a
+  copy.
+- **F.2 It reads the whole conversation,** tool runs collapsed to their
+  records. When the transcript is too big to read in one call (the rollover
+  case), it's read in parts: a short summary per part, in order, then one
+  call that writes the handoff from those summaries. Code decides the part
+  size from the transcript's length; the model never decides what to skip.
+- **F.3 What it writes:** the existing shape, `{active_intent,
+  open_threads}`, plus `covered` (a few plain lines on what the conversation
+  went through) and, after a cut-off turn, what ran and what didn't. First
+  person, plain (`CLAUDE.md` prompt-voice rules), macros resolved at the
+  boundary.
+- **F.4 The call.** It goes through `callProviderChat` (RULE A: a generous
+  cap and the reasoning-content fallback), on `connectionForFeature(s,
+  'handoff')`. That falls back to the primary connection, and the feature is
+  listed in the Connections modal, so my human can point it at a model with
+  a bigger context.
+- **F.5 Where it lands.** The new conversation opens with it, as its first
+  message: an app note, `noteType: 'handoff'`. That puts it in the history:
+  - cached after the first turn;
+  - there for the whole conversation, not just one turn;
+  - visible in the session log.
+
+  For my human's own conversation, Unruh still stores it, so the Temporal
+  editor's Handoff tab keeps working. It's marked consumed once the note is
+  placed, so it doesn't also ride the per-turn section.
+- **F.6 Every way a conversation ends writes one:**
+  - Clear chat on the web;
+  - the web's idle end;
+  - Discord's 6-hour rotation, for my human's conversation and for guild
+    rooms;
+  - `!new`;
+  - rollover.
+
+  `handoffEnabled` still turns it off.
+- **F.7 A failure isn't silent.** If the handoff can't be written, the new
+  conversation opens with a plain note in his voice: "I couldn't write my
+  note about our last conversation (the reason). It's still in our history
+  and going to memory." The failure also gets a log line. The old
+  conversation goes to memory either way.
 
 ## 7. Part E: proving it
 
@@ -290,6 +388,23 @@ Nothing is trimmed automatically.
   records `prompt_tokens` and `cached_tokens`. The Tool turns tab shows the
   cached share per turn and a running average, measured before and after.
 
+- **E.4 Rollover and handoff (pipeline).** A stub provider rejects the
+  first call with a context-length 400.
+  - **Web (both paths) and the Discord ward DM:**
+    - the line goes out;
+    - the old conversation ends with it and the rollover note;
+    - a new session opens with the handoff;
+    - the message is answered there;
+    - the shared pointer moved.
+  - **The same rejection after a tool round:** nothing re-runs; the turn
+    ends as a cut-off with a "Go on".
+  - **The line call failing:** the default line goes out and the rollover
+    still happens.
+  - **The handoff:**
+    - a transcript bigger than one part is summarised in parts, in order;
+    - an empty reply gets the F.7 note, never silence;
+    - each ending path in F.6 writes one.
+
 ## 8. Surface matrix (RULE C)
 
 | | Web live turn | Web tool rounds | Discord ward DM | Discord villager / guild | Voice | Background loops |
@@ -300,7 +415,8 @@ Nothing is trimmed automatically.
 | Presence / availability at depth | N/A | N/A | B.2 | B.2 | voice roster: check `voice-chat-turn.js` | N/A |
 | Append-only history | already | already | since 0.14.139 | B.3 | already | N/A |
 | `!new` / new conversation | C.2 | N/A | C.3 | C.3 (ward only) | follows the pointer | N/A |
-| Overflow note | D | D | D | D | D (spoken) | logged only |
+| Rollover in his voice | D | D (cut-off → Go on) | D | D | D (spoken) | logged only |
+| Handoff on every ending | F (Clear chat, idle end) | N/A | F (6 h rotation, `!new`) | F (6 h rotation, `!new`) | follows the conversation | N/A |
 | Two-turn test | E.1 | E.1 | E.1 | E.1 | covered by `/api/chat` | N/A |
 
 ## 9. Passes
@@ -308,7 +424,7 @@ Nothing is trimmed automatically.
 - **Pass 1: Part B + E.1 + E.3.** Lore, presence and history, plus the test
   and the hit-rate view. The tool behaviour doesn't change.
 - **Pass 2: Part A + E.2.** Tools at depth, with the behavioural check.
-- **Pass 3: Parts C and D.**
+- **Pass 3: Parts F, C and D,** in that order: the handoff first, since `!new` and rollover both stand on it.
 
 Each pass is a patch bump within 0.14 and updates `architecture.md` (the
 layout table's gap list shrinks), the manual tome where the Familiar's
@@ -335,5 +451,5 @@ per-turn section, untouched.
 
 - Trimming tool descriptions. That matters much less once the list is
   cached.
-- Summarising compaction beyond the existing handoff note.
+- Summarising compaction inside a running conversation. A conversation that's too big rolls over (Part D) rather than being squeezed.
 - A provider-specific native tool format. Test B ruled that out.
