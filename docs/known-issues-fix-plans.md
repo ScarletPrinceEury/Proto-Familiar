@@ -15,17 +15,17 @@ because several findings changed the plan. Sometimes the cause turned out to be
 somewhere other than where the issue entry put it.
 
 **Status:** everything here is built except D2, plus B's item 7 (dropped
-calls), which stays a watch item because there's still no evidence of it. D2
-is a measuring pass, not a build: answer its four questions from the logs, then
-bring the ward options. Plans marked **ward sign-off** touch a path CLAUDE.md
-reserves for the ward.
+calls), which stays a watch item because there's still no evidence of it. D2's
+measuring pass is done and its build plan is written (D2.1–D2.5); it waits on
+the ward's decisions there. Plans marked **ward sign-off** touch a path
+CLAUDE.md reserves for the ward.
 
 | # | Cluster | Known-issue entries | Sign-off | Status |
 |---|---------|---------------------|----------|--------|
 | B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) | built 0.14.106; item 7 watched |
 | C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) | C1 built 0.14.110; C2 built 0.14.122 |
 | A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no | A1–A4 built 0.14.112–0.14.116; A5 built 0.14.117–0.14.118 |
-| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak | **ward sign-off** (noticing) | D1 built 0.14.121; D2 open |
+| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 planned, awaiting the ward |
 
 They were built in the suggested order: B, C1, A, D1, C2. B came first because
 pass 1 found a bug that affected every Discord turn that used tools (see B.1).
@@ -869,14 +869,234 @@ default, note wording below).**
 
 The entry asks for a design pass, not a fix, and D1 is part of the answer: a
 third of due-intention looks failing reads, from the outside, exactly like "a
-Familiar that doesn't follow through". The plan:
+Familiar that doesn't follow through". The plan was:
 
 1. Ship D1 and measure again.
-2. Then use the week-long test's logs to answer the entry's four questions:
+2. Then use the logs to answer the entry's four questions:
    - Do pondering interests ever become intentions?
    - How much of the identity block is about the Familiar itself?
    - How do the intention tools get offered?
    - How much depends on the model family?
 3. Bring the findings and options to the ward before designing anything.
 
-A design written before step 2 would be a guess.
+Steps 1–3 are done (2026-12-05). What follows is the build plan the ward asked
+for after seeing the findings.
+
+**The rule the ward set for it.** Thinking in a quiet moment only counts if it
+ends in something code stores and later puts back in front of the Familiar. It
+can ponder all day about what to tell my human; without a code-built reminder
+at the next contact, none of it survives.
+
+#### D2.1 The problem, as the logs show it
+
+From one install's logs, July to December 2026.
+
+- **D1, measured again.** Due-intention looks failed 31 of 72 times in the
+  three weeks before D1, and 5 of 68 since. The model mix changed over the same
+  stretch, so not all of that is D1.
+- **"Next time we talk" intentions never come back on their own.** They're
+  the biggest group (382 of 781). Unruh's `intentions_due` skips
+  `on_next_contact` by design ("surfaced elsewhere"), and nothing on the Node
+  side lists them on a live turn. The Familiar sees one only by calling
+  `intention_list`, so a homecoming gets the whole queue at once or none of
+  it, and quiet moments set duplicates of items they can't see. 81% end
+  dropped, mostly through noticing's five-day aging check, three at a time.
+  A promise caught with no time is filed the same way, so it doesn't come back
+  either.
+- **There's a second "next time" store.** Pondering's "tell my human"
+  thoughts are deferred tells in the Ponderings tome, and those do come back:
+  one live turn, then code marks them said. Two stores do one job, and one of
+  them is silent.
+- **Interests never turn into plans.** Until 0.11.72, each curiosity pondering
+  named became an intention: 199 in July and August, 89% dropped within about a
+  day. Since then they're recorded as interest nodes (465 from September to
+  November), and none of the 781 intentions refers to one.
+- **Interests don't build up.** 460 of 503 curiosity nodes were named exactly
+  once: the same theme comes back in new words, so its weight never reaches
+  the upper tiers. Today none is at active pursuit and two are live interests.
+- **Identity is about the Familiar, but thin on wanting.** 83% of identity text
+  sits in its own files (identity crowding was fixed in 0.14.70, after the test
+  week). A rough count finds about 6% of the self-file sentences say what it
+  wants, likes or is curious about. That's a crude count, a hint only.
+- **How the tools are offered.** The intention tools are core on every chat
+  turn (ward directive 2026-09), yet chat called them about 30 times in three
+  months, 26 of them in one week. `intention_set`'s description pitches
+  intentions as rounds and follow-throughs for my human. Noticing does most of
+  the intention work, but it wakes only for due and aging items.
+- **Model family matters a lot.** Per noticing look, since 2026-11-01:
+
+  | Model | Looks | Intentions set | Done | Stood down |
+  |---|---|---|---|---|
+  | glm-5.4 | 27 | 0.33 | 0.56 | 26% |
+  | glm-5.3 | 34 | 0.21 | 0.15 | 24% |
+  | deepseek-v4-pro | 34 | 0.15 | 0.15 | 47% |
+  | muse-spark-1.3 | 243 | 0.05 | 0.06 | 42% |
+
+  The small samples are noisy. One week in October showed no tool calls in
+  chat at all, on a model whose written-out calls weren't parsed until 0.14.98:
+  the harness, not the model.
+
+#### D2.2 Plan, first draft
+
+- **C.** Show the "next time we talk" queue in noticing's quiet moments, so the
+  Familiar can sort it before my human is back.
+- **A.** When an interest keeps coming back, pondering offers "anything I want
+  to do about this?", and the intention refers to the interest.
+- **B.** Reword `intention_set` so the Familiar's own projects count, not only
+  care rounds.
+
+#### D2.3 Pass 1: what it touches, and what could break
+
+- **C fixes the wrong half.** A quiet moment would see the queue, but the
+  conversation still wouldn't. Sorting in a quiet moment survives only as
+  writes (a drop, a done, a new intention); "I'll open with this one" has
+  nowhere to live. And the items would still never reach the contact. Bringing
+  them back at contact is the actual fix. Quiet-moment visibility is the minor
+  half, and it's a noticing change.
+- **Bringing them back naively has three failure modes.**
+  - Showing every open item on every live turn dumps fifteen at once and nags
+    every turn.
+  - A say-only item ("ask how the appointment went") would repeat until the
+    Familiar remembers to mark it: the 0.9.32 bug (CLAUDE.md prompt lesson 5).
+  - Closing everything in code once shown would mark do-work items done
+    without the work (lesson 2).
+- **The two stores collide.** A new block for Unruh items beside the
+  `[Deferred intents]` block gives the Familiar two "next time" lists with
+  different closing rules. Warm reach-out reads only the tome tells, and
+  noticing's aging check reads each store separately.
+- **A can't fire as drafted.** With 91% of interests named once, "keeps coming
+  back" never happens. An intention made from an interest also needs a trigger
+  that comes back, and today's choices for that are next-contact (silent) and
+  none (five-day aging only).
+- **B alone files more intentions with no way back:** the July–August pattern
+  again. An own project isn't due at a time or at a contact; it wants free
+  time. Pondering runs in free time, already picks a topic, and already carries
+  "where I got to last time" for each topic.
+- **Privacy.** Next-contact items are often about my human. `visibility` on an
+  intention decides whether my human sees the round; it says nothing about
+  rooms. The items must only ever show in my human's own room.
+- **Exact values.** When a contact starts has to come from code, never from the
+  model.
+
+#### D2.4 Adjustments, and pass 2
+
+1. **A contact is a code fact.** `last-activity.js` gains `contactStartedAt`,
+   stamped when my human's message arrives after at least 30 minutes of quiet
+   (`IDLE_THRESHOLD_MS`, the line the chat path already uses for idle mode).
+   Only my human's own messages move it: listed web speakers, the bridge and
+   villagers never call `recordUserActivity`. `lastUserMessageAt` is
+   unchanged, so silence triage reads exactly what it reads today.
+2. **Unruh brings them back.** `intentions_due` takes `contact_since`: an
+   `on_next_contact` intention set before the current contact started, and
+   never fired, is due. It rides the `temporal_context` call every turn already
+   makes, renders in `[Intentions coming due]`, oldest first, capped at five
+   with "+N more (intention_list)", in my human's own room only.
+3. **Each intention says how it closes:** `closes: 'said' | 'done'`.
+   - `said`: the whole action is saying it. It shows on one live turn, and code
+     consumes it on the next live turn in my human's room (the tell pattern).
+   - `done`: it needs a tool or a real act, so it shows until it's marked
+     fired, done or dropped.
+   - Existing rows default to `done`, so nothing is consumed that wasn't before.
+     The Familiar picks the rule when it sets an intention; pondering's tells
+     become `said`.
+4. **One store for "next time".** Pondering's tells to my human are written as
+   Unruh `on_next_contact` intentions with `closes: 'said'` (source
+   `pondering`), and existing unacted tells migrate once at boot (idempotent).
+   - Reach-out's candidate scan and `list_deferred_intents` read the same
+     items. A warm knock that voices a `said` item marks it fired, as it marks
+     a tell today.
+   - Filing intents (tome, memory, identity) and session follow-ups stay in the
+     tome: they close with a write plus an acknowledge, and they already come
+     back. Folding them in is a separate decision.
+   - Villager tells stay in their own store, since they belong to another room.
+   - Pass 2: noticing's aging check reads tells today. It reads the same items
+     from Unruh afterwards, with the same meaning, but that's still an input
+     change to noticing.
+5. **Quiet moments see the queue** (the original C, now the minor half). The
+   noticing brief gains "N things for next time we talk" and the oldest few, so
+   a quiet moment can merge duplicates and drop stale items, both of which
+   persist.
+6. **A, after interests can build up.**
+   - Before a `drawn_to` label is recorded, code matches it against existing
+     interest labels: conservative, normalized content-word overlap. A match
+     bumps the existing node instead of making a near-duplicate.
+   - Pondering's prompt shows the few closest labels so the Familiar can name
+     one exactly.
+   - "Keeps coming back" is then an own interest (source `pondering` or
+     `familiar_tool`) at the live-interest tier or above. The tiers already
+     exist in code; the exact line gets picked from the data once reuse has
+     run for a while.
+   - Pondering on such an interest offers "anything I want to do about this?"
+     through its existing `intentions` output, with refs carrying the interest
+     node's id. That rides the pondering call, with the existing cap of three
+     per tick.
+7. **B gets a way back: a `free_time` trigger.** It's neither time-due nor
+   contact-due.
+   - Pondering's topic pick weighs active `free_time` intentions alongside
+     interests, at most once a day each (`mark_fired`). Its "where I got to
+     last time" carries the progress.
+   - `intention_set`'s description names the Familiar's own projects as
+     intention material, in its plain voice, worded with the ward.
+   - Pass 2: noticing counts untriggered intentions as aging after five days.
+     A `free_time` intention pondered in the last five days shouldn't count, and
+     that's a noticing input.
+8. **A retired limit.** The Familiar may keep a rule like "check my intention
+   list when my human comes back". Step 1 adds a `RETIRED_LIMITS` entry so it's
+   told once that the app does this now.
+
+#### D2.5 Final plan
+
+Five steps, one PR each, in this order. Each ships a pipeline test watched
+failing first, the docs (`architecture.md`, and the manual tome for anything
+the ward can see) and a version bump.
+
+1. **Next-contact items come back (adjustments 1–3, 8).**
+   - Unruh: a `closes` column (migration, default `done`), `contact_since` on
+     `intentions_due`, and validation in `intention_set`.
+   - Node: `contactStartedAt`; thalamus passes `contact_since` on my human's
+     own-room turns only; `temporal-format` renders the capped list; the
+     `said` consumption seam; `closes` on the tool.
+   - Plus the `RETIRED_LIMITS` entry.
+   - No sign-off needed: this is display plus closing rules in chat, not when
+     the Familiar acts on safety.
+2. **One store for next-time tells (adjustment 4).** **Ward sign-off**, for
+   noticing's aging input.
+3. **Quiet moments see the queue (adjustment 5).** **Ward sign-off**
+   (noticing brief).
+4. **Interests build up, and can become plans (adjustment 6).** Pondering
+   only; no sign-off needed.
+5. **Own projects get free time (adjustment 7).** The description wording goes
+   to the ward under the voice rules, and the aging rule needs **ward
+   sign-off**.
+
+**Where step 1 runs (RULE C):**
+
+| Surface | Step 1 |
+|---|---|
+| Web live turn | wired: the temporal block, own room only |
+| Web tool rounds | rides the same dynamic block |
+| Discord, my human's DM | wired, through the same `enrich` |
+| Discord villager or ambient room | N/A: never rendered in a shared room |
+| Voice, my human | wired, through `/api/chat` |
+| Claude Code bridge | N/A: not my human, so it never starts a contact |
+| Noticing | step 3 |
+| Pondering | N/A |
+
+**Decisions for the ward:**
+- Is the contact line 30 minutes (the existing idle line)?
+- Is the cap five?
+- Do existing intentions default to `done`?
+- Do filing intents and follow-ups join the single store later?
+- B's wording.
+- The three noticing changes, in steps 2, 3 and 5.
+
+**How we'll know it worked.** Rerun the same counts after each step:
+
+| Measure | Baseline |
+|---|---|
+| Next-contact intentions, done vs dropped | 59 vs 311 |
+| Duplicates set while an overlapping one is open | — |
+| Interest nodes named more than once | 9% |
+| Intentions that refer to an interest | 0 |
+| `free_time` intentions pondered, and done | — |
+| The per-model noticing table | above |
