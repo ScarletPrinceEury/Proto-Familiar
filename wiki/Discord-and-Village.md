@@ -108,7 +108,7 @@ everywhere until you flip it.
 ## Relaying messages
 
 The Familiar can carry a message to someone (or somewhere) in your
-Village with the `relay_message` tool — *"tell Chen I'm running late"*,
+Village with the `relay_message` tool — *"tell Rowan I'm running late"*,
 *"let the book club know I'll be offline tonight."* It resolves the
 target against the Village, holds back anything not cleared for that
 room, and **mirrors every relay back to you** — no covert contact.

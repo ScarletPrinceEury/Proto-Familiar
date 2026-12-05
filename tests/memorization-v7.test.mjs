@@ -9,8 +9,8 @@ const NAME_SAFE = /^[a-zA-Z0-9_-]+$/;   // the OpenAI `name` charset — no spac
 const MESSAGES = [
   { role: 'user',      content: 'Hi, feeling really stressed today.' },
   { role: 'assistant', content: "I hear you. What's going on?" },
-  { role: 'user',      content: 'Work has been a lot. Also Chen is here with me.' },
-  { role: 'assistant', content: 'Take it easy. Chen, it is nice to meet you.' },
+  { role: 'user',      content: 'Work has been a lot. Also Rowan is here with me.' },
+  { role: 'assistant', content: 'Take it easy. Rowan, it is nice to meet you.' },
 ];
 
 // ── Happy path ──────────────────────────────────────────────────────
@@ -123,15 +123,15 @@ test('conversationMessages (shared room): ward labelled by name, villager prefix
   const sharedMsgs = [
     { role: 'user',      content: 'Hi, feeling stressed.' },          // the ward (unprefixed)
     { role: 'assistant', content: 'I hear you.' },
-    { role: 'user',      content: '[Chen]: I brought snacks.' },      // a villager (prefixed)
-    { role: 'assistant', content: 'Thanks, Chen.' },
+    { role: 'user',      content: '[Rowan]: I brought snacks.' },      // a villager (prefixed)
+    { role: 'assistant', content: 'Thanks, Rowan.' },
   ];
   const msgs = conversationMessages(sharedMsgs, { sharedRoom: true, wardLabel: 'Bluebell' });
   assert.deepEqual(msgs, [
     { role: 'user',      content: 'Bluebell: Hi, feeling stressed.' },  // unprefixed ward → labelled
     { role: 'assistant', content: 'I hear you.' },
-    { role: 'user',      content: '[Chen]: I brought snacks.' },        // villager prefix kept verbatim
-    { role: 'assistant', content: 'Thanks, Chen.' },
+    { role: 'user',      content: '[Rowan]: I brought snacks.' },        // villager prefix kept verbatim
+    { role: 'assistant', content: 'Thanks, Rowan.' },
   ]);
 });
 
@@ -175,7 +175,7 @@ test('both extraction prompts carry the "whose fact is it?" attribution rule', (
 
 test('speakerNameField: code-minted handles are always name-safe', () => {
   // The whole point: a real name's spaces/unicode never reach the field raw.
-  assert.equal(speakerNameField({ role: 'user', speaker: 'Chen Wei' }), 'chen-wei');
+  assert.equal(speakerNameField({ role: 'user', speaker: 'Rowan Wei' }), 'rowan-wei');
   assert.match(speakerNameField({ role: 'user', speaker: 'José García' }), NAME_SAFE);
   assert.match(speakerNameField({ role: 'user', speaker: "O'Brien" }), NAME_SAFE);
 });
@@ -189,19 +189,19 @@ test('speakerNameField: ward is ward-<slug> (bond marker + a specific person, ne
 
 test('speakerNameField: material gets session-archive; the Familiar (assistant) gets none', () => {
   assert.equal(speakerNameField({ role: 'user', material: true, speaker: 'anything' }), 'session-archive');
-  assert.equal(speakerNameField({ role: 'assistant', speaker: 'Chen' }), undefined);  // role carries it
+  assert.equal(speakerNameField({ role: 'assistant', speaker: 'Rowan' }), undefined);  // role carries it
 });
 
 test('conversationMessages withNames: stamps a name per user turn, none on the Familiar', () => {
   const shared = [
     { role: 'user',      content: 'hey', speaker: null },          // the ward
     { role: 'assistant', content: 'hi there' },                    // the Familiar
-    { role: 'user',      content: '[Chen]: brought snacks', speaker: 'Chen' },
+    { role: 'user',      content: '[Rowan]: brought snacks', speaker: 'Rowan' },
   ];
   const msgs = conversationMessages(shared, { sharedRoom: true, wardLabel: 'Bluebell', withNames: true });
   assert.equal(msgs[0].name, 'ward-bluebell');
   assert.equal('name' in msgs[1], false, 'the assistant turn carries no name');
-  assert.equal(msgs[2].name, 'chen');
+  assert.equal(msgs[2].name, 'rowan');
   for (const m of msgs) if (m.name) assert.match(m.name, NAME_SAFE);
 });
 

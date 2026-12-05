@@ -89,19 +89,19 @@ test('routeDecision (graph) reuses an existing node, creates a missing one, wire
   const edges = [];
   const deps = {
     searchGraphNodes: async ({ query }) =>
-      query.toLowerCase() === 'chen'
-        ? { results: [{ node: { id: 'chen-id', label: 'Chen' }, score: 0.9 }] }
+      query.toLowerCase() === 'rowan'
+        ? { results: [{ node: { id: 'rowan-id', label: 'Rowan' }, score: 0.9 }] }
         : { results: [] },
     createGraphNode: async ({ label }) => { created.push(label); return { ok: true, id: `${label}-id` }; },
     getGraphSubgraph: async () => ({ nodes: [], edges: [] }),
     createGraphEdge: async (e) => { edges.push(e); return { ok: true, id: 'e1' }; },
   };
   const r = await routeDecision({ home: 'graph', relations: [
-    { subject: { label: 'Chen', type: 'person' }, edge: 'lives_in', object: { label: 'Berlin', type: 'place' } },
+    { subject: { label: 'Rowan', type: 'person' }, edge: 'lives_in', object: { label: 'Berlin', type: 'place' } },
   ] }, {}, deps);
   assert.equal(r.ok, true);
-  assert.deepEqual(created, ['Berlin']);            // Chen reused, Berlin created
-  assert.deepEqual(edges[0], { fromId: 'chen-id', toId: 'Berlin-id', type: 'lives_in' });
+  assert.deepEqual(created, ['Berlin']);            // Rowan reused, Berlin created
+  assert.deepEqual(edges[0], { fromId: 'rowan-id', toId: 'Berlin-id', type: 'lives_in' });
 });
 
 test('routeDecision (graph) skips an edge that already connects them', async () => {
@@ -113,14 +113,14 @@ test('routeDecision (graph) skips an edge that already connects them', async () 
     createGraphEdge: async (e) => { edges.push(e); return { ok: true }; },
   };
   const r = await routeDecision({ home: 'graph', relations: [
-    { subject: { label: 'Chen' }, edge: 'lives_in', object: { label: 'Berlin' } },
+    { subject: { label: 'Rowan' }, edge: 'lives_in', object: { label: 'Berlin' } },
   ] }, {}, deps);
   assert.equal(r.ok, true);
   assert.equal(edges.length, 0);                    // already connected → no duplicate edge
 });
 
 test('routeDecision (graph) fails cleanly on an incomplete relation (entry left to retry)', async () => {
-  const r = await routeDecision({ home: 'graph', relations: [{ subject: { label: 'Chen' }, edge: '' }] }, {}, {
+  const r = await routeDecision({ home: 'graph', relations: [{ subject: { label: 'Rowan' }, edge: '' }] }, {}, {
     searchGraphNodes: async () => ({ results: [] }), createGraphNode: async () => ({ id: 'x' }),
     getGraphSubgraph: async () => ({ edges: [] }), createGraphEdge: async () => ({ ok: true }),
   });
@@ -201,13 +201,13 @@ import { familiarDeliberationMessages } from '../llm-call.js';
 
 test('buildGraduationPrompt: a first-person reflection body that carries NO identity block itself', () => {
   const body = buildGraduationPrompt({ items: [
-    { uid: 'u1', tomeName: 'Knowledge', content: 'Chen lives in Berlin', recall: '(nothing close)' },
+    { uid: 'u1', tomeName: 'Knowledge', content: 'Rowan lives in Berlin', recall: '(nothing close)' },
   ] });
   // First-person voice (the Familiar tidying its own knowledge), not a task
   // addressed TO it, and it reaches the entry it was handed.
   assert.match(body, /I'm tidying knowledge/);
   assert.match(body, /uid u1/);
-  assert.match(body, /Chen lives in Berlin/);
+  assert.match(body, /Rowan lives in Berlin/);
   // Identity is no longer baked into the body — it rides as its own system
   // message now. A sentinel identity string must not leak into the body.
   assert.doesNotMatch(buildGraduationPrompt({ items: [] }), /WHO-I-AM/);

@@ -368,7 +368,7 @@ phases (date-independent, recurrence machinery built, and the Familiar's
 rhythm *derives from the ward's* — a noon check-in moves when her routine
 moves). Examples from the ward's own design note: *"Every morning phase I go
 over calendar nodes to make sure everything is fully wired and up to date.
-Every noon phase I check in on Chen if we haven't talked for an hour"* (that
+Every noon phase I check in on my human if we haven't talked for an hour"* (that
 second one = phase trigger + `minContactGapMs` condition). Firing rides the
 existing reminders 30s tick (which already scans due things and computes
 `current_phase`); per-occurrence dedup via the same resolutions-by-date
@@ -405,7 +405,7 @@ made it an *autonomy* feature: **the toggle that hides the rounds from the
 ward lives in the Familiar's hands, not the ward's.** A ward-facing pane
 (Knowledge editor, near the routine) renders the Familiar's standing
 intentions/rounds — *"Every morning I go over calendar nodes; every noon I
-check in on Chen if we haven't talked in an hour"* — read-only for the
+check in on my human if we haven't talked in an hour"* — read-only for the
 ward, charming and transparent by default. But a `rounds_visibility` flag
 on the intention store, flipped by a first-person Familiar tool
 (`intention_visibility(shared|private)` — described in the Familiar's own

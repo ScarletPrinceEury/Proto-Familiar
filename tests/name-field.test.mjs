@@ -17,12 +17,12 @@ const NAME_SAFE = /^[^\s]+$/;   // the OpenAI `name` charset: no whitespace
 
 // ── speakerNameField ────────────────────────────────────────────────
 test('speakerNameField: handles are name-safe; ward/villager/material/assistant', () => {
-  assert.equal(speakerNameField({ role: 'user', speaker: 'Chen Wei' }), 'chen-wei');
+  assert.equal(speakerNameField({ role: 'user', speaker: 'Rowan Wei' }), 'rowan-wei');
   assert.match(speakerNameField({ role: 'user', speaker: 'José García' }), NAME_SAFE);
   assert.equal(speakerNameField({ role: 'user', speaker: null, wardName: 'Mary Anne' }), 'ward-mary-anne');
   assert.equal(speakerNameField({ role: 'user', speaker: null, wardName: '' }), 'ward');
   assert.equal(speakerNameField({ role: 'user', material: true, speaker: 'x' }), 'session-archive');
-  assert.equal(speakerNameField({ role: 'assistant', speaker: 'Chen' }), undefined);
+  assert.equal(speakerNameField({ role: 'assistant', speaker: 'Rowan' }), undefined);
 });
 
 // ── stampNamesOnTurns ───────────────────────────────────────────────
@@ -31,14 +31,14 @@ test('stampNamesOnTurns: stamps people-bearing user turns, leaves system/assista
     { role: 'system', content: 'identity' },
     { role: 'user', content: 'hi', speaker: null },            // the ward
     { role: 'assistant', content: 'hey' },                     // the Familiar
-    { role: 'user', content: '[Chen]: yo', speaker: 'Chen' },  // a villager
+    { role: 'user', content: '[Rowan]: yo', speaker: 'Rowan' },  // a villager
     { role: 'user', content: 'an old log', material: true },   // archived material
   ];
   const out = stampNamesOnTurns(msgs, { wardName: 'Mary Anne' });
   assert.equal('name' in out[0], false, 'system carries no name');
   assert.equal(out[1].name, 'ward-mary-anne');
   assert.equal('name' in out[2], false, 'assistant carries no name');
-  assert.equal(out[3].name, 'chen');
+  assert.equal(out[3].name, 'rowan');
   assert.equal(out[4].name, 'session-archive');
   // Pure: the input array is untouched (returns a copy).
   assert.equal('name' in msgs[1], false, 'original not mutated');

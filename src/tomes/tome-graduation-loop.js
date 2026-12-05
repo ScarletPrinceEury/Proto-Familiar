@@ -97,7 +97,7 @@ The entries to review:
 ${list}
 
 I reply with ONLY a JSON array — one object per uid, no prose:
-[{ "uid": "…", "home": "self|ward|relationship|graph|memory|tome", "already_held": false, "content": "for an identity or memory home: the fact rewritten in my own voice (omit for graph/tome/already_held)", "filename": "for an identity home: my_identity.md | ward_notes.md | relationship_notes.md", "granularity": "for memory: daily|significant", "register": "for a standing fact in memory: ward|me (omit for a moment)", "relations": "for a graph home: [{ \\"subject\\": {\\"label\\":\\"Chen\\",\\"type\\":\\"person\\"}, \\"edge\\": \\"lives_in\\", \\"object\\": {\\"label\\":\\"Berlin\\",\\"type\\":\\"place\\"} }]" }]`;
+[{ "uid": "…", "home": "self|ward|relationship|graph|memory|tome", "already_held": false, "content": "for an identity or memory home: the fact rewritten in my own voice (omit for graph/tome/already_held)", "filename": "for an identity home: my_identity.md | ward_notes.md | relationship_notes.md", "granularity": "for memory: daily|significant", "register": "for a standing fact in memory: ward|me (omit for a moment)", "relations": "for a graph home: [{ \\"subject\\": {\\"label\\":\\"{{user}}\\",\\"type\\":\\"person\\"}, \\"edge\\": \\"lives_in\\", \\"object\\": {\\"label\\":\\"Berlin\\",\\"type\\":\\"place\\"} }]" }]`;
 }
 
 // Provider call — mirrors the reachout/triage loops' shape. (If a fourth

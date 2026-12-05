@@ -4955,7 +4955,7 @@ app.get('/api/entity/graph/nodes', async (req, res) => {
 });
 
 // Text search across graph nodes — backs the find_graph_node LLM tool so
-// the Familiar can resolve a name ("Chen", "Milkyway") to a graph id without
+// the Familiar can resolve a name ("Rowan", "Milkyway") to a graph id without
 // loading the full node list.
 app.get('/api/entity/graph/search', async (req, res) => {
   const { q, type, limit } = req.query;

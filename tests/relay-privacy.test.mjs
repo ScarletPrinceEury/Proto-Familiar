@@ -246,5 +246,5 @@ test('pipeline: an ordinary relay still goes straight out', async () => {
 test('relay_message tells me what to leave out, and uses a neutral example name', () => {
   const fn = BUILTIN_TOOLS.find(t => t.function.name === 'relay_message').function;
   assert.match(fn.parameters.properties.message.description, /No codes, ids, links, contact info or anyone's full real name/);
-  assert.doesNotMatch(JSON.stringify(fn), /Chen/);
+  assert.doesNotMatch(JSON.stringify(fn), /Rowan/);
 });

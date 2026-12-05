@@ -138,7 +138,7 @@ async function makeLogsRoot() {
     sessionId: 's-new', startedAt: '2026-03-02T18:00:00Z', updatedAt: '2026-03-02T18:30:00Z',
     location: { platform: 'discord', kind: 'guild', label: 'Cozy Server #general' },
     messages: [
-      { id: 'c', role: 'user', speaker: 'Chen', content: 'my dentist is great', timestamp: '2026-03-02T18:00:00Z' },
+      { id: 'c', role: 'user', speaker: 'Rowan', content: 'my dentist is great', timestamp: '2026-03-02T18:00:00Z' },
     ],
   });
   // A secret file living in logs/ must never surface.
@@ -165,7 +165,7 @@ test('searchSessions: snippet carries the speaker in a group room', async () => 
   const root = await makeLogsRoot();
   const r = await searchSessions('dentist', { root });
   const group = r.hits.find(h => h.sessionId === 's-new');
-  assert.equal(group.snippets[0].speaker, 'Chen');
+  assert.equal(group.snippets[0].speaker, 'Rowan');
   assert.match(group.snippets[0].text, /dentist/);
 });
 
@@ -210,14 +210,14 @@ test('renderSessionMarkdown: compact transcript with speakers, no JSON scaffoldi
   const { markdown } = renderSessionMarkdown({
     sessionId: 's-1', location: { platform: 'discord', kind: 'guild', label: '#general' },
     messages: [
-      { id: 'uuid-aaaa-bbbb', role: 'user', speaker: 'Chen', content: 'hi there', timestamp: '2026-06-14T14:03:00Z' },
-      { id: 'uuid-cccc-dddd', role: 'assistant', content: 'hello Chen', timestamp: '2026-06-14T14:04:00Z' },
+      { id: 'uuid-aaaa-bbbb', role: 'user', speaker: 'Rowan', content: 'hi there', timestamp: '2026-06-14T14:03:00Z' },
+      { id: 'uuid-cccc-dddd', role: 'assistant', content: 'hello Rowan', timestamp: '2026-06-14T14:04:00Z' },
       { id: 'uuid-eeee', role: 'user', content: 'next day', timestamp: '2026-06-15T09:00:00Z' },
     ],
   });
   assert.match(markdown, /Session s-1 · #general · 2026-06-14 → 2026-06-15 · 3 messages/);
-  assert.match(markdown, /\[14:03\] Chen: hi there/);
-  assert.match(markdown, /\[14:04\] me: hello Chen/);      // assistant → "me"
+  assert.match(markdown, /\[14:03\] Rowan: hi there/);
+  assert.match(markdown, /\[14:04\] me: hello Rowan/);      // assistant → "me"
   assert.match(markdown, /— 2026-06-15 —/);                 // day divider on change
   assert.ok(!markdown.includes('uuid-aaaa'), 'per-message UUIDs must not appear');
   assert.ok(!markdown.includes('"role"') && !markdown.includes('{'), 'no JSON scaffolding');

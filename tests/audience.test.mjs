@@ -534,7 +534,7 @@ describe('proactiveContextVillagers', () => {
         { id: 'cat-plain',   name: 'Plain',       grants: { memories: 'shared' } },
       ],
       villagers: [
-        { id: 'v-chen', name: 'Chen', categoryIds: ['cat-warm'],  notes: 'into telescopes', aliases: [] },
+        { id: 'v-rowan', name: 'Rowan', categoryIds: ['cat-warm'],  notes: 'into telescopes', aliases: [] },
         { id: 'v-kim',  name: 'Kim',  categoryIds: ['cat-plain'], notes: 'neighbour',       aliases: [] },
         { id: 'v-mix',  name: 'Mix',  categoryIds: ['cat-plain', 'cat-warm'], aliases: [] },
       ],
@@ -544,12 +544,12 @@ describe('proactiveContextVillagers', () => {
 
   it('returns only villagers whose union of categories grants proactiveContext', () => {
     const got = proactiveContextVillagers(makePcReg()).map(v => v.id).sort();
-    assert.deepEqual(got, ['v-chen', 'v-mix'], 'granted via union counts; ungranted excluded');
+    assert.deepEqual(got, ['v-mix', 'v-rowan'], 'granted via union counts; ungranted excluded');
   });
 
   it('carries the id + a short public note, nothing more', () => {
-    const chen = proactiveContextVillagers(makePcReg()).find(v => v.id === 'v-chen');
-    assert.deepEqual(chen, { id: 'v-chen', name: 'Chen', note: 'into telescopes' });
+    const rowan = proactiveContextVillagers(makePcReg()).find(v => v.id === 'v-rowan');
+    assert.deepEqual(rowan, { id: 'v-rowan', name: 'Rowan', note: 'into telescopes' });
   });
 
   it('a granted villager with no notes gets note:null', () => {

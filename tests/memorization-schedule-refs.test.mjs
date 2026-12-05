@@ -18,7 +18,7 @@ const MSGS = [
 ];
 
 test('no legend → prompt omits schedule_refs entirely (backward compatible)', () => {
-  const p = buildPrompt(MSGS, null, 'Chen');
+  const p = buildPrompt(MSGS, null, 'Rowan');
   assert.ok(p, 'prompt built');
   assert.doesNotMatch(p, /schedule_refs/);
   assert.doesNotMatch(p, /Schedule legend/);
@@ -29,7 +29,7 @@ test('legend present → prompt advertises schedule_refs and lists only legend i
     { id: 'kleinschmidt-session-x7', label: 'Kleinschmidt session', type: 'event' },
     { id: 'dinner-q2', label: 'dinner', type: 'event' },
   ];
-  const p = buildPrompt(MSGS, null, 'Chen', legend);
+  const p = buildPrompt(MSGS, null, 'Rowan', legend);
   assert.match(p, /schedule_refs/);
   assert.match(p, /Schedule legend/);
   assert.match(p, /Kleinschmidt session \[event\] = kleinschmidt-session-x7/);
@@ -44,7 +44,7 @@ test('legend entries without id or label are skipped', () => {
     { label: 'no id' },
     { id: 'no-label' },
   ];
-  const p = buildPrompt(MSGS, null, 'Chen', legend);
+  const p = buildPrompt(MSGS, null, 'Rowan', legend);
   assert.match(p, /Good one \[task\] = ok-1/);
   assert.doesNotMatch(p, /no id/);
   assert.doesNotMatch(p, /no-label/);
@@ -52,7 +52,7 @@ test('legend entries without id or label are skipped', () => {
 
 test('legend is capped at 30 entries', () => {
   const legend = Array.from({ length: 50 }, (_, i) => ({ id: `n-${i}`, label: `Item ${i}`, type: 'task' }));
-  const p = buildPrompt(MSGS, null, 'Chen', legend);
+  const p = buildPrompt(MSGS, null, 'Rowan', legend);
   assert.match(p, /Item 0 \[task\] = n-0/);
   assert.match(p, /Item 29 \[task\] = n-29/);
   assert.doesNotMatch(p, /= n-30\b/);

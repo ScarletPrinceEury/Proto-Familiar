@@ -328,7 +328,7 @@ test('the voice-note store never leaks a dir into the OS tmpdir', async () => {
 
 // ── What the first real voice note broke ──────────────────────────
 //
-// My human recorded "Hello hello, this is Chen and this is a test." Three
+// My human recorded "Hello hello, this is Rowan and this is a test." Three
 // things went wrong at once, and none of them were the recording:
 //   · it appeared in chat as "[image no longer available]"
 //   · they were told it was unintelligible, when in fact the listening model

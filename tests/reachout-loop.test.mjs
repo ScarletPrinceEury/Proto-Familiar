@@ -125,8 +125,8 @@ test('ward-active: a warm villager reach is NOT gated by the ward being present'
   const sent = [];
   const r = await runOneReachoutTick(deps({
     getLastActivity: async () => ({ ts: new Date().toISOString(), ms: Date.now() - 2 * 60_000 }),
-    getWarmVillagers: async () => [{ id: 'v1', name: 'Chen', discordId: '111' }],
-    decideReachout: async () => ({ action: 'reach_out', target: 'villager', villagerId: 'v1', message: 'hey Chen!' }),
+    getWarmVillagers: async () => [{ id: 'v1', name: 'Rowan', discordId: '111' }],
+    decideReachout: async () => ({ action: 'reach_out', target: 'villager', villagerId: 'v1', message: 'hey Rowan!' }),
     deliverVillagerReach: async (a) => { sent.push(a); return { ok: true }; },
   }));
   assert.equal(r.acted, true);
@@ -139,20 +139,20 @@ test('ward-active: a warm villager reach is NOT gated by the ward being present'
 test('villager reach: delivers to a warm villager named by id', async () => {
   const sent = [];
   const r = await runOneReachoutTick(deps({
-    getWarmVillagers: async () => [{ id: 'v1', name: 'Chen', discordId: '111' }],
-    decideReachout: async () => ({ action: 'reach_out', target: 'villager', villagerId: 'v1', message: 'hey Chen!' }),
+    getWarmVillagers: async () => [{ id: 'v1', name: 'Rowan', discordId: '111' }],
+    decideReachout: async () => ({ action: 'reach_out', target: 'villager', villagerId: 'v1', message: 'hey Rowan!' }),
     deliverVillagerReach: async (a) => { sent.push(a); return { ok: true }; },
   }));
   assert.equal(r.acted, true);
   assert.equal(r.reason, 'reached_villager');
   assert.equal(sent[0].villager.id, 'v1');
-  assert.equal(sent[0].message, 'hey Chen!');
+  assert.equal(sent[0].message, 'hey Rowan!');
 });
 
 test('villager reach: an id not on the warm list is refused, no send', async () => {
   let sends = 0;
   const r = await runOneReachoutTick(deps({
-    getWarmVillagers: async () => [{ id: 'v1', name: 'Chen', discordId: '111' }],
+    getWarmVillagers: async () => [{ id: 'v1', name: 'Rowan', discordId: '111' }],
     decideReachout: async () => ({ action: 'reach_out', target: 'villager', villagerId: 'v-ghost', message: 'hi' }),
     deliverVillagerReach: async () => { sends++; return { ok: true }; },
   }));
@@ -162,7 +162,7 @@ test('villager reach: an id not on the warm list is refused, no send', async () 
 
 test('villager reach: a failed delivery reports delivery_failed', async () => {
   const r = await runOneReachoutTick(deps({
-    getWarmVillagers: async () => [{ id: 'v1', name: 'Chen', discordId: '111' }],
+    getWarmVillagers: async () => [{ id: 'v1', name: 'Rowan', discordId: '111' }],
     decideReachout: async () => ({ action: 'reach_out', target: 'villager', villagerId: 'v1', message: 'hi' }),
     deliverVillagerReach: async () => ({ ok: false, error: 'discord down' }),
   }));

@@ -62,7 +62,7 @@ def _seed_aged_fact(c, content, id_hint):
 def test_disabled_by_default_is_a_noop(monkeypatch):
     monkeypatch.delenv("PROTO_FAMILIAR_MEMORY_LIFECYCLE_ENABLED", raising=False)
     c = _conn()
-    _seed_aged_fact(c, "Chen filed the form immediately", "a")
+    _seed_aged_fact(c, "Rowan filed the form immediately", "a")
     out = consolidate.run_distillation(c, CFG, lambda cfg, p: "[]", REF)
     assert out["skipped"] is True
     assert out["reason"].startswith("disabled")
@@ -81,11 +81,11 @@ def test_distills_a_pattern_without_touching_the_original(monkeypatch):
     monkeypatch.setenv("PROTO_FAMILIAR_MEMORY_LIFECYCLE_ENABLED", "1")
     monkeypatch.delenv("PROTO_FAMILIAR_MEMORY_LIFECYCLE_DISABLED", raising=False)
     c = _conn()
-    src_id = _seed_aged_fact(c, "Chen did the dreaded paperwork right away and felt relief", "a")
+    src_id = _seed_aged_fact(c, "Rowan did the dreaded paperwork right away and felt relief", "a")
     before = c.execute("SELECT content, granularity, register, date_key FROM memories WHERE id=?", (src_id,)).fetchone()
 
     def _llm(cfg, prompt):
-        return json.dumps([{"index": 0, "pattern": "Doing dreaded tasks immediately works well for Chen."}])
+        return json.dumps([{"index": 0, "pattern": "Doing dreaded tasks immediately works well for Rowan."}])
 
     with patch("phylactery.embed.embed_text", _fake_embed):
         out = consolidate.run_distillation(c, CFG, _llm, REF)
@@ -126,7 +126,7 @@ def test_does_not_redistill_an_already_stamped_fact(monkeypatch):
     monkeypatch.setenv("PROTO_FAMILIAR_MEMORY_LIFECYCLE_ENABLED", "1")
     monkeypatch.delenv("PROTO_FAMILIAR_MEMORY_LIFECYCLE_DISABLED", raising=False)
     c = _conn()
-    src_id = _seed_aged_fact(c, "Chen pattern fact", "a")
+    src_id = _seed_aged_fact(c, "Rowan pattern fact", "a")
     # Stamp it as already distilled.
     c.execute("UPDATE memories SET source_json=? WHERE id=?",
               (json.dumps({"via": "memorization", "distilled_at": "2026-06-15T00:00:00Z"}), src_id))

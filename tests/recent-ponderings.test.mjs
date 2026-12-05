@@ -275,7 +275,7 @@ test('a villager-directed tell (recipient set) never surfaces on the ward deferr
     const file = await seedIntentsTome(dir, [
       { uid: 'e1', created_at: '2026-05-30T10:00:00Z',
         wants_to_save: [
-          { kind: 'tell', summary: 'ask Chen how the gig went', recipient: 'v-chen' },
+          { kind: 'tell', summary: 'ask Rowan how the gig went', recipient: 'v-rowan' },
           { kind: 'tell', summary: 'ask my human how they slept' },
         ] },
     ]);
@@ -284,7 +284,7 @@ test('a villager-directed tell (recipient set) never surfaces on the ward deferr
       'only the ward tell surfaces; the recipient-bearing one is held back');
     // The villager tell is left untouched — not stamped, not consumed.
     const tome = await readTome(file);
-    const villagerTell = tome.entries.e1.wants_to_save.find(w => w.recipient === 'v-chen');
+    const villagerTell = tome.entries.e1.wants_to_save.find(w => w.recipient === 'v-rowan');
     assert.equal(villagerTell.acted_on, false);
     assert.equal(villagerTell.surfaced_at, undefined);
   } finally { cleanup(); }

@@ -28,7 +28,7 @@ function freshFile() {
 describe('recordKnock', () => {
   it('records a new knock with count 1 and timestamps', async () => {
     const opts = freshFile();
-    const r = await recordKnock({ platform: 'discord', id: '123', handle: 'chen_draws', context: 'dm' }, opts);
+    const r = await recordKnock({ platform: 'discord', id: '123', handle: 'rowan_draws', context: 'dm' }, opts);
     assert.equal(r.ok, true);
     const list = await listKnocks(opts);
     assert.equal(list.length, 1);
@@ -40,12 +40,12 @@ describe('recordKnock', () => {
 
   it('upserts by platform+id: repeat knock bumps count, not entries', async () => {
     const opts = freshFile();
-    await recordKnock({ platform: 'discord', id: '123', handle: 'chen' }, opts);
-    await recordKnock({ platform: 'discord', id: '123', handle: 'chen_renamed' }, opts);
+    await recordKnock({ platform: 'discord', id: '123', handle: 'rowan' }, opts);
+    await recordKnock({ platform: 'discord', id: '123', handle: 'rowan_renamed' }, opts);
     const list = await listKnocks(opts);
     assert.equal(list.length, 1);
     assert.equal(list[0].count, 2);
-    assert.equal(list[0].handle, 'chen_renamed', 'handle refreshes to latest');
+    assert.equal(list[0].handle, 'rowan_renamed', 'handle refreshes to latest');
   });
 
   it('same id on different platforms = separate knocks', async () => {

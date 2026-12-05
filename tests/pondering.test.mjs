@@ -905,12 +905,12 @@ test('buildGroundingBlock: renders the villager roster (with ids) when present',
   const b = buildGroundingBlock({
     memories: [], recent: [],
     villagers: [
-      { id: 'v-chen', name: 'Chen', note: 'into telescopes' },
+      { id: 'v-rowan', name: 'Rowan', note: 'into telescopes' },
       { id: 'v-kim',  name: 'Kim',  note: null },
     ],
   });
   assert.match(b, /People I know/);
-  assert.match(b, /Chen \(id: v-chen\) — into telescopes/);
+  assert.match(b, /Rowan \(id: v-rowan\) — into telescopes/);
   assert.match(b, /Kim \(id: v-kim\)/);
 });
 
@@ -923,12 +923,12 @@ test('parsePondering: a tell carries recipient + topic; non-tells never do', () 
   const r = parsePondering(JSON.stringify({
     title: 't', content: 'c',
     wants_to_save: [
-      { kind: 'tell', summary: 'ask Chen about the telescope', recipient: 'v-chen', topic: 'hobbies' },
+      { kind: 'tell', summary: 'ask Rowan about the telescope', recipient: 'v-rowan', topic: 'hobbies' },
       { kind: 'tell', summary: 'ask my human how they slept' },
-      { kind: 'memory', summary: 'x', recipient: 'v-chen' },   // recipient ignored on a non-tell
+      { kind: 'memory', summary: 'x', recipient: 'v-rowan' },   // recipient ignored on a non-tell
     ],
   }));
-  assert.deepEqual(r.wants_to_save[0], { kind: 'tell', summary: 'ask Chen about the telescope', recipient: 'v-chen', topic: 'hobbies' });
+  assert.deepEqual(r.wants_to_save[0], { kind: 'tell', summary: 'ask Rowan about the telescope', recipient: 'v-rowan', topic: 'hobbies' });
   assert.deepEqual(r.wants_to_save[1], { kind: 'tell', summary: 'ask my human how they slept' });
   assert.deepEqual(r.wants_to_save[2], { kind: 'memory', summary: 'x' });
 });
@@ -948,15 +948,15 @@ test('ponderOnce: a tell for a roster villager routes OUT of the ward surface', 
   try {
     const result = await ponderOnce({
       topic: 'telescopes', provider: 'nanogpt', apiKey: 'k', model: 'm', tomesDir: dir,
-      grounding: { villagers: [{ id: 'v-chen', name: 'Chen' }] },
+      grounding: { villagers: [{ id: 'v-rowan', name: 'Rowan' }] },
       callLLM: ponderLLM([
-        { kind: 'tell', summary: 'ask Chen how the star party went', recipient: 'v-chen' },
+        { kind: 'tell', summary: 'ask Rowan how the star party went', recipient: 'v-rowan' },
         { kind: 'tell', summary: 'ask my human how they slept' },
       ]),
     });
     // The villager tell is returned for the caller to route, NOT persisted to the ward surface.
     assert.deepEqual(result.villager_tells, [
-      { kind: 'tell', summary: 'ask Chen how the star party went', recipient: 'v-chen' },
+      { kind: 'tell', summary: 'ask Rowan how the star party went', recipient: 'v-rowan' },
     ]);
     const persisted = await readWants(result.tomeFile);
     assert.deepEqual(persisted, [{ kind: 'tell', summary: 'ask my human how they slept', acted_on: false }]);
@@ -968,7 +968,7 @@ test('ponderOnce: a tell naming an id NOT in the roster is downgraded to a ward 
   try {
     const result = await ponderOnce({
       topic: 'telescopes', provider: 'nanogpt', apiKey: 'k', model: 'm', tomesDir: dir,
-      grounding: { villagers: [{ id: 'v-chen', name: 'Chen' }] },
+      grounding: { villagers: [{ id: 'v-rowan', name: 'Rowan' }] },
       callLLM: ponderLLM([
         { kind: 'tell', summary: 'ask them about the thing', recipient: 'v-ghost', topic: 'family' },
       ]),
@@ -985,10 +985,10 @@ test('ponderOnce: with no roster, a recipient-bearing tell degrades to a ward te
   try {
     const result = await ponderOnce({
       topic: 'telescopes', provider: 'nanogpt', apiKey: 'k', model: 'm', tomesDir: dir,
-      callLLM: ponderLLM([{ kind: 'tell', summary: 'ask Chen something', recipient: 'v-chen' }]),
+      callLLM: ponderLLM([{ kind: 'tell', summary: 'ask Rowan something', recipient: 'v-rowan' }]),
     });
     assert.deepEqual(result.villager_tells, []);
     const persisted = await readWants(result.tomeFile);
-    assert.deepEqual(persisted, [{ kind: 'tell', summary: 'ask Chen something', acted_on: false }]);
+    assert.deepEqual(persisted, [{ kind: 'tell', summary: 'ask Rowan something', acted_on: false }]);
   } finally { cleanup(); }
 });

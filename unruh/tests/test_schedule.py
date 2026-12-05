@@ -62,10 +62,10 @@ class TestMigrations:
 class TestAddNode:
     def test_event_round_trip(self, conn):
         now = now_iso()
-        nid = sched.add_node(conn, type="event", label="Chen's appointment", when=now)
+        nid = sched.add_node(conn, type="event", label="Rowan's appointment", when=now)
         row = conn.execute("SELECT * FROM nodes WHERE id = ?", (nid,)).fetchone()
         assert row["type"] == "event"
-        assert row["label"] == "Chen's appointment"
+        assert row["label"] == "Rowan's appointment"
         assert row["when_ts"] == now
         assert row["layer"] == "schedule"
 

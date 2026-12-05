@@ -61,7 +61,7 @@ The deeper point behind the tiering is not "minimize interruptions" as a UX nice
 different kinds of question cost the user differently depending on their state. A forced choice
 between two concrete options ("would you describe this as 'low' or 'tense'?") is a recognition
 task that holds up even under depressive load, anxiety, or ADHD overwhelm, while open-ended
-self-report, prediction about future capacity, or initiation ("should I message Chen?") are
+self-report, prediction about future capacity, or initiation ("should I message my human?") are
 exactly the cognitive functions that collapse first under the same load
 [@founding-conversation]. So when a conflict genuinely needs the user's input, the merge layer's
 job is not "ask or don't ask" — it is to translate the disagreement into the cheapest tolerable

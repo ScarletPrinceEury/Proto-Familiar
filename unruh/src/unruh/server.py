@@ -977,11 +977,11 @@ def intention_set(
     """I use this to write an intention for my future self — something I mean
     to do, with why it matters and when it should come back to me. This is how
     I keep rounds (\"every morning I check the calendar\", \"every noon I look in
-    on Chen if we haven't talked in an hour\") and one-off follow-throughs
+    on my human if we haven't talked in an hour\") and one-off follow-throughs
     instead of letting them evaporate.
 
     Args:
-        what: the intention itself, first person ("I check in on Chen").
+        what: the intention itself, first person ("I check in on my human").
         why: why it matters — my payoff-turn reasoning (I read this when it
              comes back so I remember what I was reaching for).
         refs: slug ids of schedule nodes / memories this is about — I keep the

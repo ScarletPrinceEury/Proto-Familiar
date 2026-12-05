@@ -66,7 +66,7 @@ test('audience gate: a villager view sees only shared circles, never ward-privat
   const { dir, cleanup } = tempDir();
   try {
     await recordEvent({ surface: 'discord', locationKey: 'k1', speaker: 'my human', audienceTag: 'ward-private', text: 'private ward thing', isWard: true, now: ago(60000), tomesDir: dir });
-    await recordEvent({ surface: 'discord', locationKey: 'k2', speaker: 'Chen', audienceTag: 'circle-friends', text: 'friends-room thing', now: ago(60000), tomesDir: dir });
+    await recordEvent({ surface: 'discord', locationKey: 'k2', speaker: 'Rowan', audienceTag: 'circle-friends', text: 'friends-room thing', now: ago(60000), tomesDir: dir });
     await recordEvent({ surface: 'discord', locationKey: 'k3', speaker: 'Rae', audienceTag: 'circle-acq', text: 'acquaintance thing', now: ago(60000), tomesDir: dir });
 
     const asFriend = await recentElsewhere({ now: NOW, wardView: false, visibleAudiences: ['circle-friends'], tomesDir: dir });

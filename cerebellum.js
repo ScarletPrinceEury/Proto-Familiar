@@ -2024,7 +2024,7 @@ export const BUILTIN_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'The entity name or fragment to search for (e.g. "Chen", "vacation").' },
+          query: { type: 'string', description: 'The entity name or fragment to search for (e.g. "{{user}}", "vacation").' },
           type:  { type: 'string', description: 'Optional: restrict matches to a single node type (e.g. "person", "place").' },
           limit: { type: 'number', description: 'Optional: max matches to return (default 10).' },
         },
@@ -2232,11 +2232,11 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_set',
-      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on Chen if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
+      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
       parameters: {
         type: 'object',
         properties: {
-          what: { type: 'string', description: 'The intention itself, first person — "I check in on Chen", "I widen the Therapie lead time".' },
+          what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time".' },
           why:  { type: 'string', description: 'Why it matters — my own reasoning, which I read back when it returns so I remember what I was reaching for. Optional but valuable: an intention without its why often comes back as a chore I don\'t understand.' },
           refs: { type: 'array', items: { type: 'string' }, description: 'Optional slug ids of the schedule nodes or memories this is about (from a legend or recall result I already hold). I keep the IDS, not a copy — so when the intention returns I read the CURRENT state of the thing, never a stale snapshot.' },
           trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk; {"kind":"none"} for something with no set time. Default is none.' },

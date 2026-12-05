@@ -149,7 +149,7 @@ ever *adds*.
   and the ONLY action it can take is:
   - `distill` — the event carried a lasting pattern → write the pattern as
     a **new** durable memory (linked back via `source_json` to the source
-    episode; `schedule_refs` carried over). "Chen was proud of doing the
+    episode; `schedule_refs` carried over). "Rowan was proud of doing the
     chain immediately" → a new memory: "doing dreaded paperwork immediately,
     while the momentum is there, works well for my human." **The original is
     left exactly as it is** — no decay, no tier change. A `distilled_at`

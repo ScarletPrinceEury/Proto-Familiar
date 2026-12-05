@@ -29,11 +29,11 @@ def conn():
 
 
 def test_set_minimal_and_slug_id(conn):
-    r = intentions.set_intention(conn, what="I check in on Chen")
+    r = intentions.set_intention(conn, what="I check in on Rowan")
     assert r["ok"] is True
-    assert r["id"].startswith("i-check-in-on-chen") or "chen" in r["id"]  # slug from `what`
+    assert r["id"].startswith("i-check-in-on-rowan") or "rowan" in r["id"]  # slug from `what`
     row = intentions.get_by_id(conn, id=r["id"])
-    assert row["what"] == "I check in on Chen"
+    assert row["what"] == "I check in on Rowan"
     assert row["status"] == "active"
     assert row["trigger"]["kind"] == "none"
 

@@ -28,7 +28,7 @@ The ward's rule: **locations stay local. They are never told to the LLM.**
 |---|---|---|---|
 | Location query (city/ZIP the ward typed) | Unruh (local DB) | once, at entry, to geocode | **never** |
 | Coordinates (lat/lon from geocoding) | Unruh (local DB) | on every forecast fetch | **never** |
-| Ward-chosen label ("home", "work", "Chen's") | Unruh | never | **yes** — labels only |
+| Ward-chosen label ("home", "work", "Rowan's") | Unruh | never | **yes** — labels only |
 | Which label is current | Unruh | — | **yes** ("where my human is") |
 | The weather itself | cache | — | yes (code-formatted) |
 
@@ -102,7 +102,7 @@ ward-only chat tool (`set_current_location(label)`) so "I'm at work now" in
 chat just works — the tool takes and returns **labels only**.
 
 **Villager-frequented places** are just more labeled locations (the ward adds
-"Chen's place"); nothing villager-facing in v1 — no villager may read or set
+"Rowan's place"); nothing villager-facing in v1 — no villager may read or set
 any of this (fail-closed, like every ward-private surface).
 
 ## 4. The fetch half (Node — Unruh stays network-free)

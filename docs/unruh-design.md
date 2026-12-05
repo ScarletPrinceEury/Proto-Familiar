@@ -277,7 +277,7 @@ This is the highest-stakes, lowest-frequency category. It should never fire auto
 
 ## Temporal Reasoning
 
-Once landmarks exist, temporal reasoning becomes possible in a way it isn't with flat timestamps. Familiar can reason: "Chen's appointment falls between lunchtime and the afternoon check-in — so mid-afternoon." Time becomes navigable because it has named shape.
+Once landmarks exist, temporal reasoning becomes possible in a way it isn't with flat timestamps. Familiar can reason: "Rowan's appointment falls between lunchtime and the afternoon check-in — so mid-afternoon." Time becomes navigable because it has named shape.
 
 This also helps with the user's ADHD time blindness. External structure that Familiar maintains becomes a scaffold the user can lean on without having to generate that structure themselves.
 

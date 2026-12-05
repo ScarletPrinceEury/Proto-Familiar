@@ -3,7 +3,7 @@
 With depth=1 the BFS expands from the seed node and collects its edges, but
 the neighbour nodes only appear *inside* those edges — their node rows
 (labels/types/descriptions) were never fetched, so callers (the prompt graph
-block in thalamus.js) fell back to rendering raw ids inline ("Chen has_cat
+block in thalamus.js) fell back to rendering raw ids inline ("Rowan has_cat
 <uuid>"). The backfill in get_subgraph loads the stragglers. These pin it.
 """
 
@@ -22,17 +22,17 @@ def _conn() -> sqlite3.Connection:
 
 def test_subgraph_returns_neighbour_labels():
     c = _conn()
-    c.execute("INSERT INTO graph_nodes VALUES ('chen', 'Chen', 'person', 'my ward', 'ward-private')")
+    c.execute("INSERT INTO graph_nodes VALUES ('rowan', 'Rowan', 'person', 'my ward', 'ward-private')")
     c.execute("INSERT INTO graph_nodes VALUES ('mochi', 'Mochi', 'pet', 'a cat', 'ward-private')")
     c.execute("INSERT INTO graph_nodes VALUES ('berlin', 'Berlin', 'place', '', 'ward-private')")
-    c.execute("INSERT INTO graph_edges VALUES ('e1', 'chen', 'mochi', 'has_cat', 1.0, 'ward-private')")
-    c.execute("INSERT INTO graph_edges VALUES ('e2', 'chen', 'berlin', 'lives_in', 1.0, 'ward-private')")
+    c.execute("INSERT INTO graph_edges VALUES ('e1', 'rowan', 'mochi', 'has_cat', 1.0, 'ward-private')")
+    c.execute("INSERT INTO graph_edges VALUES ('e2', 'rowan', 'berlin', 'lives_in', 1.0, 'ward-private')")
 
-    sg = get_subgraph("chen", depth=1, conn=c)
+    sg = get_subgraph("rowan", depth=1, conn=c)
     labels = {n["id"]: n["label"] for n in sg["nodes"]}
 
     # The seed AND both 1-hop neighbours come back labelled (the fix).
-    assert labels.get("chen") == "Chen"
+    assert labels.get("rowan") == "Rowan"
     assert labels.get("mochi") == "Mochi"
     assert labels.get("berlin") == "Berlin"
 

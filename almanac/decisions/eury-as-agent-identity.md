@@ -92,7 +92,7 @@ rule that identity is held in Phylactery rather than authored per-project: which
 identity Phylactery holds is a configuration decision, and Eury is the identity this project's
 own design conversation, documentation, and code comments consistently use as the worked
 example. `docs/tool-calling.md`'s knowledge-graph example resolves relationship labels using
-"Eury protects Chen" [@tool-calling]; `docs/architecture.md`'s worked example for a learned
+"Eury protects Rowan" [@tool-calling]; `docs/architecture.md`'s worked example for a learned
 insight lifted into Phylactery is "Eury crashes within 4h of skipping meals" [@architecture-doc];
 `docs/consequence-graph-build-spec.md` uses the identical phrasing for the same subsystem
 [@consequence-graph-spec]; and `docs/village-support-design.md` refers to "Eury's OpenClaw

@@ -17,7 +17,7 @@ from phylactery import memory
 
 _VECS = {
     "My human mentioned feeling anxious at work.":  "[1, 0, 0, 0]",
-    "Chen is doing well at their new job.":          "[0, 1, 0, 0]",
+    "Rowan is doing well at their new job.":          "[0, 1, 0, 0]",
     "My human's sister called about the holidays.":  "[0, 0, 1, 0]",
     "My human already opened up this fact once.":    "[0, 0, 0, 1]",
 }
@@ -62,9 +62,9 @@ def test_only_the_ward_self_ward_private_fact_with_no_subjects_is_returned():
         )
         # (b) ward-private but about a third party (subjects_json non-empty) — must NOT.
         third_party = memory.create(
-            "Chen is doing well at their new job.", "daily",
+            "Rowan is doing well at their new job.", "daily",
             date_key="2026-07-02", standalone=True, audience="ward-private",
-            subjects=["v-chen"], conn=c,
+            subjects=["v-rowan"], conn=c,
         )
         # (c) already on a non-ward-private coarse audience — must NOT.
         other_audience = memory.create(

@@ -64,12 +64,12 @@ class TestSchedulePopulation:
         with get_conn() as conn:
             now = datetime.now(timezone.utc)
             sched.add_node(
-                conn, type="event", label="Chen's appointment",
+                conn, type="event", label="Rowan's appointment",
                 when=(now + timedelta(hours=1)).isoformat(timespec="seconds"),
             )
         result = temporal_context()
         labels = [n["label"] for n in result["schedule"]["window"]]
-        assert "Chen's appointment" in labels
+        assert "Rowan's appointment" in labels
 
     def test_event_a_few_days_out_now_shows(self, isolated_db):
         # The chat window reaches 7 days forward (not just ±12h), so a synced

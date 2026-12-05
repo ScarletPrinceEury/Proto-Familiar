@@ -75,15 +75,15 @@ Three further tools — `look_up`, `web_search`, and `read_webpage` — are **op
 
 ### Graph ids in the prompt
 
-The relationship lines themselves are **concept-only** — they render labels, never raw ids (`Chen has_cat Mochi`, not `Chen has_cat <uuid>`). An endpoint whose label can't be resolved is dropped rather than leaked as a hex string, because LLMs relate concepts, not ids. (This relies on Phylactery's `graph_subgraph` returning a label for every edge endpoint, including 1-hop neighbours — see `get_subgraph` in `phylactery/graph.py`.) Every id lives in **one** place: a compact legend at the *end* of the block, so the Familiar can still resolve names like "Eury protects Chen" into the underlying graph ids without an extra tool call. The legend has two sections:
+The relationship lines themselves are **concept-only** — they render labels, never raw ids (`Rowan has_cat Mochi`, not `Rowan has_cat <uuid>`). An endpoint whose label can't be resolved is dropped rather than leaked as a hex string, because LLMs relate concepts, not ids. (This relies on Phylactery's `graph_subgraph` returning a label for every edge endpoint, including 1-hop neighbours — see `get_subgraph` in `phylactery/graph.py`.) Every id lives in **one** place: a compact legend at the *end* of the block, so the Familiar can still resolve names like "Eury protects Rowan" into the underlying graph ids without an extra tool call. The legend has two sections:
 
 ```
 [graph ids — pass these strings to update_graph_node / delete_graph_node / update_graph_edge / delete_graph_edge]
 nodes:
   Eury = 1747389234876-a3f2e8b1
-  Chen = 1747389234876-c4d8f7a2
+  Rowan = 1747389234876-c4d8f7a2
 edges:
-  Eury -protects-> Chen = 1747389234877-e1f9b3c4
+  Eury -protects-> Rowan = 1747389234877-e1f9b3c4
 ```
 
 For entities or edges not in the active block, `find_graph_node` and `find_graph_edges` resolve names → ids on demand. For entities not yet in the graph, `create_graph_node` adds them and returns an id ready for `create_graph_edge`.
@@ -151,7 +151,7 @@ Requires Phylactery. Appends to the end of the specified file.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `query` | string | Yes | Entity name or fragment (e.g. `"Chen"`, `"vacation"`) |
+| `query` | string | Yes | Entity name or fragment (e.g. `"Rowan"`, `"vacation"`) |
 | `type`  | string | No  | Restrict matches to a single node type |
 | `limit` | number | No  | Max matches (default 10, max 100) |
 

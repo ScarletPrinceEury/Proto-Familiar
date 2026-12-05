@@ -72,13 +72,13 @@ test('followupsFeatureEnabled: default ON, env kill-switch wins, ward can turn o
 // ── buildPrompt: follow_ups section gated ────────────────────────────────
 
 test('buildPrompt: includes follow_ups section when enabled (default)', () => {
-  const p = buildPrompt(MSGS, null, 'Chen');
+  const p = buildPrompt(MSGS, null, 'Rowan');
   assert.match(p, /follow_ups/);
   assert.match(p, /Field rules — follow_ups/);
 });
 
 test('buildPrompt: omits follow_ups section when disabled', () => {
-  const p = buildPrompt(MSGS, null, 'Chen', [], false);
+  const p = buildPrompt(MSGS, null, 'Rowan', [], false);
   assert.doesNotMatch(p, /follow_ups/);
   assert.doesNotMatch(p, /Field rules — follow_ups/);
 });
@@ -238,7 +238,7 @@ test('off-switch: PROTO_FAMILIAR_FOLLOWUPS_DISABLED=1 → buildPrompt has no fol
     const settings = {};
     const on = followupsFeatureEnabled(settings);
     assert.equal(on, false);
-    const p = buildPrompt(MSGS, null, 'Chen', [], on);
+    const p = buildPrompt(MSGS, null, 'Rowan', [], on);
     assert.doesNotMatch(p, /follow_ups/);
   } finally {
     delete process.env.PROTO_FAMILIAR_FOLLOWUPS_DISABLED;
