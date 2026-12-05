@@ -531,6 +531,14 @@ Currently owns:
   streaming variant lives in /api/chat because it is SSE transport; its
   `getTools` hook lets /api/chat re-compose the tool list between rounds so
   a `request_tools` call grows the set within the same turn).
+  **One reply's calls (0.14.142, `src/util/round-calls.js`):** both loops run
+  a reply's calls through `runRoundCalls`: identical calls (same tool, same
+  arguments in any key order) run once, at most the loop's round budget run
+  (`toolRoundsPerTurn` on a live turn, `MAX_TOOL_ROUNDS` in the background),
+  and every call id still gets a result (a held one a plain app note), so the
+  provider never sees a missing result. A held call sets the same
+  `_roundCapHit` "Go on" offer. The round budget alone counted rounds, and a
+  live test on 2026-12-05 got 990 calls out of one GLM reply.
   **Calls written as DSML markup (0.14.98, `src/util/text-tool-calls.js`):**
   DeepSeek writes tool calls in its own markup (`<｜DSML｜tool_calls>` →
   `invoke name=…` → `parameter name=… string="true|false"`). When a provider

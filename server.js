@@ -220,6 +220,7 @@ import { withCorePrompts } from './core-prompts.js';
 import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
+import { runRoundCalls } from './src/util/round-calls.js';
 import { takeMoodTag, createMoodStreamGuard, chainStreamGuards } from './src/avatar/mood-tag.js';
 import { avatarEnabled, noteReplyMood, takeReplyMood, takeChoiceMood, moodForItem } from './src/avatar/avatar-state.js';
 import { loadAvatarClients, registerClient, unregisterClient, listClients, touchClient, markConnected, moodVocabulary, resolveMood } from './src/avatar/avatar-clients.js';
@@ -1268,12 +1269,13 @@ async function chatTurn(req, res, rec, priorTurn) {
         if (imagesLiveThisTurn > 0 && !visionFellBack) {
           cacheVisionCapability(provider, model, 'yes').catch(() => {});
         }
-        const { data, toolRounds, roundCapHit, usage } = loopOutcome;
+        const { data, toolRounds, roundCapHit, callCapHit, usage } = loopOutcome;
         // The turn's whole token cost, every round included (0.14.96).
         if (usage) { data._usage = usage; if (turnDiag) turnDiag.tokens = usage; }
         // Tell the client the round budget ran out mid-reach, so it can offer
         // the ward a one-click "go on" (a fresh turn = a fresh budget).
-        if (roundCapHit) data._roundCapHit = true;
+        // A held call (round-calls.js) gets the same "Go on" offer as a spent round budget.
+        if (roundCapHit || callCapHit) data._roundCapHit = true;
         if (thalamusEnvelope) data._thalamus = thalamusEnvelope;
         if (toolRounds.length > 0) data._toolRounds = toolRounds;
         // The room gate: the Pillar D semantic filter, then the keep-between-us
@@ -1339,6 +1341,7 @@ async function chatTurn(req, res, rec, priorTurn) {
     // pending — ONE extra round runs with tools stripped so the turn ends in
     // honest text instead of silence (mirrors runToolCallLoop's closing round).
     let forceTextRound = false;
+    let callCapHitStream = false;   // a reply asked for more calls than one may run
     // The closing round's one retry in words, when its reply was only a call
     // written out as DSML markup (text-tool-calls.js). Needs the +2 below.
     let closingRetried = false;
@@ -1539,11 +1542,12 @@ async function chatTurn(req, res, rec, priorTurn) {
       if (finishReason === 'tool_calls' && toolCalls.length > 0 && round < liveMaxRounds && !forceTextRound) {
         const timestamp = new Date().toISOString();
         streamToolNames.push(...toolCalls.map(tc => tc.function?.name));
-        const results = await Promise.all(toolCalls.map(async tc => ({
-          tool_call_id: tc.id,
-          name:         tc.function.name,
-          content:      await executeToolCall(tc.function.name, tc.function.arguments, toolCtx),
-        })));
+        // At most liveMaxRounds calls per reply, repeats run once (round-calls.js).
+        const { results, held: heldCalls } = await runRoundCalls(toolCalls, {
+          max: liveMaxRounds,
+          exec: (tc) => executeToolCall(tc.function.name, tc.function.arguments, toolCtx),
+        });
+        if (heldCalls) callCapHitStream = true;
         // Recorded BEFORE the client check: these tools ran whether or not
         // anyone is still there to see it (turn-record.js).
         const roundMessages = rec ? await rec.round({ round, toolCalls, results, content: fullContent || null, timestamp }) : null;
@@ -1613,8 +1617,9 @@ async function chatTurn(req, res, rec, priorTurn) {
       // once so the client (which only rendered delta.content) shows the reply
       // instead of an empty turn. Stripped like every outgoing LLM text.
       if (recoveredReply) res.write(`data: ${JSON.stringify({ _recoveredReply: takeReplyMood(stripLlmTimestamps(recoveredReply), { surface: turnSurface }) })}\n\n`);
-      // Round budget ran out mid-reach → the client offers a one-click "go on".
-      if (forceTextRound) res.write(`data: ${JSON.stringify({ _roundCapHit: true })}\n\n`);
+      // Round budget ran out mid-reach, or a reply's calls went over the per-reply
+      // limit (round-calls.js) → the client offers a one-click "go on".
+      if (forceTextRound || callCapHitStream) res.write(`data: ${JSON.stringify({ _roundCapHit: true })}\n\n`);
       // The reply still says something was done and no tool ran, even after
       // the retry: stored under the reply, and shown under it.
       let recorded = false;
