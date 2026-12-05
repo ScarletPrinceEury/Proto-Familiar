@@ -402,6 +402,30 @@ This is the difference between a system that compounds — more
 capability without more request volume — and one that linearly
 inflates token cost with every feature.
 
+## ⚠️ Cache-stable prompts: as much of every request as possible should hit the cache
+
+Providers cache the longest part of a request that's identical to the last one, counted from the start. Cached tokens cost a fraction and come back faster. One changed character turns everything after it into new tokens, billed in full, every turn. So the question for every prompt-assembly decision is: **does this keep the request identical to the previous turn's for as long as possible?**
+
+The layout, front to back (the concrete map per surface is in `docs/architecture.md` → "Prompt assembly (cache-aware)"):
+
+1. **Tool list:** fixed for the session. Same tools, order and descriptions.
+2. **System message:** identity, core prompts, always-on lore. Changes only when my human or the Familiar edits it.
+3. **Conversation history:** only ever appended to. Never trimmed from the front, never rewritten once sent.
+4. **The per-turn section,** at `thalamusDynamicDepth` messages from the bottom (default 4): everything that changes from turn to turn.
+5. **The last few messages** and the post-history prompt.
+
+Rules:
+
+- Anything that can differ between two turns goes in the per-turn section. That covers time, recall, keyword-activated lore, presence and room state, care and threat framing, notices, and tools that come and go. Being small is no exception, because the cost is everything after it.
+- No sliding windows and no caps that move the start of the history. When a conversation must shrink, it shrinks in one step (a new session or compaction), not a little every turn.
+- Tools that come and go are described in the per-turn section and called through the fixed list.
+- Same input renders the same bytes: stable key order, no clock values or random ids outside the per-turn section.
+- Every surface uses the same layout and the same depth setting: web, Discord, voice, the bridge.
+- Trimming tokens by changing the front of the request is almost always a loss. More stable tokens beat fewer changing ones. The exception is a request that outgrows the model's context, which is handled by a step (a new session), never a slide.
+- Check, don't assume: `/api/last-prompt` shows what was sent, and two consecutive turns should match down to the per-turn section. A change to prompt assembly ships with a test that builds two turns and asserts that.
+
+**Recorded mistake (2026-12-05):** two consecutive Discord turns shared 1–36% of the request. Keyword lore at the top of the system message, a 30-message sliding window and per-turn tool surfacing each broke the cache, and none of them was ever weighed against it, because this rule didn't exist.
+
 ## ⚠️ Lessons cut into law (the 0.9 vision post-mortem)
 
 Live testing of the 0.9.x vision milestone surfaced five bugs in one pass:

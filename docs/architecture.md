@@ -2931,6 +2931,47 @@ doesn't sit in front of it.
 
 The depth defaults to 4 (`thalamusDynamicDepth`, 1–50, server-synced).
 
+### The request layout, front to back (the cache rule)
+
+`CLAUDE.md` → "Cache-stable prompts" is the rule. Most of every request should be
+byte-identical to the previous turn's, so the provider serves it from cache. Every
+surface builds the same five parts in this order:
+
+| # | Part | What's in it | Changes when | Web | Discord |
+|---|---|---|---|---|---|
+| 1 | Tool list | The request's `tools` field | Never within a session | `composeActiveTools` | `composeDiscordTools` |
+| 2 | System message | `static` (base instructions + identity), the four core prompts, always-on (constant) lore | My human or the Familiar edits it | browser `_buildApiMessagesInner` + server prepends `static` | `systemContent` in `handleTurn` / the revisit path |
+| 3 | History | The session's stored messages, tool runs collapsed (`collapseToolTurns`) | Only grows: new messages are appended | `state.messages`, whole session | `buildHistoryForPrompt` |
+| 4 | Per-turn section | thalamus `dynamic` ([Now], recall, ponderings, notices, care, temporal) and everything else that varies per turn | Every turn | `injectDynamicAtDepth` at `resolveDynamicDepth(settings)` | `assembleTurnMessages` at the same depth |
+| 5 | Tail | The messages below the depth, the turn itself, the post-history prompt | Every turn | | |
+
+Parts 1–3 are the cacheable prefix. Part 4 sits `thalamusDynamicDepth` messages from
+the bottom, so everything above it repeats exactly on the next turn: the history is
+append-only, and the messages that were below the section move above it unchanged.
+
+**Known gaps (measured 2026-12-05, `/api/last-prompt`, consecutive ward DM turns
+shared 1–36% of the request).** These break the layout today, and the cache-stable
+prompts build closes them:
+- **Tool list (part 1):** tool surfacing (`toolSurfacingEnabled`, default on) sends
+  a different set of modules per turn. The full registry is too long for some
+  models, so the dynamic set has to stay. It moves to the per-turn section, called
+  through a fixed tool.
+- **Keyword lore in the system message (part 2):** keyword-activated entries in
+  the `sys_top` / `before_char` / `after_char` / `sys_bottom` slots land inside
+  the system message on both surfaces. On Discord `lore.lead` comes first, about
+  600 characters in, so a different keyword changes nearly the whole request.
+  Keyword entries move to the per-turn section; constant entries keep their slot.
+- **`at_depth` lore:** placed at each entry's own depth, not the per-turn depth.
+- **Discord presence and availability blocks (part 2):** `presenceBlock` (speaker,
+  participants, who a message is aimed at) and `availabilityBlockFor` are joined
+  into the system message and can change per turn.
+- **Shared-room history (part 3):** `buildHistoryForPrompt` keeps a 30-line
+  sliding window in shared rooms (the ward's room has had the whole session
+  since 0.14.139), so the start of the history moves every turn.
+- **Live image budget (part 3):** `visionMaxLiveImages` keeps the newest images
+  live, so an older picture turns into a text stand-in when a new one arrives.
+  That rewrites an old message. It happens rarely, but it is still a break.
+
 ### The four core prompts — every surface, not just the web (`core-prompts.js`)
 
 Separate from Phylactery identity (the `static` block above), the ward authors
