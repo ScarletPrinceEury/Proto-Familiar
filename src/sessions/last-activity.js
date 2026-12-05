@@ -35,11 +35,54 @@ function withWriteLock(fn) {
   })();
 }
 
+// ── Contacts ───────────────────────────────────────────────────────
+// A contact is my human coming back after a quiet stretch: the first message
+// after at least CONTACT_GAP_MS of nothing from them starts one, and it runs
+// until the next such gap. "Next time we talk" intentions come back at a
+// contact (D2 step 1). The gap is the same 30 minutes the chat path already
+// treats as idle (thalamus IDLE_THRESHOLD_MS). Only my human's own messages
+// reach recordUserActivity (listed web speakers, the bridge and villagers
+// never do), so only they can start a contact.
+export const CONTACT_GAP_MS = 30 * 60 * 1000;
+
+/**
+ * When the contact this message belongs to started, given the record from
+ * before it. A gap of CONTACT_GAP_MS or more (or no record at all) means this
+ * message starts one; otherwise the contact under way carries on. An older
+ * record has no contactStartedAt, and then the start is unknown (null) until
+ * the next gap. Pure.
+ */
+export function contactStartFor(prev, tsMs) {
+  if (!prev || !Number.isFinite(prev.ms)) return tsMs;
+  if (tsMs - prev.ms >= CONTACT_GAP_MS) return tsMs;
+  return Number.isFinite(prev.contactStartedMs) ? prev.contactStartedMs : null;
+}
+
+/**
+ * When the current contact started, as seen from a live turn at `nowMs`. The
+ * Discord path stamps this message's activity fire-and-forget, so the record
+ * read here may be from before or after that stamp, and both give the same
+ * answer: from before, the gap says this message starts the contact (nowMs);
+ * from after, the stamp already holds the contact's start. Null when it
+ * can't be known. Pure.
+ */
+export function contactSinceFor(activity, nowMs) {
+  if (!activity || !Number.isFinite(activity.ms)) return nowMs;
+  if (nowMs - activity.ms >= CONTACT_GAP_MS) return nowMs;
+  return Number.isFinite(activity.contactStartedMs) ? activity.contactStartedMs : null;
+}
+
 /** Stamp "user was active right now." Called from the chat path. */
 export async function recordUserActivity({ tomesDir = DEFAULT_TOMES_DIR, ts } = {}) {
   return await withWriteLock(async () => {
     mkdirSync(tomesDir, { recursive: true });
-    const payload = JSON.stringify({ lastUserMessageAt: ts ?? new Date().toISOString() });
+    const stamp = ts ?? new Date().toISOString();
+    const prev = await getLastUserActivity({ tomesDir });
+    const startMs = contactStartFor(prev, Date.parse(stamp));
+    const payload = JSON.stringify({
+      lastUserMessageAt: stamp,
+      ...(Number.isFinite(startMs) ? { contactStartedAt: new Date(startMs).toISOString() } : {}),
+    });
     const f   = file(tomesDir);
     const tmp = f + '.tmp';
     await fsp.writeFile(tmp, payload, 'utf8');
@@ -52,7 +95,8 @@ export async function recordUserActivity({ tomesDir = DEFAULT_TOMES_DIR, ts } = 
  * Read the last-user-activity timestamp. Returns null when no
  * activity has been recorded yet (fresh install) — the caller
  * should treat that as "user has never been active here," which
- * for the silence-triage loop means: do nothing.
+ * for the silence-triage loop means: do nothing. `contactStartedMs`
+ * rides along when known (see contactStartFor); triage ignores it.
  */
 export async function getLastUserActivity({ tomesDir = DEFAULT_TOMES_DIR } = {}) {
   try {
@@ -62,7 +106,8 @@ export async function getLastUserActivity({ tomesDir = DEFAULT_TOMES_DIR } = {})
     if (!ts || typeof ts !== 'string') return null;
     const ms = Date.parse(ts);
     if (!Number.isFinite(ms)) return null;
-    return { ts, ms };
+    const contactStartedMs = Date.parse(data?.contactStartedAt ?? '');
+    return { ts, ms, ...(Number.isFinite(contactStartedMs) ? { contactStartedMs } : {}) };
   } catch {
     return null;
   }

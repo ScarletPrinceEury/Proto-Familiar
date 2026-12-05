@@ -7,18 +7,15 @@ version that fixed it, rather than leaving it here stale.
 
 ---
 
-### "Next time we talk" intentions never come back on their own
+### "Next time" lives in two stores
 
-An intention with an `on_next_contact` trigger is stored in Unruh, but nothing
-puts it in front of the Familiar when my human is back: `intentions_due` skips
-that trigger by design ("surfaced elsewhere"), and no live-turn block lists
-them. The Familiar sees them only when it calls `intention_list` itself. So a
-homecoming gets the whole queue or none of it, quiet moments set duplicates of
-items they can't see, and 81% of them end dropped, mostly by noticing's
-five-day aging check. Promises caught without a time are filed the same way.
-Pondering's tells to my human live in a second store (the Ponderings tome's
-deferred tells), which does come back, once. Plan: D2, step 1 (and step 2 for
-the single store) in `known-issues-fix-plans.md`.
+My `on_next_contact` intentions (Unruh) come back at a contact since 0.14.129,
+but pondering's tells to my human live in a second store, the Ponderings
+tome's deferred tells, with their own `[Deferred intents]` block. Two lists
+for one job, with different closing rules, and warm reach-out and noticing's
+aging check each read the tome one separately. Plan: D2 step 2 in
+`known-issues-fix-plans.md` (ward sign-off, because it changes what noticing
+reads).
 
 ### A slow picture in a Discord DM or the web chat gets no late look
 
@@ -190,6 +187,17 @@ yet; the provenance direction above is what's left.
 
 <!--
 Resolved:
+- "Next time we talk" intentions never came back on their own. Fixed 0.14.129
+  (D2 step 1). An on_next_contact intention was stored in Unruh, but
+  intentions_due skipped that trigger and no live-turn block listed them, so
+  the Familiar saw them only by calling intention_list: a homecoming got the
+  whole queue or none of it, quiet moments set duplicates, and 81% ended
+  dropped. Now a contact is a code fact (last-activity contactStartedAt), and
+  on a live turn in my human's own room with my human speaking, the ones set
+  before the contact started show under [Next time we talk], five at a time.
+  A "said" one closes by being shown; a "done" one stays until it's marked
+  (src/schedule/next-contact.js, docs/architecture.md). Promises caught
+  without a time come back the same way.
 - A room someone else was in fell back to my human's own room when the village
   read failed. Fixed 0.14.124. /api/chat resolved the room from sessionAudience
   and the village registry, and on an error fell back to ward-private: full

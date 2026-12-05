@@ -2239,10 +2239,11 @@ export const BUILTIN_TOOLS = [
           what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time".' },
           why:  { type: 'string', description: 'Why it matters — my own reasoning, which I read back when it returns so I remember what I was reaching for. Optional but valuable: an intention without its why often comes back as a chore I don\'t understand.' },
           refs: { type: 'array', items: { type: 'string' }, description: 'Optional slug ids of the schedule nodes or memories this is about (from a legend or recall result I already hold). I keep the IDS, not a copy — so when the intention returns I read the CURRENT state of the thing, never a stale snapshot.' },
-          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk; {"kind":"none"} for something with no set time. Default is none.' },
+          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"none"} for something with no set time. Default is none.' },
           condition: { type: 'object', description: 'Optional extra gate before I act, any of: {"minContactGapMs": <ms>} (only if we haven\'t talked in at least this long), {"needsStatus":"missed"} (only if a referenced need was missed), {"unresolvedRefs": true} (only while a referenced item is still open). A round can carry both a phase trigger AND a condition — "every noon, but only if we haven\'t talked in an hour".' },
           source: { type: 'string', description: 'Where this came from: "chat", "pondering", "reflection", or "noticing". I usually set "chat" here.' },
           visibility: { type: 'string', enum: ['shared', 'private'], description: 'Optional. "private" keeps THIS round\'s contents to myself; otherwise it inherits my default. My human always knows a private round exists — only what it is stays mine.' },
+          closes: { type: 'string', enum: ['said', 'done'], description: 'Optional. "said" when the whole thing is saying something to {{user}} (a question, something to tell them): it counts as done once it\'s been in front of me. "done" (the default) when I have to actually do something: it stays until I mark it done or drop it.' },
         },
         required: ['what'],
       },
@@ -4533,7 +4534,7 @@ export const TOOL_EXECUTORS = {
   // there's an open-one-shots cap. A cap hit is not a silent drop — I'm told
   // to prune first, with the ids to prune.
 
-  intention_set: async ({ what, why, refs, trigger, condition, source, visibility } = {}) => {
+  intention_set: async ({ what, why, refs, trigger, condition, source, visibility, closes } = {}) => {
     if (!what || typeof what !== 'string' || !what.trim()) return 'Failed to set intention: what (string) is required.';
     const trig = (trigger && typeof trigger === 'object') ? trigger : { kind: 'none' };
     const s = readSettingsSync();
@@ -4559,7 +4560,7 @@ export const TOOL_EXECUTORS = {
           return `I'm already holding ${open.length} open intentions (my cap is ${cap}). I let one go with intention_drop before adding another — oldest few: ${oldest}.`;
         }
       }
-      const data = await setIntention({ what: what.trim(), why, refs, trigger: trig, condition, source: source || 'chat', visibility });
+      const data = await setIntention({ what: what.trim(), why, refs, trigger: trig, condition, source: source || 'chat', visibility, ...(closes !== undefined ? { closes } : {}) });
       if (data?.ok === false) return `Failed to set intention: ${data.error ?? 'unknown error'}`;
       const when = describeIntentionTrigger(trig);
       // A phase round whose phase matches no routine phase can never fire —
@@ -4579,7 +4580,8 @@ export const TOOL_EXECUTORS = {
         const when = describeIntentionTrigger(i.trigger) || 'no set time';
         const vis = i.visibility === 'private' ? ' [private]' : '';
         const caught = i.source === PROMISE_SOURCE ? ' [caught from chat]' : '';
-        return `  - (${i.id}) ${i.what} — ${when}${vis}${caught}`;
+        const said = i.closes === 'said' ? ' [said]' : '';
+        return `  - (${i.id}) ${i.what} — ${when}${vis}${caught}${said}`;
       });
       return `My intentions:\n${lines.join('\n')}`;
     } catch (err) { return `I couldn't read my intentions: ${err.message}`; }

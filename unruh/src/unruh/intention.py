@@ -40,6 +40,14 @@ from .db import insert_with_slug_retry, now_iso, to_local_naive
 TRIGGER_KINDS   = {"at", "phase", "on_next_contact", "none"}
 INTENTION_STATUSES = {"active", "done", "dropped"}
 VISIBILITIES    = {"shared", "private"}
+# How an intention closes (D2 step 1). 'done': it needs a real act, so it stays
+# until I mark it done or drop it. 'said': the whole action is saying it, so once
+# it's been in front of me on a live turn, the next contact lookup closes it in
+# code (the deferred-tell rule; CLAUDE.md prompt lesson 5).
+CLOSES          = {"said", "done"}
+DEFAULT_CLOSES  = "done"
+# Most ids one mark_surfaced call takes (a live turn shows a handful at most).
+MAX_SURFACED_IDS = 50
 # The condition vocabulary — a tiny rules-engine tripwire. Each key is an
 # extra gate the Node side applies to a trigger-due intention before it acts.
 CONDITION_KEYS  = {"minContactGapMs", "needsStatus", "unresolvedRefs"}
@@ -94,6 +102,8 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
         "status":        row["status"],
         "source":        row["source"],
         "visibility":    row["visibility"],
+        "closes":        row["closes"],
+        "surfaced_at":   row["surfaced_at"],
         "last_fired_date": row["last_fired_date"],
         "created_at":    row["created_at"],
         "updated_at":    row["updated_at"],
@@ -148,12 +158,14 @@ def set_intention(
     source: str | None = None,
     visibility: str | None = None,
     available_phases: list[str] | None = None,
+    closes: str | None = None,
 ) -> dict[str, Any]:
     """Record a new intention. `trigger` is a dict:
         {"kind": "at",   "at": "2026-07-16T09:00:00"}
         {"kind": "phase","phase": "morning", "recurring": true}   # a round
         {"kind": "on_next_contact"}
         {"kind": "none"}   # a tell-shaped intention with no when
+    `closes` is 'said' or 'done' (default 'done'; see CLOSES).
     Returns {ok, id} or {ok: False, error}.
     """
     what_clean = (what or "").strip()[:MAX_WHAT_CHARS]
@@ -190,6 +202,9 @@ def set_intention(
 
     if visibility is not None and visibility not in VISIBILITIES:
         return {"ok": False, "error": f"visibility must be one of {sorted(VISIBILITIES)} or omitted"}
+    closes_clean = DEFAULT_CLOSES if closes is None else str(closes).strip().lower()
+    if closes_clean not in CLOSES:
+        return {"ok": False, "error": f"closes must be one of {sorted(CLOSES)} or omitted"}
 
     ts = now_iso()
     why_clean = (why or "").strip()[:MAX_WHY_CHARS] or None
@@ -200,12 +215,12 @@ def set_intention(
         conn,
         """INSERT INTO intentions
                (id, what, why, refs_json, trigger_kind, trigger_at, trigger_phase,
-                recurring, condition_json, status, source, visibility,
+                recurring, condition_json, status, source, visibility, closes,
                 last_fired_date, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, ?, ?)""",
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, NULL, ?, ?)""",
         lambda nid: (nid, what_clean, why_clean, json.dumps(refs_clean), kind,
                      trigger_at, trigger_phase, recurring, json.dumps(cond_clean),
-                     source, visibility, ts, ts),
+                     source, visibility, closes_clean, ts, ts),
         label=what_clean, kind="intention",
     )
     result = {"ok": True, "id": new_id}
@@ -299,8 +314,11 @@ def intentions_due(
       - kind='phase': trigger_phase == current_phase_label. Recurring rounds
         are due when last_fired_date != today (once per day the phase runs);
         a non-recurring phase intention is due until it has ever fired.
-      - kind='on_next_contact' / 'none': never time-due here (contact-boundary
-        and ambient intentions are surfaced/handled elsewhere).
+      - kind='on_next_contact': never time-due here. They come back at a
+        contact instead, through next_contact_due (temporal_context, on my
+        human's own live turns only). Noticing reads this function, so keeping
+        them out of it keeps noticing's wake conditions unchanged.
+      - kind='none': never due; noticing's aging check offers old ones.
     """
     now = now or now_iso()
     today = _today_local(now)
@@ -319,6 +337,66 @@ def intentions_due(
                 elif not row["last_fired_date"]:
                     out.append(_row_to_dict(row))
     return out
+
+
+def next_contact_due(conn: sqlite3.Connection, *, contact_since: str | None) -> list[dict[str, Any]]:
+    """The 'on_next_contact' intentions waiting for this contact: set before the
+    current contact started (`contact_since`, local-naive; code works it out
+    from my human's activity clock, never the model), still active, never
+    fired, and, for a 'said' one, not shown yet. Oldest first. Intentions set
+    during this contact wait for the next one: that's what "next time we talk"
+    means. The Node side caps how many it renders and marks the 'said' ones it
+    actually showed (mark_surfaced)."""
+    since = to_local_naive(contact_since) if contact_since else None
+    if not since:
+        return []
+    rows = conn.execute(
+        """SELECT * FROM intentions
+           WHERE status='active' AND trigger_kind='on_next_contact'
+             AND last_fired_date IS NULL AND created_at < ?
+             AND NOT (closes='said' AND surfaced_at IS NOT NULL)
+           ORDER BY created_at ASC, id ASC""",
+        (since,),
+    ).fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def close_said_shown(conn: sqlite3.Connection) -> int:
+    """Close every 'said' intention that was shown on an earlier live turn.
+    Saying it was the whole action, so having it in front of me for a turn
+    counts as done (the deferred-tell rule). mark_surfaced only ever stamps the
+    items a turn rendered, after that turn's lookup returned, so anything
+    stamped here was shown on a previous turn. Returns how many closed."""
+    cur = conn.execute(
+        """UPDATE intentions SET status='done', updated_at=?
+           WHERE status='active' AND closes='said' AND surfaced_at IS NOT NULL""",
+        (now_iso(),),
+    )
+    return cur.rowcount
+
+
+def mark_surfaced(conn: sqlite3.Connection, *, ids: list | None, now: str | None = None) -> dict[str, Any]:
+    """Stamp the 'said' intentions a live turn just showed me. Only active,
+    not-yet-shown 'said' rows are touched; a 'done' one is never closed by
+    being shown. Returns {ok, updated}."""
+    clean: list[str] = []
+    for i in (ids or []):
+        sid = str(i).strip()
+        if sid and sid not in clean:
+            clean.append(sid)
+        if len(clean) >= MAX_SURFACED_IDS:
+            break
+    if not clean:
+        return {"ok": True, "updated": 0}
+    stamp = to_local_naive(now) or now_iso()
+    marks = ",".join("?" * len(clean))
+    cur = conn.execute(
+        f"""UPDATE intentions SET surfaced_at=?, updated_at=?
+            WHERE id IN ({marks}) AND closes='said' AND status='active'
+              AND surfaced_at IS NULL""",
+        (stamp, now_iso(), *clean),
+    )
+    return {"ok": True, "updated": cur.rowcount}
 
 
 def get_by_id(conn: sqlite3.Connection, *, id: str) -> dict[str, Any] | None:

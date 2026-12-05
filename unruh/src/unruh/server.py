@@ -973,6 +973,7 @@ def intention_set(
     condition: dict | None = None,
     source: str | None = None,
     visibility: str | None = None,
+    closes: str | None = None,
 ) -> dict[str, Any]:
     """I use this to write an intention for my future self — something I mean
     to do, with why it matters and when it should come back to me. This is how
@@ -990,6 +991,9 @@ def intention_set(
               {"kind":"at","at":"2026-07-16T09:00:00"}  (my local time)
               {"kind":"phase","phase":"morning","recurring":true}  (a round)
               {"kind":"on_next_contact"}  | {"kind":"none"}
+            An on_next_contact one comes back on its own the next time my
+            human is back after a quiet stretch (set during a conversation,
+            it waits for the next one).
             For a phase round, `phase` is matched against my human's actual
             routine phases (case-insensitive, forgiving of a longer label) — if
             it matches none, I still create it but the result carries a
@@ -1000,6 +1004,10 @@ def intention_set(
         visibility: 'private' to keep THIS round to myself, else it inherits my
              default. My human always knows a private round exists — only its
              contents stay mine.
+        closes: 'said' when the whole thing is saying something to my human (a
+             question, something to tell them): it counts as done once it's
+             been in front of me. 'done' (the default) when I have to actually
+             do something: it stays until I mark it done or drop it.
 
     Returns: {ok, id} or {ok:false, error}.
     """
@@ -1016,7 +1024,7 @@ def intention_set(
         return intentions_mod.set_intention(
             conn, what=what, why=why, refs=refs, trigger=trigger,
             condition=condition, source=source, visibility=visibility,
-            available_phases=available_phases,
+            available_phases=available_phases, closes=closes,
         )
 
 
@@ -1092,6 +1100,19 @@ def intention_due(now: str | None = None) -> dict[str, Any]:
         return {"ok": True, "due": intentions_mod.intentions_due(
             conn, now=now, current_phase_label=(phase or {}).get("label"),
         )}
+
+
+@mcp.tool()
+def intention_mark_surfaced(ids: list, now: str | None = None) -> dict[str, Any]:
+    """The chat path calls this after a live turn with my human showed me
+    'said' intentions (the ones whose whole action is saying something). The
+    next contact lookup then closes them as done. A 'done' intention is never
+    closed by being shown.
+
+    Returns: {ok, updated}.
+    """
+    with get_conn() as conn:
+        return intentions_mod.mark_surfaced(conn, ids=ids, now=now)
 
 
 @mcp.tool()
@@ -1247,7 +1268,7 @@ def weather_read(location_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def temporal_context(now: str | None = None, mode: str | None = None) -> dict[str, Any]:
+def temporal_context(now: str | None = None, mode: str | None = None, contact_since: str | None = None) -> dict[str, Any]:
     """I use this to assemble my full per-message temporal context — schedule, interests,
     and session handoff in one payload. Thalamus calls this every turn so I always know
     where my human is in their day, what I care about, and what I was working on last.
@@ -1263,7 +1284,13 @@ def temporal_context(now: str | None = None, mode: str | None = None) -> dict[st
       }
 
     The handoff `id` rides along so the chat path can mark it consumed
-    after surfacing it once; the renderer ignores it. Empty sub-blocks
+    after surfacing it once; the renderer ignores it.
+
+    `contact_since` (local-naive ISO) is passed only on a live turn in my
+    human's own room, when they're the one speaking: it's when the current
+    contact started. Then 'said' next-contact intentions shown on an earlier
+    turn are closed, and `intentions_next_contact` lists the ones waiting for
+    this contact. Without it that list is empty and nothing is closed. Empty sub-blocks
     render as nothing in the prompt; Thalamus's formatter omits the
     [Temporal Context] section entirely when everything is empty.
     """
@@ -1307,6 +1334,13 @@ def temporal_context(now: str | None = None, mode: str | None = None) -> dict[st
         intentions_due = intentions_mod.intentions_due(
             conn, now=now, current_phase_label=(phase or {}).get("label"),
         )
+        # Next-contact intentions (D2 step 1): only when the chat path says a
+        # contact is under way on my human's own live turn. Close the 'said'
+        # ones an earlier turn showed, then list what's waiting.
+        intentions_next_contact = []
+        if contact_since:
+            intentions_mod.close_said_shown(conn)
+            intentions_next_contact = intentions_mod.next_contact_due(conn, contact_since=contact_since)
         # M8: bookmarks DUE to resurface — but ONLY in idle mode (a free cycle),
         # never mid-active-conversation. The chat path passes mode='idle' once the
         # ward has been quiet past its idle threshold; that arg used to be silently
@@ -1345,6 +1379,10 @@ def temporal_context(now: str | None = None, mode: str | None = None) -> dict[st
         # Intentions whose trigger has come due (Pass 3). The Node side
         # applies the condition gate + renders; empty list renders nothing.
         "intentions_due": intentions_due,
+        # 'on_next_contact' intentions waiting for this contact, oldest first
+        # (empty unless contact_since was passed). The Node side caps, renders
+        # and marks the 'said' ones it showed.
+        "intentions_next_contact": intentions_next_contact,
         # M8 bookmarks due to resurface. The chat path reads these to weave in
         # AND to report the engaged/ignored outcome after the reply.
         "bookmarks": bookmarks,

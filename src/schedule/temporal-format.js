@@ -582,5 +582,25 @@ export function formatTemporalContext(payload) {
     blocks.push(dueLines.join('\n'));
   }
 
+  // ── Next time we talk (D2 step 1) ─────────────────────────────────
+  // My 'on_next_contact' intentions, back now that my human is: only on a live
+  // turn in their own room with them speaking (enrich passes the contact and
+  // caps the list; `intentions_next_contact_more` counts the rest). A 'say' one
+  // closes by being shown (code marks it); a 'do' one stays until I've done it.
+  const next = Array.isArray(payload.intentions_next_contact) ? payload.intentions_next_contact : [];
+  if (next.length) {
+    const nextLines = ['[Next time we talk] — what I set aside for when my human\'s back:'];
+    for (const it of next) {
+      const cond = formatIntentionCondition(it.condition);
+      const why  = it.why ? ` — because ${it.why}` : '';
+      const how  = it.closes === 'said' ? 'say' : 'do';
+      nextLines.push(`  (${it.id}) ${it.what} · ${how}${why}${cond ? ` [only if ${cond}]` : ''}`);
+    }
+    const more = Number(payload.intentions_next_contact_more) || 0;
+    if (more > 0) nextLines.push(`  …and ${more} more (intention_list shows them).`);
+    nextLines.push('  A "say" one is done once I\'ve said it; it won\'t come up again after this turn. A "do" one stays here until I\'ve actually done it and marked it (intention_done), or let it go (intention_drop).');
+    blocks.push(nextLines.join('\n'));
+  }
+
   return blocks.join('\n\n');
 }
