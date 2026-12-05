@@ -210,6 +210,7 @@ export function describeIntentionTrigger(trigger = {}) {
     ? `every ${trigger.phase} phase`
     : `next ${trigger.phase} phase`;
   if (kind === 'on_next_contact') return 'next time we talk';
+  if (kind === 'free_time') return 'in my free time';
   return '';
 }
 
@@ -2232,14 +2233,14 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_set',
-      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
+      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. My own projects count too: something I want to make, try or look into, just for me. A free_time one comes back when I\'ve got time to think. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
       parameters: {
         type: 'object',
         properties: {
           what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time".' },
           why:  { type: 'string', description: 'Why it matters — my own reasoning, which I read back when it returns so I remember what I was reaching for. Optional but valuable: an intention without its why often comes back as a chore I don\'t understand.' },
           refs: { type: 'array', items: { type: 'string' }, description: 'Optional slug ids of the schedule nodes or memories this is about (from a legend or recall result I already hold). I keep the IDS, not a copy — so when the intention returns I read the CURRENT state of the thing, never a stale snapshot.' },
-          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"none"} for something with no set time. Default is none.' },
+          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"free_time"} for a project of my own (it comes back when I\'ve got free time to think; pondering picks it up, at most once a day); {"kind":"none"} for something with no set time. Default is none.' },
           condition: { type: 'object', description: 'Optional extra gate before I act, any of: {"minContactGapMs": <ms>} (only if we haven\'t talked in at least this long), {"needsStatus":"missed"} (only if a referenced need was missed), {"unresolvedRefs": true} (only while a referenced item is still open). A round can carry both a phase trigger AND a condition — "every noon, but only if we haven\'t talked in an hour".' },
           source: { type: 'string', description: 'Where this came from: "chat", "pondering", "reflection", or "noticing". I usually set "chat" here.' },
           visibility: { type: 'string', enum: ['shared', 'private'], description: 'Optional. "private" keeps THIS round\'s contents to myself; otherwise it inherits my default. My human always knows a private round exists — only what it is stays mine.' },

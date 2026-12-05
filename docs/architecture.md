@@ -1323,7 +1323,7 @@ Stored in Unruh's own `intentions` table (`unruh/intention.py`, migration
 the ward's schedule surfaces must never grow Familiar-internal rows. Each has a
 `what`, a `why` (read back as the payoff-turn reasoning), `refs` (slug ids kept,
 never snapshotted — dereferenced fresh when it surfaces), a `trigger`
-(`at`|`phase`|`on_next_contact`|`none`; `recurring` for rounds), an optional
+(`at`|`phase`|`on_next_contact`|`free_time`|`none`; `recurring` for rounds), an optional
 `condition` (a tiny tripwire vocab — `minContactGapMs`/`needsStatus`/
 `unresolvedRefs` — the Node side applies the live-signal gate), and a
 `visibility` the Familiar itself controls. Unruh owns storage + trigger TIMING
@@ -3228,6 +3228,13 @@ Once tagged, an event's `outcome` is immutable — the LLM later reasons about a
 - When the picked interest is my own (source `pondering` or `familiar_tool`), keeps coming back (effective weight ≥ `KEEPS_COMING_BACK_WEIGHT`, 1.5: named at least twice lately) and no open intention links to it, the ponder offers to make it a plan.
 - The first plan the ponder writes is stored with the interest's id first in its refs (`planIntentionFrom`, source `pondering`); code adds the link, so the model never types the id.
 - Found on the way: `ponderOnce` never returned the `intentions` it parsed, so since 0.8.65 no reflection commitment was ever stored. It does now, and the server stores them as designed.
+**Own projects get free time (0.14.133, D2 step 5).** A plan of my own had no way back: due at no time and at no contact.
+- Trigger `free_time` (Unruh `TRIGGER_KINDS`): never time-due and never contact-due.
+- The pondering loop takes `getProjects` / `onProjectPondered`. Active free_time intentions not yet pondered on my human's local today (`freeTimeProjectsFrom`) join the weighted pick at `FREE_TIME_PROJECT_WEIGHT` (1.5, a thread that keeps coming back). A project never takes a side-road hop, and cadence still follows interests (with none, a waiting project sets it).
+- A sitting on a project is a ponder whose grounding says so ("one of my own projects… where it's at, and what the next step is"). It can answer `"project_done": true`; only a literal true counts.
+- Afterwards the server marks the intention fired for today (`markIntentionFired`), so each project gets at most one sitting a day, and closes it (`completeIntention`) when finished. "Where I got to last time" (same topic) carries progress between sittings.
+- A plan offered by step 4 now defaults to `free_time`. `intention_set`'s description names my own projects as intention material.
+- Noticing's aging input (`agingUntriggered`, ward-signed 2026-12-05): `none` and `on_next_contact` intentions age from when they were set, as before. A `free_time` project ages only when pondering hasn't picked it up for `AGING_INTENT_MS` (5 days).
 
 **`views` — a home for opinions (0.11.76).** The memory categories were all about a person's *life*; an opinion had nowhere to go and was forced into `emotional_content` or dropped before it could reach the `me` register. `views` (an opinion, a taste, a take — the Familiar's own included) is now a full consent category: `REMEMBER_CATS`, the Village registry list, both remember-map UIs (default `ask`), the villager `!consent` aliases (`views|opinions|takes`), and the category→tag map on both sides (`general:open`). `resolveRememberGate` gains `aboutMe`: a fact about ME with no one else named needs nobody's consent, in any channel; the flag never opens a fact about a villager or a named third party.
 

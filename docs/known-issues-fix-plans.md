@@ -16,8 +16,8 @@ somewhere other than where the issue entry put it.
 
 **Status:** everything here is built except D2, plus B's item 7 (dropped
 calls), which stays a watch item because there's still no evidence of it. D2's
-measuring pass is done and its build plan is written (D2.1–D2.5); it waits on
-the ward's decisions there. Plans marked **ward sign-off** touch a path
+measuring pass is done and its build plan (D2.1–D2.5) is built, 0.14.129 to
+0.14.133; what's left is measuring again after some weeks of use. Plans marked **ward sign-off** touch a path
 CLAUDE.md reserves for the ward.
 
 | # | Cluster | Known-issue entries | Sign-off | Status |
@@ -25,7 +25,7 @@ CLAUDE.md reserves for the ward.
 | B | A turn's record survives whatever happens to the turn | web loses the human's message; web retries a turn whose tools ran; tool calls dropped on other finish reasons; the time anchor read as an empty message | no (shared turn machinery) | built 0.14.106; item 7 watched |
 | C | Privacy of what leaves a private room | the relayed legal name; web memorization always "my human's own room" | **ward review** (C1); **ward sign-off** (C2) | C1 built 0.14.110; C2 built 0.14.122 |
 | A | The Familiar can check its own work | can't read identity files mid-turn; duplicate headings; quiet "ok" results; recall cut mid-word; no tome edit/delete; rules outlive their cause; confabulation | no | A1–A4 built 0.14.112–0.14.116; A5 built 0.14.117–0.14.118 |
-| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 steps 1–4 built 0.14.129–0.14.132; step 5 in progress |
+| D | Intentions fire and get followed through | intentions not reliable; intention architecture too weak; next-contact intentions never come back | **ward sign-off** (noticing) | D1 built 0.14.121; D2 built 0.14.129–0.14.133 (measuring next) |
 
 They were built in the suggested order: B, C1, A, D1, C2. B came first because
 pass 1 found a bug that affected every Discord turn that used tools (see B.1).
@@ -1116,6 +1116,21 @@ the ward can see) and a version bump.
 5. **Own projects get free time (adjustment 7).** The description wording goes
    to the ward under the voice rules, and the aging rule needs **ward
    sign-off**.
+   - **Built (0.14.133, ward sign-off 2026-12-05).**
+     - A `free_time` trigger (never time-due or contact-due). Pondering's pick
+       weighs active projects not yet pondered today at
+       `FREE_TIME_PROJECT_WEIGHT` (1.5), at most once a day each.
+     - A project sitting can say `"project_done": true`, which closes it.
+     - Step 4's plans default to `free_time`.
+     - `intention_set` names my own projects ("something I want to make, try
+       or look into, just for me"), for the ward to adjust.
+     - Noticing's `agingUntriggered` counts a project as aging only when
+       pondering hasn't picked it up in five days; `none` and next-contact
+       intentions age as before.
+     - Tests: `tests/free-time-projects.test.mjs` and the Unruh trigger test,
+       four guards watched failing.
+   - **D2 is built.** Next: rerun the D2.5 measures after a few weeks of
+     use.
 
 **Where step 1 runs (RULE C):**
 

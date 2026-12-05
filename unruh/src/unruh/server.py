@@ -990,7 +990,9 @@ def intention_set(
         trigger: when it should return to me. One of:
               {"kind":"at","at":"2026-07-16T09:00:00"}  (my local time)
               {"kind":"phase","phase":"morning","recurring":true}  (a round)
-              {"kind":"on_next_contact"}  | {"kind":"none"}
+              {"kind":"on_next_contact"}  | {"kind":"free_time"}  | {"kind":"none"}
+            A free_time one is a project of my own: it comes back when I've
+            got free time to think (pondering picks it up).
             An on_next_contact one comes back on its own the next time my
             human is back after a quiet stretch (set during a conversation,
             it waits for the next one).

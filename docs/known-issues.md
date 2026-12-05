@@ -59,8 +59,8 @@ a ward-sign-off path: any change to when or whether it acts needs the ward.
 So "intentions don't fire" turned out to be partly "the turn they fire in can't
 reach what the work needs". When collecting the next misses, check the tools a
 woken turn called (`toolsCalled` in `logs/noticing-events.jsonl`) as well as
-whether it woke. Next: D2 in `known-issues-fix-plans.md` measures again now
-that D1 is in.
+whether it woke. D2 (built 0.14.129–0.14.133) closed the next-contact gap
+and gave my own plans a way back; the D2.5 measures are the next check.
 
 ### The shared-room presence block doesn't say what stays out of a message to others
 
@@ -116,6 +116,16 @@ was fixed in 0.14.70; whether the self part is still thin is one of the
 questions), and how dependent all of this is on one model family's default
 initiative. Needs a design pass, not a prompt tweak. The plan is D2 in
 `known-issues-fix-plans.md`: measure first, then bring the ward options.
+
+**D2 is built (0.14.129–0.14.133).**
+- "Next time we talk" intentions come back at a contact, and pondering's
+  tells share that store.
+- Quiet moments see the queue.
+- My own pulls build up, and one that keeps coming back can become a plan.
+- Plans of my own come back in my free time.
+
+Whether the Familiar now acts on its own interests is the open question: rerun
+the D2.5 measures after a few weeks, per model family.
 
 ### Confident confabulation: claiming writes that never happened, recalling events that didn't
 

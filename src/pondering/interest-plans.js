@@ -125,11 +125,24 @@ export function planOfferFor(picked, intentions, threshold = KEEPS_COMING_BACK_W
 }
 
 /**
+ * My own projects waiting for free time (D2 step 5): active free_time
+ * intentions not yet pondered today. `today` is my human's local date
+ * (YYYY-MM-DD), the same frame Unruh stamps last_fired_date in. Pure.
+ */
+export function freeTimeProjectsFrom(intentions, today) {
+  return (Array.isArray(intentions) ? intentions : []).filter(i =>
+    i && i.id && typeof i.what === 'string' && i.what.trim()
+    && (i.status ?? 'active') === 'active'
+    && i.trigger?.kind === 'free_time'
+    && i.last_fired_date !== today);
+}
+
+/**
  * The intention a plan from that ponder becomes: my own words, linked to the
  * interest by its id. `defaultTrigger` is what it gets when the ponder didn't
  * pick one. Null when there's nothing to keep. Pure.
  */
-export function planIntentionFrom(raw, offer, defaultTrigger = { kind: 'none' }) {
+export function planIntentionFrom(raw, offer, defaultTrigger = { kind: 'free_time' }) {
   if (!offer?.id || !raw || typeof raw !== 'object') return null;
   const what = String(raw.what ?? '').trim();
   if (!what) return null;

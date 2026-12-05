@@ -36,6 +36,12 @@ import { computeRequiredInterval } from './pondering-cadence.js';
 import { createTickGuard }         from '../util/tick-guard.js';
 
 const DEFAULT_TICK_MS = 60_000; // poll once per minute by default
+
+// D2 step 5: a project of my own (a free_time intention) joins the weighted
+// pick at the weight of a thread that keeps coming back (interest-plans.js
+// KEEPS_COMING_BACK_WEIGHT): a real contender, not a takeover. The server only
+// offers projects not yet pondered today, so each gets at most one sitting a day.
+export const FREE_TIME_PROJECT_WEIGHT = 1.5;
 // How often a ponder hops one related_to edge instead of staying on the weighted pick.
 const DEFAULT_THREAD_CHANCE = 0.35;
 /** A thread chance from settings: finite and within [0,1], else the default. */
@@ -79,6 +85,11 @@ export async function runOneTick({
   // when no getRelated is wired.
   getRelated       = null,    // async (id) => [{ id, label, weight }]
   threadChance     = DEFAULT_THREAD_CHANCE,   // number, or async () => number (a ward-set dial)
+  // D2 step 5: my own projects (free_time intentions not pondered today) join
+  // the pick; after a sitting on one, onProjectPondered marks it (and closes it
+  // if the ponder said it's finished). Both optional — unwired, nothing changes.
+  getProjects       = null,   // async () => [{ id, what, why, ... }]
+  onProjectPondered = null,   // async ({ project, result }) => void
 }) {
   if (typeof getInterests !== 'function') throw new Error('getInterests is required');
   if (typeof runPonder    !== 'function') throw new Error('runPonder is required');
@@ -100,11 +111,18 @@ export async function runOneTick({
     getIntervalScale(),
   ]);
 
-  if (!Array.isArray(interests) || interests.length === 0) {
+  const projects = typeof getProjects === 'function'
+    ? (await Promise.resolve(getProjects()).catch(() => [])).filter(p => p?.id && typeof p.what === 'string' && p.what.trim())
+    : [];
+  const hasInterests = Array.isArray(interests) && interests.length > 0;
+  if (!hasInterests && projects.length === 0) {
     return { acted: false, reason: 'no_interests', threatLevel, scale, at: now() };
   }
 
-  const topWeight = Math.max(0, ...interests.map(i => Number(i?.weight) || 0));
+  // Cadence follows my interests as before; with none, a waiting project sets it.
+  const topWeight = hasInterests
+    ? Math.max(0, ...interests.map(i => Number(i?.weight) || 0))
+    : FREE_TIME_PROJECT_WEIGHT;
   const required  = computeInterval(topWeight, Number(threatLevel) || 0, { scale: Number(scale) || 1 });
   const since     = now() - lastPonderAt;
   if (since < required) {
@@ -126,9 +144,24 @@ export async function runOneTick({
     }
   }
 
-  let picked = pickInterest(interests, { rng });
+  const pool = [
+    ...(hasInterests ? interests : []),
+    ...projects.map(p => ({ id: p.id, label: p.what.trim(), weight: FREE_TIME_PROJECT_WEIGHT, project: p })),
+  ];
+  let picked = pickInterest(pool, { rng });
   if (!picked) {
     return { acted: false, reason: 'no_eligible_pick', threatLevel, scale, at: now() };
+  }
+
+  // A project of my own: a sitting on it, no side roads (D2 step 5).
+  if (picked.project) {
+    const project = picked.project;
+    const result = await runPonder(picked.label, picked, { project });
+    if (typeof onProjectPondered === 'function') {
+      await Promise.resolve(onProjectPondered({ project, result }))
+        .catch(err => console.error('[pondering] marking the project pondered failed:', err?.message ?? err));
+    }
+    return { acted: true, mode: 'project', picked, result, at: now(), topWeight, threatLevel, scale, requiredMs: required };
   }
 
   let threadFrom = null;

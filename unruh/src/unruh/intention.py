@@ -37,7 +37,7 @@ from .db import insert_with_slug_retry, now_iso, to_local_naive
 # ── Allowed values (surfaced so the MCP layer + tests validate without
 # re-typing strings) ─────────────────────────────────────────────────
 
-TRIGGER_KINDS   = {"at", "phase", "on_next_contact", "none"}
+TRIGGER_KINDS   = {"at", "phase", "on_next_contact", "free_time", "none"}
 INTENTION_STATUSES = {"active", "done", "dropped"}
 VISIBILITIES    = {"shared", "private"}
 # How an intention closes (D2 step 1). 'done': it needs a real act, so it stays
@@ -169,6 +169,7 @@ def set_intention(
         {"kind": "at",   "at": "2026-07-16T09:00:00"}
         {"kind": "phase","phase": "morning", "recurring": true}   # a round
         {"kind": "on_next_contact"}
+        {"kind": "free_time"}   # a project of my own: pondering picks it up
         {"kind": "none"}   # a tell-shaped intention with no when
     `closes` is 'said' or 'done' (default 'done'; see CLOSES).
     Returns {ok, id} or {ok: False, error}.
@@ -323,6 +324,9 @@ def intentions_due(
         contact instead, through next_contact_due (temporal_context, on my
         human's own live turns only). Noticing reads this function, so keeping
         them out of it keeps noticing's wake conditions unchanged.
+      - kind='free_time': never due here. A project of my own; the pondering
+        loop picks it up as a topic in my free time (D2 step 5) and marks it
+        fired, at most once a day.
       - kind='none': never due; noticing's aging check offers old ones.
     """
     now = now or now_iso()

@@ -48,6 +48,28 @@ import { chainCaller } from '../util/connection-chain.js';
 // "aging" — worth a look so it doesn't rot silently.
 export const AGING_INTENT_MS = 5 * 24 * 60 * 60_000;   // 5 days
 
+/**
+ * My own intentions untouched long enough to count as aging (a wake input).
+ * 'none' and 'on_next_contact' ones age from when they were set, as always. A
+ * free_time project (D2 step 5, ward-signed 2026-12-05) ages only when
+ * pondering hasn't picked it up for that long: last_fired_date is the local
+ * day pondering last spent time on it, or, never picked up, when it was set.
+ * Pure.
+ */
+export function agingUntriggered(intentions, nowMs, agingMs = AGING_INTENT_MS) {
+  return (Array.isArray(intentions) ? intentions : []).filter(i => {
+    const kind = i?.trigger?.kind;
+    if (kind === 'none' || kind === 'on_next_contact') {
+      return !!i.created_at && (nowMs - Date.parse(i.created_at) > agingMs);
+    }
+    if (kind === 'free_time') {
+      const touched = i.last_fired_date ? Date.parse(`${i.last_fired_date}T23:59:59`) : Date.parse(i.created_at ?? '');
+      return Number.isFinite(touched) && nowMs - touched > agingMs;
+    }
+    return false;
+  });
+}
+
 // A FLOATING task (my human's, no time set, unresolved) older than this is
 // aging — it's been drifting long enough to be worth a gentle nudge (pin a
 // time, do it, or check whether it's still wanted). A touch more grace than my

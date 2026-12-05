@@ -213,3 +213,15 @@ def test_temporal_context_round_trip(isolated_db):
     with get_conn() as c:
         status = c.execute("SELECT status FROM intentions WHERE id=?", (said,)).fetchone()["status"]
     assert status == "done"
+
+
+# ── free_time: a project of my own (D2 step 5) ──────────────────────
+
+
+def test_a_free_time_project_is_kept_but_never_time_or_contact_due(conn):
+    r = intentions.set_intention(conn, what="I sketch the gear train", trigger={"kind": "free_time"})
+    assert r["ok"] is True
+    assert intentions.get_by_id(conn, id=r["id"])["trigger"]["kind"] == "free_time"
+    conn.execute("UPDATE intentions SET created_at='2026-12-01T09:00:00' WHERE id=?", (r["id"],))
+    assert intentions.intentions_due(conn, now="2026-12-05T18:00:00", current_phase_label="evening") == []
+    assert intentions.next_contact_due(conn, contact_since=CONTACT, now="2026-12-05T18:05:00") == []
