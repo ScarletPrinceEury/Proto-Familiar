@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
 
 import {
   checkAndFirePendingContacts,
@@ -243,7 +245,11 @@ test('BUILTIN_TOOLS carries the full registry in OpenAI function format', () => 
   }
 });
 
-test('composeActiveTools appends custom tool objects after the built-ins', () => {
+test('composeActiveTools appends custom tool objects after the built-ins', async () => {
+  // An avatar app showing my face is what offers set_mood (avatar piping).
+  const avatarClients = await import('../src/avatar/avatar-clients.js');
+  avatarClients.__setClientsFileForTest(path.join(os.tmpdir(), `pf-compose-avatar-${process.pid}.json`));
+  await avatarClients.registerClient('test-face', { moods: ['neutral'] });
   const custom = [{ type: 'function', function: { name: 'my_tool', description: 'x', parameters: {} } }];
   // Opt in the web tools AND calendar write-back so the full built-in set is
   // present; visionCapable so the capability-gated view_image is advertised too.

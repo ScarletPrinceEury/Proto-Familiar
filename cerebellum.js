@@ -82,6 +82,8 @@ import { audienceTagFor, deriveNodeAudience } from './src/village/audience.js';
 import { disclosableVillagerFields } from './src/village/village-card.js';
 import { getAssetMeta, getAsset, addAssetLink, removeAssetLink, drainPendingImages } from './src/vision/media.js';
 import { measureImage, MEASURABLE_IMAGE_RE, MEASURE_MAX_BYTES } from './src/vision/image-raster.js';
+import { setMood, avatarEnabled } from './src/avatar/avatar-state.js';
+import { moodVocabulary } from './src/avatar/avatar-clients.js';
 import { GRAPH_ENTITY_TYPES_STR, GRAPH_NODE_RUBRIC, GRAPH_EDGE_RUBRIC } from './src/memory/graph-vocab.js';
 import { searchWeb, lookUp } from './src/search/websearch.js';
 import { excerpt } from './src/util/excerpt.js';
@@ -1695,6 +1697,23 @@ export const BUILTIN_TOOLS = [
           uid: { type: 'string', description: 'The id of the thought to read in full, from the [id: …] in my recent-thoughts list.' },
         },
         required: ['uid'],
+      },
+    },
+  },
+  // My face (avatar piping, docs/avatar-build-spec.md). Offered only while an
+  // avatar app is showing it; the description is rebuilt from that app's moods
+  // in composeActiveTools (setMoodDescription), so the list is always current.
+  {
+    type: 'function',
+    function: {
+      name: 'set_mood',
+      description: "I use this to change my face on {{user}}'s screen.",
+      parameters: {
+        type: 'object',
+        properties: {
+          mood: { type: 'string', description: 'Which face, from the list above.' },
+        },
+        required: ['mood'],
       },
     },
   },
@@ -3826,6 +3845,16 @@ export const TOOL_EXECUTORS = {
       if (data.ok) Promise.resolve(recordProactive('tell-payoff')).catch(() => {});
       return data.ok ? okResult('Deferred intent marked as filed.') : `Acknowledge failed: ${data.error ?? 'unknown error'}`;
     } catch (err) { return `Failed to acknowledge intent: ${err.message}`; }
+  },
+
+  // My face (avatar piping). The mood is mine; an avatar app shows it.
+  set_mood: async ({ mood } = {}, ctx = {}) => {
+    const r = await setMood(String(mood ?? ''), { source: 'tool', surface: ctx?.surface ?? (ctx?.discord ? 'discord' : null) });
+    if (r.ok) return okResult(`Face set to ${r.label}.`);
+    const faces = r.vocabulary.map(m => m.name).join(', ');
+    if (r.reason === 'disabled') return "Showing my face is switched off in Settings right now, so there's nothing to change.";
+    if (r.reason === 'no-clients') return "Nothing is showing my face right now, so there's no face to change.";
+    return `There's no '${String(mood ?? '').trim()}' face. The ones I've got: ${faces}.`;
   },
 
   read_pondering: async ({ uid }) => {
@@ -6113,8 +6142,11 @@ export function composeActiveTools(customTools, settings = readSettingsSync(), o
   const pageWatchOn = settings?.pageWatchEnabled !== false && process.env.PROTO_FAMILIAR_PAGE_WATCH_DISABLED !== '1';
   const trackersOn = trackersEnabled(settings);
   const bridgeOn = bridgeEnabled(settings);
+  // set_mood only while an avatar app is showing my face (avatar piping).
+  const moods = avatarEnabled(settings) ? moodVocabulary() : [];
   const tools = BUILTIN_TOOLS.filter(t =>
     inScope(t.function?.name) &&
+    (moods.length > 0 || t.function?.name !== 'set_mood') &&
     (bridgeOn || t.function?.name !== 'message_claude_code') &&
     (webOn || !WEB_TOOL_NAMES.has(t.function?.name)) &&
     (browseOn || !BROWSE_TOOL_NAMES.has(t.function?.name)) &&
@@ -6138,7 +6170,20 @@ export function composeActiveTools(customTools, settings = readSettingsSync(), o
   // built-ins and custom tools — so the Familiar never sees a literal macro
   // describing its own capability. Clone-and-substitute; BUILTIN_TOOLS is
   // shared module state and must never be mutated.
-  return tools.map(t => substituteToolMacros(t, settings));
+  return tools.map(t => substituteToolMacros(
+    t.function?.name === 'set_mood' ? { ...t, function: { ...t.function, description: setMoodDescription(moods) } } : t,
+    settings,
+  ));
+}
+
+/**
+ * set_mood's description, built from the moods the avatar apps can show, so it
+ * lists exactly what I can pick and teaches the reply tag in the same place.
+ */
+export function setMoodDescription(moods = []) {
+  const list = moods.map(m => (m.label && m.label !== m.name ? `${m.name} (${m.label})` : m.name)).join(', ');
+  return "I use this to change my face on {{user}}'s screen. Faces I've got right now: "
+    + `${list}. I can also put [mood:name] at the very start of a reply and my face changes as I say it — the tag never shows.`;
 }
 
 // Deep-clone a tool definition, substituting macros in every `description`

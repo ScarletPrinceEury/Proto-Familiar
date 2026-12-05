@@ -219,6 +219,9 @@ import { withCorePrompts } from './core-prompts.js';
 import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
+import { takeMoodTag, createMoodStreamGuard, chainStreamGuards } from './src/avatar/mood-tag.js';
+import { avatarEnabled, noteReplyMood, takeReplyMood, takeChoiceMood, getMoodState, moodForItem } from './src/avatar/avatar-state.js';
+import { loadAvatarClients, registerClient, unregisterClient, listClients, touchClient, moodVocabulary, resolveMood } from './src/avatar/avatar-clients.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
 import { listKnocks, dismissKnock, listLocationKnocks, dismissLocationKnock, listServers, dismissServer } from './src/village/knocks.js';
 
@@ -1077,7 +1080,19 @@ async function chatTurn(req, res, rec, priorTurn) {
     reasoningEffort: payload.reasoning_effort ?? null, signal: clientSignal,
   });
   // A non-stream completion's reply through the room gate, in place.
+  // The Familiar's face tag ([mood:…]) on a streamed reply: set the mood and
+  // tell the client, never show the tag (avatar piping). Not the send
+  // button's moodTag above, which is my human's mood for the tracker.
+  const turnSurface = voiceMode ? 'voice' : 'web';
+  const streamMood = (name) => {
+    const hit = avatarEnabled() ? resolveMood(name, moodVocabulary()) : null;
+    if (!hit) return;
+    noteReplyMood(hit.name, { surface: turnSurface });
+    if (!res.writableEnded) res.write(`data: ${JSON.stringify({ _avatarMood: { mood: hit.name, label: hit.label } })}\n\n`);
+  };
   const gateNonStreamReply = async (completion) => {
+    // The face tag comes off first, in every room.
+    takeChoiceMood(completion?.choices?.[0], { surface: turnSurface });
     if (audienceTag === 'ward-private') return;
     const msg = completion?.choices?.[0]?.message;
     if (!msg || typeof msg.content !== 'string' || !msg.content) return;
@@ -1419,8 +1434,9 @@ async function chatTurn(req, res, rec, priorTurn) {
       const decoder = new TextDecoder();
       let buffer = '', fullContent = '', fullReasoning = '', finishReason = null;
       const toolCallsAcc = {};
-      // DSML markup (a call written as text) is held back, never rendered.
-      const dsmlGuard = createDsmlStreamGuard();
+      // DSML markup (a call written as text) is held back, never rendered, and
+      // so is the face tag (avatar piping).
+      const dsmlGuard = chainStreamGuards(createDsmlStreamGuard(), createMoodStreamGuard({ onTag: streamMood }));
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -1593,7 +1609,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       // A thinking model's answer recovered from reasoning_content — emit it
       // once so the client (which only rendered delta.content) shows the reply
       // instead of an empty turn. Stripped like every outgoing LLM text.
-      if (recoveredReply) res.write(`data: ${JSON.stringify({ _recoveredReply: stripLlmTimestamps(recoveredReply) })}\n\n`);
+      if (recoveredReply) res.write(`data: ${JSON.stringify({ _recoveredReply: takeReplyMood(stripLlmTimestamps(recoveredReply), { surface: turnSurface }) })}\n\n`);
       // Round budget ran out mid-reach → the client offers a one-click "go on".
       if (forceTextRound) res.write(`data: ${JSON.stringify({ _roundCapHit: true })}\n\n`);
       // The reply still says something was done and no tool ran, even after
@@ -1764,10 +1780,21 @@ async function chatTurn(req, res, rec, priorTurn) {
   let pendingSse = '';
 
   const reader = upstream.body.getReader();
+  // Whole lines go out through the face-tag guard, so a [mood:…] tag never
+  // reaches the screen on this path either (avatar piping). Text it held at
+  // the end goes out just before [DONE].
+  const decoder = new TextDecoder();
+  const faceGuard = createMoodStreamGuard({ onTag: streamMood });
+  const flushHeld = () => {
+    const held = faceGuard.end();
+    if (held) res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: held } }] })}\n\n`);
+  };
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) {
+        if (pendingSse) res.write(pendingSse);
+        flushHeld();
         res.end();
         await rec?.finish(stripLlmTimestamps(accumulatedText));
         catchPromises(accumulatedText);
@@ -1782,26 +1809,27 @@ async function chatTurn(req, res, rec, priorTurn) {
         }
         break;
       }
-      const chunk = Buffer.from(value);
-      res.write(chunk);
-      // Extract text content from SSE delta chunks for outcome detection.
-      // Each chunk may contain multiple `data: {...}\n\n` events. We only
-      // need the assistant text, so parse each line's `choices[0].delta.content`.
-      // An event can also be split across chunks, so a trailing partial line
-      // waits for the next chunk. The promise catch reads this text too.
-      if (streamBookmarks.length > 0 || streamTasks.length > 0 || wantsReplyText) {
-        const lines = (pendingSse + chunk.toString('utf8')).split('\n');
-        pendingSse = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
+      // Each chunk may hold several `data: {...}\n\n` events, and an event can
+      // be split across chunks, so a trailing partial line waits for the next
+      // one. The assistant text is kept for outcome detection, the turn record
+      // and the promise catch.
+      const lines = (pendingSse + decoder.decode(value, { stream: true })).split('\n');
+      pendingSse = lines.pop() ?? '';
+      for (const line of lines) {
+        let forward = line;
+        if (line.startsWith('data: ')) {
           const jsonStr = line.slice(6).trim();
-          if (jsonStr === '[DONE]') continue;
-          try {
-            const evt = JSON.parse(jsonStr);
-            const delta = evt?.choices?.[0]?.delta?.content;
-            if (typeof delta === 'string') { accumulatedText += delta; rec?.setPartial(accumulatedText); }
-          } catch { /* malformed line — skip */ }
+          if (jsonStr === '[DONE]') flushHeld();
+          else {
+            try {
+              const evt = JSON.parse(jsonStr);
+              const delta = evt?.choices?.[0]?.delta?.content;
+              if (typeof delta === 'string') { accumulatedText += delta; rec?.setPartial(accumulatedText); }
+              forward = guardStreamEvent(evt, line, faceGuard);
+            } catch { /* malformed line — forwarded as it came */ }
+          }
         }
+        if (forward !== null) res.write(forward + '\n');
       }
     }
   } catch (err) {
@@ -5963,6 +5991,49 @@ app.get('/api/temporal/reminders/health', async (_req, res) => {
   catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// ── Avatar piping (docs/avatar-build-spec.md) ──────────────────────────
+// Familiar ships no face. An avatar app registers the moods it can show and
+// reads the Familiar's current one. Off with PROTO_FAMILIAR_AVATAR_DISABLED=1
+// or the Settings toggle; the face tag is stripped from replies either way.
+loadAvatarClients().catch(err => console.warn('[avatar] couldn\'t read registered avatar apps:', err?.message ?? err));
+
+const avatarOff = (res) => {
+  if (avatarEnabled()) return false;
+  res.status(404).json({ error: 'avatar apps are switched off', enabled: false });
+  return true;
+};
+
+app.get('/api/avatar/clients', (_req, res) => {
+  if (avatarOff(res)) return;
+  res.json({ clients: listClients() });
+});
+
+app.put('/api/avatar/clients/:id', async (req, res) => {
+  if (avatarOff(res)) return;
+  try {
+    const r = await registerClient(req.params.id, req.body);
+    if (!r.ok) return res.status(400).json({ error: r.error });
+    console.log(`[avatar] app "${r.client.name}" registered with ${r.client.moods.length} mood(s)`);
+    res.json({ ok: true, client: r.client, vocabulary: moodVocabulary() });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+app.delete('/api/avatar/clients/:id', async (req, res) => {
+  if (avatarOff(res)) return;
+  try { res.json(await unregisterClient(req.params.id)); }
+  catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// The mood as a face should show it now. `?client=<id>` also marks that app seen.
+app.get('/api/avatar/state', async (req, res) => {
+  if (avatarOff(res)) return;
+  try {
+    if (typeof req.query.client === 'string') await touchClient(req.query.client);
+    const mood = await getMoodState();
+    res.json({ enabled: true, vocabulary: moodVocabulary(), ...(mood ? { mood } : { mood: null }) });
+  } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 // Outbox (M11/M12 delivery surface)
 app.get('/api/outbox', async (req, res) => {
   const pendingOnly = req.query.pending !== '0' && req.query.pending !== 'false';
@@ -7697,13 +7768,15 @@ function startReachout() {
     decideReachout: decideReachoutViaLLM,
     // Ward knock → gentle banner + push. Dedup bucket so a hiccup can't
     // double-banner. If this knock finally says a flagged "tell", mark it.
-    deliverWardKnock: async ({ message, tell, about, why, source }) => {
+    deliverWardKnock: async ({ message, tell, about, why, source, mood }) => {
+      const knockMood = moodForItem(mood);
       const enq = await enqueueAndDispatch({
         kind:     'reachout',
         originId: reachoutBucketOriginId(),
         title:    'a thought from me',
         body:     message,
         ts:       new Date().toISOString(),
+        ...(knockMood ? { meta: { mood: knockMood } } : {}),
       });
       // Remember that I knocked, and what I meant by it — my human answers hours
       // later and I otherwise meet the reply with no idea I ever spoke. `source`
@@ -8039,7 +8112,10 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     }
     if (name === 'reach_out_to_ward') {
       let a = {}; try { a = argsJson ? JSON.parse(argsJson) : {}; } catch { /* ignore */ }
-      const msg = stripLlmTimestamps(String(a.message ?? '').trim());
+      // A face tag on the knock is my face while it's shown, never part of the words.
+      const tagged = takeMoodTag(stripLlmTimestamps(String(a.message ?? '').trim()));
+      const msg = tagged.text.trim();
+      const knockMood = moodForItem(tagged.mood);
       if (!msg) return 'I need something to say before I can reach out.';
       // Quiet hours gate knocking (not the whole turn). Suppressed → NOT
       // counted as acting; I'm nudged to keep it as an intention instead.
@@ -8047,6 +8123,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
       const enq = await enqueueAndDispatch({
         kind: 'reachout', originId: `noticing-${Date.now()}`,
         title: 'a thought from me', body: msg, ts: new Date().toISOString(),
+        ...(knockMood ? { meta: { mood: knockMood } } : {}),
       }).catch(() => null);
       if (enq?.id && !enq?.deduped) {
         const noticingSource = recentMessages.session

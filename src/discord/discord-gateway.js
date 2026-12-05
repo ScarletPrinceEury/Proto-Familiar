@@ -97,6 +97,7 @@ import { coreSystemSegment, postHistoryMessage } from '../../core-prompts.js';
 import { recordOutgoingPrompt } from '../sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord, isToolRecord, isAppNote } from '../../message-sanitize.mjs';
 import { createTurnRecorder } from '../sessions/turn-record.js';
+import { takeReplyMood } from '../avatar/avatar-state.js';
 import { buildTimeAnchorBlock } from '../../relative-time.js';
 import { modelSignal } from '../diagnostics/model-signal.js';
 import { readWeatherNowLine, readWeatherVagueLine } from '../weather/weather-mirror.js';
@@ -2164,6 +2165,8 @@ async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, sett
   }
 
   reply = stripLlmTimestamps(reply);
+  // A [mood:…] tag changes my face and never posts (avatar piping).
+  reply = takeReplyMood(reply, { surface: 'discord' });
   // A call written out as DSML markup never posts into a room (text-tool-calls.js).
   reply = stripDsmlToolCalls(reply);
   // Last-resort guard: a leading [pass]/[silence]/[later:…] is a control
@@ -3007,6 +3010,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   session.audienceTag = audienceTag;
   const rec = createTurnRecorder({
     envelope: { turnId, userMessage: userTurn, replyMessageId: randomUUID() },
+    meta: { surface: 'discord' },
     write: (msgs, { remove = [] } = {}) => {
       const drop = new Set(remove);
       const list = (session.messages ?? []).filter(x => !(x?.id && drop.has(x.id)));

@@ -228,6 +228,16 @@
           <div class="field-hint">A soft chime when a new message arrives while this tab is open — always for proactive ones (reminders, check-ins), and for replies only when the tab isn't focused, so an active conversation stays quiet.</div>
 
           <div class="field-row" style="margin-top:8px">
+            <label for="avatar-toggle">Let avatar apps show my Familiar's face</label>
+            <input type="checkbox" id="avatar-toggle" checked>
+          </div>
+          <div class="field-row">
+            <label for="avatar-hold-hours">A mood lasts this many hours</label>
+            <input type="number" id="avatar-hold-hours" value="4" min="0.5" max="48" step="0.5" style="width:5em">
+          </div>
+          <div class="field-hint">Familiar has no face of its own. An avatar app (a desktop buddy, say) can show one, and your Familiar picks its own mood for it as it talks. After this many hours without a new mood, the face goes back to resting. Nothing happens until an app is connected. Off means your Familiar isn't offered the choice, and no app can show its face.</div>
+
+          <div class="field-row" style="margin-top:8px">
             <label for="crisis-classifier-toggle">Let my Familiar's deeper read of my words raise concern</label>
             <input type="checkbox" id="crisis-classifier-toggle" checked>
           </div>

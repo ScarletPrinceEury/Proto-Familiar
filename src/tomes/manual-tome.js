@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 36;
+export const MANUAL_TOME_VERSION = 37;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -75,6 +75,12 @@ export function buildManualTome() {
     ['send you pictures', 'send pictures', 'send images', 'send a photo', 'screenshot', 'show you an image', 'can you see', 'vision', 'look at this'],
     `[Manual: Images] Vision is currently turned {{visionActive}}. When it's on, {{user}} can show me pictures and I actually see them. On the web chat: attach with the paperclip, paste, or drag-and-drop into the composer. On Discord: just attach the image to the message. Per-connection control lives in the Connections modal ("Can see images?" on each connection); the overall vision feature toggles in Settings. If a connection can't see images I fall back to a text description of them. Each picture's note says where it stands: what I saw, that I'm still looking, or why I couldn't get a look. The thing that describes pictures for me gets a small JPG copy (some, like z.ai's, take only JPG/PNG), and if it still doesn't come through, {{user}}'s other image-capable connections get a try (Settings: "If describing a picture fails, try my other connections"). A big picture can take a while, so sometimes I answer before I've seen it; in a Discord room I get one more turn once the look comes through. Pictures from people who aren't in my village aren't kept, but I'm told one was posted. Every look is listed in Loops & logs → Pictures. Even when I can't see pictures I can measure one (measure_image): its edges, its main colours, and a text grid of where the shape sits. Handy for tracing an outline. I can measure a picture in my folder or one that was shared with me.`,
     { comment: 'Images / vision' },
+  );
+
+  add(
+    ['your face', 'avatar', 'desktop buddy', 'your mood', 'set_mood', 'mood tag', 'what you look like'],
+    `[Manual: My face] I don't have a face of my own in this app, but an avatar app (a desktop buddy, say) can show one. When one is connected, I pick my own mood for it: I start a reply with [mood:name], or use set_mood when I'm not replying. The faces I can pick are whatever that app can show, and set_mood lists them. The tag never shows to anyone. {{user}} can switch this off in Settings → Chat ("Let avatar apps show my Familiar's face") and set "A mood lasts this many hours" before my face goes back to resting. An app connects through /api/avatar/clients and reads my mood from /api/avatar/state.`,
+    { comment: 'Avatar / my face' },
   );
 
   add(

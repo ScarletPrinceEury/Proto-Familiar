@@ -25,6 +25,8 @@
 
 import { APP_NOTE_KIND, CUT_OFF_NOTE_PREFIX } from '../../message-sanitize.mjs';
 import { appendSessionMessages, readSessionMessages } from './session-log.js';
+import { takeMoodTag } from '../avatar/mood-tag.js';
+import { noteReplyMood } from '../avatar/avatar-state.js';
 
 const TURN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 export const isValidTurnId = (id) => typeof id === 'string' && TURN_ID_RE.test(id);
@@ -183,7 +185,7 @@ export function ranToolsHere(turnId) { return _ranTools.has(turnId); }
  * files what was said there for the people who were there, even when the room
  * changed mid-conversation. My human's own room leaves no stamp.
  */
-export function createTurnRecorder({ envelope, write, meta = {}, now = () => new Date().toISOString(), log = (...a) => console.warn('[turn-record]', ...a) }) {
+export function createTurnRecorder({ envelope, write, meta = {}, now = () => new Date().toISOString(), log = (...a) => console.warn('[turn-record]', ...a), onMood = noteReplyMood }) {
   const { turnId, userMessage, replyMessageId } = envelope;
   const recorded = [];
   let begun = false, finished = false, rounds = 0, partial = '';
@@ -191,7 +193,18 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
   const done = new Promise(r => { settleDone = r; });
   _active.set(turnId, done);
 
-  const persist = async (msgs, { remove = [] } = {}) => {
+  // A [mood:…] tag never goes into the log, whatever path my words took to
+  // get here; the mood it names is set on the way (avatar piping, §2).
+  const surface = () => envelope.location?.platform ?? meta?.surface ?? null;
+  const untag = (m) => {
+    if (m?.role !== 'assistant' || typeof m.content !== 'string') return m;
+    const { text, mood } = takeMoodTag(m.content);
+    if (!mood) return m;
+    try { onMood?.(mood, { surface: surface() }); } catch { /* the face never costs the record */ }
+    return { ...m, content: text };
+  };
+  const persist = async (msgsIn, { remove = [] } = {}) => {
+    const msgs = msgsIn.map(untag);
     for (const m of msgs) {
       const i = recorded.findIndex(x => x.id === m.id);
       if (i >= 0) recorded[i] = m; else recorded.push(m);
