@@ -124,7 +124,9 @@ const API_BASE = 'https://discord.com/api/v10';
 export const GATEWAY_INTENTS = (1 << 0) | (1 << 7) | (1 << 9) | (1 << 12) | (1 << 15);
 
 const DISCORD_REPLY_LIMIT   = 1900;       // hard API limit 2000; headroom
-const HISTORY_LIMIT         = 30;         // messages of session history per turn
+// Shared rooms only: messages of session history per turn. My human's own
+// room has no cap (ward decision 2026-12-05), same as the web chat.
+const HISTORY_LIMIT         = 30;
 const INPUT_CHAR_CAP        = 4000;       // per inbound message
 const SUPERVISOR_TICK_MS    = 30_000;
 const MAX_BACKOFF_MS        = 60_000;
@@ -192,7 +194,8 @@ function formatMsgTime(isoString) {
 }
 
 // The user/assistant history a Discord turn feeds the model: tool scaffolding
-// collapsed (collapseToolTurns), capped at HISTORY_LIMIT, each line timestamp-
+// collapsed (collapseToolTurns), the whole session in my human's own room and
+// the last HISTORY_LIMIT lines in a shared one, each line timestamp-
 // stamped and carrying its speaker + any media attachments. The live turn and
 // the [later:…] revisit path built this identically — one builder now.
 export function buildHistoryForPrompt(session, registry = null) {
@@ -203,10 +206,13 @@ export function buildHistoryForPrompt(session, registry = null) {
   const wardRoom = (session.audienceTag ?? 'ward-private') === 'ward-private';
   const kept = collapseToolTurns(withoutBlockedLines(session.messages ?? [], registry), { records: true, recordResults: wardRoom })
     .filter(m => m.role === 'user' || m.role === 'assistant' || isToolRecord(m) || isAppNote(m));
-  // The limit counts conversation lines; records and notes ride with the lines
-  // they follow, so turns that used tools don't shrink the window.
+  // My human's own room: the whole session, like the web chat (ward decision
+  // 2026-12-05; the 30-line cap was never signed off and cut into most long DM
+  // days). A session still starts fresh after 6 h of quiet. In a shared room the
+  // limit counts conversation lines; records and notes ride with the lines they
+  // follow, so turns that used tools don't shrink the window.
   let start = 0;
-  for (let i = kept.length - 1, seen = 0; i >= 0; i--) {
+  for (let i = kept.length - 1, seen = 0; !wardRoom && i >= 0; i--) {
     if (kept[i].role === 'system') continue;
     if (++seen === HISTORY_LIMIT) { start = i; break; }
   }
