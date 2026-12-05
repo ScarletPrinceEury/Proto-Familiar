@@ -127,6 +127,8 @@ export const TOOL_MODULES = {
   // vision (vision build spec §6.5/§10) — looking again at an image + tying it
   // to a graph node. Surfaced whenever an image stand-in is in context.
   view_image: 'media', link_image_to_node: 'media', unlink_image_from_node: 'media',
+  // measuring a picture's shape as text (image-raster.js) — not tied to seeing.
+  measure_image: 'media',
 
   // browser (browser build spec §4) — the Familiar's own hands on the web, and
   // since 0.14.65 how it reads pages when browsing is on (composeActiveTools
@@ -156,7 +158,7 @@ export const MODULE_INDEX =
   'files (list/read my own folder, search back through my past sessions), ' +
   'maintenance (id tidy-up, register/list/retire my identity canary stamps), ' +
   'stewardship (set the day-start time I open my human\'s day on), ' +
-  'media (look again at an image shared earlier, tie an image to someone/something in my graph), ' +
+  'media (look again at an image shared earlier, measure a picture\'s shape as a text grid, tie an image to someone/something in my graph), ' +
   'trackers (my human\'s private ledgers: mood, sleep, the pantry, laundry, upkeep gauges — list/create/log/read/adjust, and taking used-up stuff off a list), ' +
   'browser (open a web page in my own browser to read it or use it — click, fill, scroll, follow a flow)';
 
@@ -259,7 +261,8 @@ const TRIGGERS = {
     // Surfaced by look-again / recognition language, OR whenever an image
     // stand-in is in context (the `[image <id>: …]` marker) — that's exactly
     // when view_image / link_image_to_node become reachable and useful.
-    text: /\b(look again|see (it|that|the (photo|picture|image))|which (photo|picture|image)|the (photo|picture|image) (of|I sent|you sent)|recognise|recognize|is (that|this) (the same|my)|tag (the|this) (photo|picture|image)|whose (photo|picture))\b/i,
+    // Shape-measuring words and picture file names surface measure_image.
+    text: /\b(look again|see (it|that|the (photo|picture|image))|which (photo|picture|image)|the (photo|picture|image) (of|I sent|you sent)|recognise|recognize|is (that|this) (the same|my)|tag (the|this) (photo|picture|image)|whose (photo|picture)|silhouette|measure (the |this |that |an? )?(image|picture|png|shape|outline|glyph|logo|icon)|trace (the |this |that |its )?(outline|shape|image|picture|glyph|logo)|ascii (art|raster|grid)|[\w-]+\.(png|jpe?g|webp|gif|svg))\b/i,
     blocks: ['[image '],
   },
 };

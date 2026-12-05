@@ -103,21 +103,32 @@ export async function listOwnFiles(relDir = '.', { root = REPO_ROOT } = {}) {
  * Read a repo-relative text file (size-capped, text-only).
  * @returns {Promise<{ok:true, path, content, truncated}|{ok:false,error}>}
  */
-export async function readOwnFile(relPath, { root = REPO_ROOT, maxBytes = MAX_READ_BYTES } = {}) {
+// The fence every read goes through: inside root, not denied, an existing file.
+async function resolveReadable(relPath, root) {
   const abs = safeResolve(root, relPath);
   if (abs == null) return { ok: false, error: 'that path is outside my own folder' };
   const rel = relFromRoot(root, abs);
   if (rel === '.' || denied(rel)) return { ok: false, error: 'that file is off-limits (secrets or build noise) or not a file' };
-
-  let buf;
-  let fullSize = 0;
   try {
     const st = await fs.stat(abs);
     if (st.isDirectory()) return { ok: false, error: 'that is a folder — use list_files' };
-    fullSize = st.size;
+    return { ok: true, abs, rel, size: st.size };
+  } catch (err) {
+    if (err.code === 'ENOENT') return { ok: false, error: 'no such file' };
+    return { ok: false, error: err.message };
+  }
+}
+
+export async function readOwnFile(relPath, { root = REPO_ROOT, maxBytes = MAX_READ_BYTES } = {}) {
+  const f = await resolveReadable(relPath, root);
+  if (!f.ok) return f;
+  const { abs, rel, size: fullSize } = f;
+
+  let buf;
+  try {
     const fh = await fs.open(abs, 'r');
     try {
-      const len = Math.min(st.size, maxBytes);
+      const len = Math.min(fullSize, maxBytes);
       buf = Buffer.alloc(len);
       await fh.read(buf, 0, len, 0);
     } finally { await fh.close(); }
@@ -129,11 +140,30 @@ export async function readOwnFile(relPath, { root = REPO_ROOT, maxBytes = MAX_RE
   // Binary guard: a NUL byte in the sampled head means "not text".
   if (buf.includes(0)) return { ok: false, error: 'that looks like a binary file — I only read text' };
 
-  // truncated = we didn't read the whole file. The stat above already gave the
+  // truncated = we didn't read the whole file. The fence's stat already gave the
   // full size (it governed the read cap), so reuse it — no second syscall.
   const truncated = fullSize > buf.length;
 
   return { ok: true, path: rel, content: buf.toString('utf8'), truncated };
+}
+
+/**
+ * Read a whole binary file from my folder — for tools that decode it in code
+ * (measure_image), never for dumping bytes into my context. Same fence as
+ * readOwnFile; a file over maxBytes is refused rather than cut short.
+ * @returns {Promise<{ok:true, path, buffer}|{ok:false, error}>}
+ */
+export async function readOwnFileBytes(relPath, { root = REPO_ROOT, maxBytes } = {}) {
+  const f = await resolveReadable(relPath, root);
+  if (!f.ok) return f;
+  if (Number.isFinite(maxBytes) && f.size > maxBytes) {
+    return { ok: false, error: `it's ${(f.size / 1048576).toFixed(1)} MB, and I only open files up to ${Math.round(maxBytes / 1048576)} MB` };
+  }
+  try {
+    return { ok: true, path: f.rel, buffer: await fs.readFile(f.abs) };
+  } catch (err) {
+    return { ok: false, error: err.code === 'ENOENT' ? 'no such file' : err.message };
+  }
 }
 
 // ── Searching my own session logs ─────────────────────────────────────

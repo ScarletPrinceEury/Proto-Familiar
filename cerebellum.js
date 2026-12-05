@@ -41,7 +41,7 @@ import { writeSettings } from './settings-write.js';
 
 import { resolveProviderUrl, connectionReady } from './providers.js';
 import { callProviderChat, familiarDeliberationMessages, reasoningOf, assistantToolTurn } from './llm-call.js';
-import { listOwnFiles, readOwnFile, searchSessions, isSessionLogPath, readSessionLog } from './own-files.js';
+import { listOwnFiles, readOwnFile, readOwnFileBytes, searchSessions, isSessionLogPath, readSessionLog } from './own-files.js';
 import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from './src/gcal/gcal-attribution.js';
 import { computeAvailability, formatAvailabilityLines } from './src/schedule/schedule-availability.js';
 import { isSensitiveNode } from './src/safety/spine-states.js';
@@ -80,7 +80,8 @@ import { identityBudgetNote, identityBudgetTokens } from './src/memory/identity-
 import { CHECK_TAIL, formatIdentityRead, identityFileMissing, identityRefusal, appendedText, removeRefusal } from './src/memory/identity-results.js';
 import { audienceTagFor, deriveNodeAudience } from './src/village/audience.js';
 import { disclosableVillagerFields } from './src/village/village-card.js';
-import { getAssetMeta, addAssetLink, removeAssetLink, drainPendingImages } from './src/vision/media.js';
+import { getAssetMeta, getAsset, addAssetLink, removeAssetLink, drainPendingImages } from './src/vision/media.js';
+import { measureImage, MEASURABLE_IMAGE_RE, MEASURE_MAX_BYTES } from './src/vision/image-raster.js';
 import { GRAPH_ENTITY_TYPES_STR, GRAPH_NODE_RUBRIC, GRAPH_EDGE_RUBRIC } from './src/memory/graph-vocab.js';
 import { searchWeb, lookUp } from './src/search/websearch.js';
 import { excerpt } from './src/util/excerpt.js';
@@ -2654,6 +2655,35 @@ export const BUILTIN_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'measure_image',
+      description: "I use this when I need a picture's shape in numbers, not words, like when I'm tracing an outline. Works even if I can't see pictures. I give it a picture in my folder (a path from list_files, like public/icon.png) or an image id from an `[image <id>: …]` stand-in. I get back how big it is, where the shape's edges and middle are, and a text grid of where the shape sits, with numbered rows and columns.",
+      parameters: {
+        type: 'object',
+        properties: {
+          path:    { type: 'string', description: 'A picture in my folder, from list_files (e.g. "public/icon.png"). .png, .jpg, .webp, .gif or .svg. Either this or id.' },
+          id:      { type: 'string', description: 'An image id from an `[image <id>: …]` stand-in. Either this or path.' },
+          columns: { type: 'number', description: 'Optional. How wide the grid is, 16–120 columns (64 if I leave it out). More columns, smaller cells, longer answer.' },
+          shape:   { type: 'string', description: 'Optional. What counts as the shape: "auto" (the whole thing against see-through or the background, the default), "dark", "light", or a colour like "#e81ce8" to get just the bits in that colour. Every answer lists the main colours, so I can pick one.' },
+          runs:    { type: 'boolean', description: 'Optional. true adds, for every row, which columns the shape fills (like "row 12: 18–30, 34–40"). Handy for fitting an outline.' },
+          crop: {
+            type: 'object',
+            description: "Optional. Just measure this bit of the picture, in the picture's own pixels (e.g. around edges an earlier measure gave me). The numbers I get back stay in the whole picture's pixels.",
+            properties: {
+              x:      { type: 'number' },
+              y:      { type: 'number' },
+              width:  { type: 'number' },
+              height: { type: 'number' },
+            },
+            required: ['x', 'y', 'width', 'height'],
+          },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'link_image_to_node',
       description: "I use this to tie an image to someone or something in my knowledge graph — a photo of Milkyway to the Milkyway node, a picture of the garden to the garden node — so I build continuity across everything I've seen of a person, pet, place, or thing. Next time {{user}} shows me that grey tabby, I know it's Milkyway. The image id comes from an `[image <id>: …]` stand-in; the node id comes from the graph legend or a graph search (I look it up first if I don't already have it). I lean toward tagging what I recognise — a wrong tag is easy to remove.",
       parameters: {
@@ -4022,6 +4052,43 @@ export const TOOL_EXECUTORS = {
     ctx._pendingImages = Array.isArray(ctx._pendingImages) ? ctx._pendingImages : [];
     ctx._pendingImages.push({ id: meta.id });
     return okResult(`Looking at ${meta.slugs?.[0] ?? meta.id} now.`);
+  },
+
+  // Measuring a picture's shape in code (image-raster.js). Read-only and not
+  // tied to the connection seeing pictures: a blind connection needs it most.
+  measure_image: async ({ path: relPath, id, columns, runs, crop, shape } = {}, ctx = {}) => {
+    const p = typeof relPath === 'string' ? relPath.trim() : '';
+    const key = typeof id === 'string' ? id.trim() : '';
+    if (!p && !key) return "I need a picture to measure: a path in my folder (from list_files) or an image id from an `[image <id>: …]` stand-in.";
+    let buffer, label;
+    if (key) {
+      const meta = await getAssetMeta(key);
+      if (!meta) return `I don't have an image with id ${key} — it may have been removed.`;
+      // Same audience gate as view_image: on a gated turn a picture the room
+      // can't see is not mine to measure either.
+      const audiences = discordReadAudiences(ctx);
+      if (audiences !== undefined && !audiences.includes(meta.audienceTag)) {
+        return "That image isn't mine to look at on this turn.";
+      }
+      if (meta.kind && meta.kind !== 'image') return `${key} is a ${meta.kind} file, not a picture.`;
+      const a = await getAsset(key);
+      if (!a.buffer) return `I couldn't open image ${key}: ${a.error}.`;
+      buffer = a.buffer;
+      label = meta.slugs?.[0] ?? meta.id;
+    } else {
+      // Same rule as read_file: my folder holds my human's and my history.
+      if (ctx.wardPrivate === false) {
+        return 'Someone else is here, so I won\'t open my own files right now. I can measure it once it\'s just us.';
+      }
+      if (!MEASURABLE_IMAGE_RE.test(p)) return `${p} doesn't look like a picture. I can measure .png, .jpg, .webp, .gif and .svg files.`;
+      const r = await readOwnFileBytes(p, { maxBytes: MEASURE_MAX_BYTES });
+      if (!r.ok) return `I couldn't open that: ${r.error}.`;
+      buffer = r.buffer;
+      label = r.path;
+    }
+    const out = await measureImage(buffer, { columns, runs: runs === true, crop, shape });
+    if (!out.ok) return `I couldn't measure ${label}: ${out.error}.`;
+    return `${label}\n${out.text}`;
   },
 
   link_image_to_node: async ({ image_id, node_id, label } = {}, ctx = {}) => {
