@@ -3,8 +3,9 @@
  *
  * What the Familiar is doing, as plain facts for a face: its mood (its own
  * choice, avatar-state.js), whether a turn with my human is running, whether
- * it's my human's quiet hours with nothing going on, and new messages for my
- * human. Code reports these; nothing here decides anything for the Familiar.
+ * it's my human's quiet hours with nothing going on, new messages for my
+ * human, and each reply to my human as it lands. Code reports these; nothing
+ * here decides anything for the Familiar.
  *
  * Only turns facing my human count as busy: a Discord turn in a villager DM or
  * a group room shows nothing, so an app on my human's desk never says when
@@ -61,6 +62,20 @@ export function noteTurnActivity(type, info = {}) {
     if (type === 'busy') markTurnBusy(info);
     else if (type === 'idle') markTurnIdle(info);
   } catch (err) { console.warn('[avatar] couldn\'t note turn activity:', err?.message ?? err); }
+}
+
+/**
+ * What I just said to my human, so a face on their desk can say it too. Only a
+ * reply to my human themselves: never a Discord room someone else is in, and
+ * never a reply to someone else typing (a listed speaker in the web chat, the
+ * Claude Code bridge). Never throws.
+ */
+export function noteReply({ text, surface = null, audienceTag = null, speaker = null, turnId = null, now = Date.now() } = {}) {
+  try {
+    const said = typeof text === 'string' ? text.trim() : '';
+    if (!said || speaker || !isWardFacing({ surface, audienceTag })) return;
+    _feed.emit('event', 'reply', { turnId, text: said, surface, at: iso(now) });
+  } catch (err) { console.warn('[avatar] couldn\'t note a reply:', err?.message ?? err); }
 }
 
 export function currentBusy() {

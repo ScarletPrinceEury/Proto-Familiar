@@ -27,7 +27,7 @@ import { APP_NOTE_KIND, CUT_OFF_NOTE_PREFIX } from '../../message-sanitize.mjs';
 import { appendSessionMessages, readSessionMessages } from './session-log.js';
 import { takeMoodTag } from '../avatar/mood-tag.js';
 import { noteReplyMood } from '../avatar/avatar-state.js';
-import { noteTurnActivity } from '../avatar/avatar-feed.js';
+import { noteTurnActivity, noteReply } from '../avatar/avatar-feed.js';
 
 const TURN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 export const isValidTurnId = (id) => typeof id === 'string' && TURN_ID_RE.test(id);
@@ -186,7 +186,7 @@ export function ranToolsHere(turnId) { return _ranTools.has(turnId); }
  * files what was said there for the people who were there, even when the room
  * changed mid-conversation. My human's own room leaves no stamp.
  */
-export function createTurnRecorder({ envelope, write, meta = {}, now = () => new Date().toISOString(), log = (...a) => console.warn('[turn-record]', ...a), onMood = noteReplyMood, onActivity = noteTurnActivity }) {
+export function createTurnRecorder({ envelope, write, meta = {}, now = () => new Date().toISOString(), log = (...a) => console.warn('[turn-record]', ...a), onMood = noteReplyMood, onActivity = noteTurnActivity, onReply = noteReply }) {
   const { turnId, userMessage, replyMessageId } = envelope;
   const recorded = [];
   let begun = false, finished = false, rounds = 0, partial = '';
@@ -251,7 +251,11 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
       finished = true;
       const content = typeof text === 'string' ? text : '';
       if (content.trim()) {
-        await persist([replyMessage({ id: replyMessageId, turnId, content, timestamp: now() })], { remove: [cutOffNoteId(turnId)] });
+        const [stored] = await persist([replyMessage({ id: replyMessageId, turnId, content, timestamp: now() })], { remove: [cutOffNoteId(turnId)] });
+        // …and the same words, mood tag gone, for a face on my human's desk.
+        try {
+          onReply?.({ text: stored?.content, turnId, surface: surface(), audienceTag: meta?.audienceTag ?? null, speaker: userMessage?.speaker ?? null });
+        } catch { /* the face never costs the record */ }
       }
       activity('idle');
     },

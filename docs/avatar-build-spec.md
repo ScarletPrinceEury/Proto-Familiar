@@ -99,6 +99,7 @@ Two ways in (ward's choice: both):
 | `idle` | `{ at }` | that turn's reply or cut-off landed |
 | `sleepy` | `{ sleepy: true\|false }` | ward-local quiet hours (`warmthQuietHoursStart/End`, `wardTimeZone`) with no turn in the last 30 min |
 | `outbox` | `{ id, kind, title, body, mood?, ts }` | a new pending outbox item |
+| `reply` | `{ turnId, text, surface, at }` | a reply to my human landed (0.14.137): the turn recorder's `finish`, or `deliverReply` in the ward's Discord DM. Mood tag already gone. Never for a room someone else is in, and never for a reply to someone else typing (a listed web speaker, the Claude Code bridge). Already in the chat, so nothing to mark seen. |
 | `ping` | `{}` | every 25 s |
 
 - Connecting also marks the client seen (`?client=<id>`).
@@ -133,6 +134,7 @@ conversation, and a triage item still settles only when my human replies. The re
 | tag sets the mood | yes | yes | yes | yes | yes | reach-out → `item.mood` |
 | `set_mood` composed | yes | yes | yes | no | yes | noticing only |
 | `busy`/`idle` | turn recorder | — | turn recorder | no (not ward-facing) | turn recorder | no |
+| `reply` | turn recorder `finish` | — (the reply lands once, at the end) | `deliverReply` | no (not ward-facing) | turn recorder `finish` | no (their messages already arrive as `outbox`) |
 
 ## 7. Tests
 
@@ -179,6 +181,7 @@ conversation, and a triage item still settles only when my human replies. The re
    - both pipeline tests.
 2. **The live feed.**
    - `/api/avatar/events` with `busy`/`idle` from the turn recorder, plus `sleepy` and `outbox`;
+   - `reply` (0.14.137): each reply to my human, so a desk app can say it in a bubble;
    - `POST /api/outbox/:id/seen`;
    - the feed pipeline test.
 
