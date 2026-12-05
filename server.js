@@ -68,6 +68,7 @@ import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
 import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
 import { pendingTellsFrom, nextContactQueueFrom } from './src/schedule/next-contact.js';
+import { matchInterestLabel, closestPulls, planOfferFor, planIntentionFrom } from './src/pondering/interest-plans.js';
 import { consolidatePonderings, consolidateYearlyPonderings, restorePonderingConsolidation } from './src/pondering/pondering-consolidate.js';
 import { createHolisticBackup, extractBackup, layDownFileStores } from './src/backup/holistic-backup.js';
 import { startPonderingLoop, stopPonderingLoop, isRunning as ponderingRunning, clampChance } from './src/pondering/pondering-loop.js';
@@ -6855,7 +6856,7 @@ function startAutonomousPondering() {
     // the topic it was drawn from instead of always sampling by weight.
     getRelated: (id) => relatedInterests(id),
     threadChance: () => clampChance(readSettingsSync().ponderThreadChance),   // Settings → "Wander chance"
-    runPonder: async (topic /* string OR { mode:'reflection', ... } */, _picked = null, opts = {}) => {
+    runPonder: async (topic /* string OR { mode:'reflection', ... } */, picked = null, opts = {}) => {
       const s    = readSettingsSync();
       const conn = connectionForFeature(s, 'pondering');
       if (!conn?.apiKey) throw new Error('no connection configured for pondering');
@@ -6889,11 +6890,19 @@ function startAutonomousPondering() {
       // memory search that degrades to an ungrounded ponder if recall is down.
       // Reflection mode is already grounded (windowMemories), so it's skipped.
       let grounding = null;
+      // D2 step 4: my live interests (so a pull I name again lands on the same
+      // thread) and whether this one has earned a plan of its own.
+      let liveInterests = [];
+      let planOffer = null;
       if (typeof topic === 'string' && topic.trim()) {
-        const [memR, pondR] = await Promise.allSettled([
+        const [memR, pondR, intR, heldR] = await Promise.allSettled([
           searchMemory({ query: topic, maxResults: 5 }),
           getRecentPonderings({ limit: 40, sinceDays: 21 }),
+          listInterests({ limit: 200 }),
+          listIntentions({ limit: 200 }),
         ]);
+        liveInterests = intR.status === 'fulfilled' && Array.isArray(intR.value?.live) ? intR.value.live : [];
+        planOffer = planOfferFor(picked, heldR.status === 'fulfilled' ? heldR.value?.intentions : null);
         const memories = memR.status === 'fulfilled'
           ? (memR.value?.results ?? []).map(r => ({ date: r.date, excerpt: r.excerpt })).filter(m => (m.excerpt ?? '').trim())
           : [];
@@ -6912,7 +6921,11 @@ function startAutonomousPondering() {
                 excerpt: String(p.content ?? p.title ?? '').trim().slice(0, 280),
               }))
           : [];
-        grounding = { memories, recent, threadFrom: opts?.threadFrom ?? null };
+        grounding = {
+          memories, recent, threadFrom: opts?.threadFrom ?? null,
+          knownPulls: closestPulls(topic, liveInterests),
+          ...(planOffer ? { planOffer } : {}),
+        };
 
         // Creation path #2: give the ponder a roster of Village people it may
         // form a tell for — only those whose circle grants proactiveContext, and
@@ -6944,9 +6957,24 @@ function startAutonomousPondering() {
       // delta: a passing pull decays away unless later ponders keep landing on it.
       if (result?.mode === 'pondering') {
         for (const label of (result.drawn_to ?? [])) {
-          recordInterest({ topic: label, delta: 1.0, source: 'pondering', relatedTo: typeof topic === 'string' ? topic : null })
-            .then(ok => console.log(`[pondering] drawn to "${label}" → ${ok ? 'recorded' : 'not recorded'}`))
+          // A rewording of a thread I already follow lands on that thread, so
+          // its weight builds instead of starting a new one-off (D2 step 4).
+          const same = matchInterestLabel(label, liveInterests);
+          const name = same ?? label;
+          recordInterest({ topic: name, delta: 1.0, source: 'pondering', relatedTo: typeof topic === 'string' ? topic : null })
+            .then(ok => console.log(`[pondering] drawn to "${label}"${same && same !== label ? ` (same thread as "${same}")` : ''} → ${ok ? 'recorded' : 'not recorded'}`))
             .catch(err => console.error('[pondering] drawn_to record failed:', err?.message ?? err));
+        }
+        // A plan for a thread that keeps coming back (D2 step 4): only when this
+        // ponder was offered one, the first plan only, linked to the interest
+        // by its id in code.
+        if (planOffer) {
+          const plan = planIntentionFrom((result.intentions ?? [])[0], planOffer);
+          if (plan) {
+            setIntention(plan)
+              .then(r => console.log(`[pondering] plan for "${planOffer.label}" → ${r?.ok !== false ? `kept (${r?.id ?? '?'})` : `not kept: ${r?.error ?? 'unknown'}`}`))
+              .catch(err => console.error('[pondering] plan intention failed:', err?.message ?? err));
+          }
         }
         // Creation path #2: a tell the Familiar formed for a Village person this
         // ponder goes to THAT person's tell store, not my human's surface.

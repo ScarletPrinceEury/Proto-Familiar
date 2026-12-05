@@ -114,6 +114,19 @@ export function buildGroundingBlock(grounding) {
     parts.push(`Where I got to last time I thought about this:\n${lines}\nSo I pick up from there — go further, or somewhere new — instead of starting over. And if I keep landing on wanting my human's take, I just ask them next time we talk, once. I don't keep sending them the same question.`);
   }
 
+  // D2 step 4: my own threads that sound close to this, so a pull I name again
+  // lands on the same thread and builds up (code also matches close rewordings).
+  const pulls = Array.isArray(grounding.knownPulls) ? grounding.knownPulls.filter(l => typeof l === 'string' && l.trim()) : [];
+  if (pulls.length) {
+    parts.push(`Threads of my own I'm already following that sound close to this:\n${pulls.map(l => `  - ${l.trim()}`).join('\n')}\nIf what pulls at me is really one of these, I put its name in drawn_to exactly as it's written here, so it builds up instead of starting over.`);
+  }
+
+  // D2 step 4: this thread keeps coming back and nothing I've planned links to
+  // it yet, so I get to make it a plan of my own (code links it to the thread).
+  if (grounding.planOffer?.label) {
+    parts.push(`This one keeps coming back to me. If there's something I'd like to actually do about it — make something, try something, look into it, ask someone — I write it in "intentions" as a plan for myself. It stays linked to this thread.`);
+  }
+
   // People from the Village I can carry a thought toward — the roster is
   // already gated to those whose circle grants proactiveContext, so anyone here
   // is fair game for a tell. Their id rides along because that's how I name the
@@ -174,10 +187,11 @@ I return ONLY valid JSON with this exact shape (no markdown fences, no commentar
       "topic": "(tell only, optional) a private topic like mental-health or family, if this touches one"
     }
   ],
-  "drawn_to": ["a new thread I want to keep thinking about"]
+  "drawn_to": ["a new thread I want to keep thinking about"]${grounding?.planOffer?.label ? `,
+  "intentions": [{ "what": "what I mean to do, first person", "why": "what I'm reaching for" }]` : ''}
 }
 
-wants_to_save and drawn_to are both OPTIONAL — I omit them or leave them [] when nothing genuine came up. Each intent carries its kind and a short summary so future-me knows what to file and where, or what I wanted to bring up.`;
+${grounding?.planOffer?.label ? 'wants_to_save, drawn_to and intentions are all OPTIONAL' : 'wants_to_save and drawn_to are both OPTIONAL'} — I omit them or leave them [] when nothing genuine came up. Each intent carries its kind and a short summary so future-me knows what to file and where, or what I wanted to bring up.`;
 }
 
 function buildReflectionPrompt({ outcomes, existingNotes, consequenceEdges, cooccurrences, recentMissedNeeds, windowMemories, windowSeries, routineReviewSection = '' }) {
@@ -646,6 +660,11 @@ export async function ponderOnce({
     // person's own tell store. Empty on the common (ward-only) ponder.
     villager_tells:          villagerTells,
     drawn_to:                parsed.drawn_to ?? [],
+    // Commitments this ponder wrote (parsed, ≤3). The server stores a
+    // reflection's, and a plan an own-interest ponder was offered (D2 step 4).
+    // Missing from this return since the routing was added (0.8.65), so no
+    // reflection commitment was ever stored; fixed 0.14.132.
+    intentions:              parsed.intentions ?? [],
   };
 }
 
