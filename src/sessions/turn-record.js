@@ -25,8 +25,7 @@
 
 import { APP_NOTE_KIND, CUT_OFF_NOTE_PREFIX } from '../../message-sanitize.mjs';
 import { appendSessionMessages, readSessionMessages } from './session-log.js';
-import { takeMoodTag } from '../avatar/mood-tag.js';
-import { noteReplyMood } from '../avatar/avatar-state.js';
+import { noteReplyMood, splitReplyMood } from '../avatar/avatar-state.js';
 import { noteTurnActivity, noteReply } from '../avatar/avatar-feed.js';
 
 const TURN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
@@ -199,7 +198,7 @@ export function createTurnRecorder({ envelope, write, meta = {}, now = () => new
   const surface = () => envelope.location?.platform ?? meta?.surface ?? null;
   const untag = (m) => {
     if (m?.role !== 'assistant' || typeof m.content !== 'string') return m;
-    const { text, mood } = takeMoodTag(m.content);
+    const { text, mood } = splitReplyMood(m.content);
     if (!mood) return m;
     try { onMood?.(mood, { surface: surface() }); } catch { /* the face never costs the record */ }
     return { ...m, content: text };

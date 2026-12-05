@@ -221,8 +221,8 @@ import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
-import { takeMoodTag, createMoodStreamGuard, chainStreamGuards } from './src/avatar/mood-tag.js';
-import { avatarEnabled, noteReplyMood, takeReplyMood, takeChoiceMood, moodForItem } from './src/avatar/avatar-state.js';
+import { takeMoodTag, createMoodStreamGuard, createMoodShorthandGuard, chainStreamGuards } from './src/avatar/mood-tag.js';
+import { avatarEnabled, noteReplyMood, takeReplyMood, takeChoiceMood, moodForItem, knownMoodWords } from './src/avatar/avatar-state.js';
 import { loadAvatarClients, registerClient, unregisterClient, listClients, touchClient, markConnected, moodVocabulary, resolveMood } from './src/avatar/avatar-clients.js';
 import { feedSnapshot, subscribeFeed, PING_MS as AVATAR_PING_MS } from './src/avatar/avatar-feed.js';
 import { quietConfigFromSettings, isQuietNow } from './src/schedule/active-hours.js';
@@ -1446,7 +1446,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       const toolCallsAcc = {};
       // DSML markup (a call written as text) is held back, never rendered, and
       // so is the face tag (avatar piping).
-      const dsmlGuard = chainStreamGuards(createDsmlStreamGuard(), createMoodStreamGuard({ onTag: streamMood }));
+      const dsmlGuard = chainStreamGuards(createDsmlStreamGuard(), createMoodStreamGuard({ onTag: streamMood }), createMoodShorthandGuard({ known: knownMoodWords(), onTag: streamMood }));
       try {
         while (true) {
           const { done, value } = await reader.read();
@@ -1796,7 +1796,7 @@ async function chatTurn(req, res, rec, priorTurn) {
   // reaches the screen on this path either (avatar piping). Text it held at
   // the end goes out just before [DONE].
   const decoder = new TextDecoder();
-  const faceGuard = createMoodStreamGuard({ onTag: streamMood });
+  const faceGuard = chainStreamGuards(createMoodStreamGuard({ onTag: streamMood }), createMoodShorthandGuard({ known: knownMoodWords(), onTag: streamMood }));
   const flushHeld = () => {
     const held = faceGuard.end();
     if (held) res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: held } }] })}\n\n`);

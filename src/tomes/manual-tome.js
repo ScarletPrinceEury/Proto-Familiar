@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 41;
+export const MANUAL_TOME_VERSION = 42;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -79,7 +79,7 @@ export function buildManualTome() {
 
   add(
     ['your face', 'avatar', 'desktop buddy', 'your mood', 'set_mood', 'mood tag', 'what you look like'],
-    `[Manual: My face] I don't have a face of my own in this app, but an avatar app (a desktop buddy, say) can show one. When one is connected, I pick my own mood for it: I start a reply with [mood:name], or use set_mood when I'm not replying. The faces I can pick are whatever that app can show, and set_mood lists them. The tag never shows to anyone. {{user}} can switch this off in Settings → Chat ("Let avatar apps show my Familiar's face") and set "A mood lasts this many hours" before my face goes back to resting. An app connects through /api/avatar/clients and follows /api/avatar/events: my mood, when I'm working on a reply to {{user}}, what I just said to them, when it's their quiet hours, and new messages for them, so a desk app can say my replies in a speech bubble and show a message even with the chat closed. It never marks a message as read; that still happens in the chat.`,
+    `[Manual: My face] I don't have a face of my own in this app, but an avatar app (a desktop buddy, say) can show one. When one is connected, I pick my own mood for it: I start a reply with [mood:name] or just [name] (one face per reply; with several, the last one wins), or use set_mood when I'm not replying. The faces I can pick are whatever that app can show, and set_mood lists them. The tag never shows to anyone. {{user}} can switch this off in Settings → Chat ("Let avatar apps show my Familiar's face") and set "A mood lasts this many hours" before my face goes back to resting. An app connects through /api/avatar/clients and follows /api/avatar/events: my mood, when I'm working on a reply to {{user}}, what I just said to them, when it's their quiet hours, and new messages for them, so a desk app can say my replies in a speech bubble and show a message even with the chat closed. It never marks a message as read; that still happens in the chat.`,
     { comment: 'Avatar / my face' },
   );
 
