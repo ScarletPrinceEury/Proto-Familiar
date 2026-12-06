@@ -228,11 +228,28 @@ Familiar itself review its own old ward-private facts and decide, per fact and w
 rather than a mechanical bulk re-tag, which should be pulled under the content-gating rules and
 which stay strictly private [@content-regate]. It is deliberately conservative: a fact the
 Familiar is unsure about stays private (the parser fails closed to "keep"), every fact it does
-open is written to a disclosure notice the ward reads, and any opened fact can be reverted to
+open is recorded as a disclosure notice, and any opened fact can be reverted to
 private per-fact [@content-regate]. Candidates are code-selected — ward-private, ward-self facts
 only, never a third-party fact — and one batched LLM judgment covers a whole tick, reusing the
 existing `updateMemoryById` wrapper as the only mutation surface [@content-regate]. The loop stays
 dormant until the ward enables "Review my private notes for content-sharing" in Settings.
+
+**The notice the Familiar reads was rewritten from a full list to one line (0.14.138).** The
+original `[DISCLOSURE NOTICE]` listed every fact the loop had ever opened on every single ward
+turn — about 87 entries and 21,000 characters at the time it was measured, the single largest
+"owed" block in the prompt [@content-regate]. `formatDisclosureLine` replaced it with one line:
+a count of everything opened, how many of those are on sensitive topics, where the ward reviews
+the list (Knowledge → Opened for sharing in the web UI), and — only when something is new since
+the Familiar's last live turn with the ward — up to three named items plus a tally of the rest
+[@content-regate]. The full list moved behind a dedicated tool, `list_opened_facts`, which the
+Familiar calls when it needs the actual items rather than having them pushed into every turn
+unconditionally; `acknowledge_disclosure` (told the ward, or judged no mention needed) and
+`keep_memory_private` (revert a specific id back to ward-private) both read their ids from either
+that tool's output or the notice line's own fresh-items list [@content-regate]. This is the same
+general move as the cache-stable-prompts work elsewhere in the codebase (see
+[Prompt-cache-aware context ordering](../decisions/prompt-cache-aware-context-ordering)): a
+block that grows without bound and rides every turn regardless of whether anything changed is
+replaced by a short per-turn summary plus an on-demand tool for the full detail.
 
 ## Invariants
 
@@ -290,3 +307,6 @@ not an architectural filter [@build-spec].
 - [Tomes and keyword lore](tomes-and-lore) — a fourth caller, added 0.14.89–0.14.92: `room-lore.js`
   gates keyword-triggered Tome entries by room with `memoryVisibleToVillager`, the same per-topic
   grant check this page describes, filtering entries before keyword activation rather than after.
+- [Prompt-cache-aware context ordering](../decisions/prompt-cache-aware-context-ordering) — the
+  cache-stable-prompts rule whose logic the disclosure-notice collapse above follows: a growing,
+  unconditional per-turn block replaced by a short summary plus an on-demand tool for detail.

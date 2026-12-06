@@ -18,7 +18,7 @@ place instead ([Slice provenance is captured at the read](slice-provenance-captu
 keeps an inline "Update (version):" note rather than a separate superseded page, because the
 original decision still holds and only its scope narrowed.
 
-Thirty-five decisions live here. Grouped by the question each one answers:
+Thirty-six decisions live here. Grouped by the question each one answers:
 
 ## Naming and module identity
 
@@ -157,7 +157,14 @@ and of what is normal for its bond with the ward:
 - [Prompt-cache-aware context ordering](prompt-cache-aware-context-ordering) — the static-prefix
   / dynamic-depth-injection split in `thalamus.enrich()`, and the usage-exhaustion incident that
   motivated it. Also records a 0.12.9-alpha incident where Discord had reimplemented the ordering
-  independently and drifted, fixed by moving the shared logic into `message-sanitize.mjs`.
+  independently and drifted, fixed by moving the shared logic into `message-sanitize.mjs`; and a
+  second, 2026-12-05 regression where the same tradeoff was reinvented ad hoc elsewhere in the
+  prompt, generalizing the split into a repo-wide five-part request layout (CLAUDE.md's
+  "Cache-stable prompts" rule).
+- [Limits on what the Familiar sees need the ward's sign-off](context-limits-need-ward-sign-off) —
+  the removed 30-message Discord history window as the precedent: a cap on context was shipped as
+  an ordinary engineering default, never weighed against anything, and it both hid context and
+  broke the provider's prompt cache every turn.
 - [liveTurn is scoped to the ward's own turns](live-turn-scoped-to-ward) — the companion
   0.12.10-alpha fix: Discord's turns were shallower than web's in the same unified session because
   `liveTurn` was hardcoded `false`; passing `decision.isWard` restores parity, and the page records

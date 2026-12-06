@@ -26,6 +26,9 @@ sources:
     type: file
     path: docs/troubleshooting.md
     note: "PROTO_FAMILIAR_MAX_TOOLS environment variable documentation"
+  - id: round-calls-js
+    type: file
+    path: src/util/round-calls.js
 ---
 
 # Tool Surfacing and Provider-Safe Ceiling
@@ -148,6 +151,27 @@ that was always going to be offered. The general lesson for this page: a tool de
 of the contract composition enforces, not just documentation — a description that recommends a
 tool the current composition will never offer is a bug in the same family as an unreachable
 capability, even though the tool itself is reachable.
+
+## A reply's calls are capped too, not just its rounds (0.14.142)
+
+The round budget this page's sibling pages reference (`maxRounds` / `toolRoundsPerTurn`) caps how
+many sequential tool rounds a turn may run — but, before this fix, it never capped how many
+individual tool calls one model reply could ask for *inside* a single round. Each round sends one
+upstream request and reads back one `message.tool_calls` array; nothing bounded the length of that
+array. A live test on 2026-12-05 against GLM got 990 calls out of one reply, every one of which
+would have run at once [@round-calls-js].
+
+`runRoundCalls(toolCalls, { max, exec })` (`src/util/round-calls.js`) closes this by reusing the
+same number already governing round count as the ceiling on calls-within-one-round: it runs an
+identical call only once no matter how many times the model repeats it, executes at most `max`
+distinct calls, and gives every call beyond that budget a held result — a plain app note saying
+the call did not run, following the same budget-exhaustion-is-never-silence discipline the
+round-cap note already uses [@round-calls-js]. See [Plain facts about limits, never a
+verdict](../decisions/plain-facts-about-limits) for why that note reads as a fact rather than a
+verdict, and [Engineering conventions](../reference/engineering-conventions)'s RULE B for the
+general rule this is an instance of. Both the live-turn and background tool loops in `cerebellum.js`
+route every round's calls through `runRoundCalls` now, so a future loop that runs tool calls
+inherits the same cap by construction rather than needing its own bound added by hand.
 
 ## Consequences and constraints
 

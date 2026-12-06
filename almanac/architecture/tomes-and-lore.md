@@ -65,6 +65,9 @@ sources:
   - id: retired-limits-js
     type: file
     path: src/self/retired-limits.js
+  - id: lore-timers-js
+    type: file
+    path: src/tomes/lore-timers.js
 ---
 
 # Tomes And Keyword Lore
@@ -135,9 +138,28 @@ state to track it), and wraps the whole thing in a try/catch that logs and retur
 on any failure — a bad tome degrades to no lore, never a broken turn [@discord-gateway-js]. The
 feature has its own off-switch, `PROTO_FAMILIAR_DISCORD_TOMES_DISABLED=1`, independent of the
 main Discord disable flag [@discord-gateway-js]. As of this port (0.11.21-alpha), timed effects
-(`sticky`/`cooldown`) are not yet persisted across separate Discord turns — a documented v1
-limitation — while `delay` works because it is driven by the turn count computed fresh each
+(`sticky`/`cooldown`) were not yet persisted across separate Discord turns — a documented v1
+limitation — while `delay` worked because it is driven by the turn count computed fresh each
 call [@discord-gateway-js].
+
+**Timers moved server-side, per conversation (0.14.143).** The v1 gap above was only half the
+problem. The browser's own copy of sticky/cooldown timers lived in the open page's in-memory
+state — gone on reload, and never shared with a Discord DM that is part of the same ward
+conversation — and, discovered only while removing Discord's 30-message history window as part
+of the cache-stability pass 1 work (see [Prompt-cache-aware context
+ordering](../decisions/prompt-cache-aware-context-ordering)), the browser's timer restarted on
+every turn instead of counting down, so a `sticky` entry never actually expired on the web
+[@lore-timers-js]. Discord carried no timer mechanism at all, so a `sticky` entry there lasted
+exactly one turn, as the v1 limitation above already recorded. `lore-timers.js` replaces
+both with one server-side store, `tomes/.lore-timers.json`, keyed by conversation id so a ward's
+web chat and Discord DM — which already share one conversation — now share the same timer state
+too, capped to the most recent 50 conversations and written through an in-process write queue so
+concurrent turns cannot corrupt the file [@lore-timers-js]. The same pass moved keyword- and
+at-depth-activated lore out of the system message into the per-turn section entirely; only a
+`constant`, untimed entry still rides in the system message, which is what makes a stable,
+cache-friendly prefix possible in the first place — see [Prompt-cache-aware context
+ordering](../decisions/prompt-cache-aware-context-ordering) for the regression that motivated
+both changes together.
 
 ## Live tome macros: a fourth, deliberate macro boundary
 
