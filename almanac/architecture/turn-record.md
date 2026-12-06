@@ -42,6 +42,17 @@ on Discord, because `lastTurnRecord` looked at `session.messages` plus a placeho
 current message, and that message was already in `session.messages` under Discord's
 persist-first ordering — so no previous turn was ever found to report on.
 
+**A later, narrower version of the same gap: a round's own text never reached the Discord channel
+(0.14.144).** The fix above made every tool round reach the *session log*. It did not, on its
+own, make an intermediate round's text reach the *channel* the way the web chat's own streaming
+already does: on Discord, only the final round's text was ever posted, so a reply where an early
+round wrote real words and a later round only closed out (filing a memory, say) sent nothing to
+the ward at all — the actual answer was in the transcript but never left the server.
+`postRoundText` (`discord-gateway.js`) closes this the same way `deliverReply` already handles the
+turn's final reply: it runs the same room-gate and text-cleanup pass, posts to the channel, and
+feeds the same `noteSentText` bookkeeping, so an intermediate round's text is no longer silently
+dropped just because a later round in the same turn produced none [@discord-gateway-js].
+
 ## The envelope and the three things `openTurn` can decide
 
 A caller sends a `turn` envelope — `{ sessionId, turnId, userMessage, replyMessageId, location,

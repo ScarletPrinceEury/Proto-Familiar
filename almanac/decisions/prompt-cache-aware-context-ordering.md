@@ -24,6 +24,18 @@ sources:
     type: file
     path: src/discord/discord-gateway.js
     note: "assembleTurnMessages (0.12.9-alpha) is the Discord-side counterpart to server.js's inline static-prepend-then-depth-inject steps."
+  - id: claude-md
+    type: file
+    path: CLAUDE.md
+    note: "'Cache-stable prompts' section, added 2026-12-05, generalizes this page's static/dynamic split into a repo-wide five-part request layout."
+  - id: cache-stable-prompts-build-spec
+    type: file
+    path: docs/cache-stable-prompts-build-spec.md
+    note: "Pass 1/2/3 build spec for closing the gaps the generalized rule exposed; §10 lists the points that needed the ward's sign-off before building."
+  - id: lore-timers-js
+    type: file
+    path: src/tomes/lore-timers.js
+    note: "Server-side, per-conversation sticky/cooldown tome-timer store, added in pass 1 after the browser's own timers were found never to expire."
 ---
 
 # Prompt-Cache-Aware Context Ordering: Static Prefix, Dynamic Depth-Injection
@@ -124,8 +136,72 @@ adds to the one above: sharing the *rule* is not enough if each surface reimplem
 mechanism — the fix here is the same shared-function move the static/dynamic split itself already
 relied on for `enrich()`, applied one layer further out to the ordering step that consumes it.
 
+### The split generalized into a repo-wide rule, after a second cache regression (0.14.140–0.14.143)
+
+The static/dynamic split above governs Thalamus's own context block. It does not, by itself,
+stop some *other* piece of per-turn prompt assembly from being added later without ever being
+checked against the cache — which is exactly what happened next. Measured with `/api/last-prompt`
+on 2026-12-05, two consecutive Discord turns to the same room shared only 1–36% of the request
+[@claude-md] [@cache-stable-prompts-build-spec]. Three features, each added independently and
+each reasonable on its own terms, were the cause: keyword-activated Tome lore sat inside the
+system message rather than at depth, a 30-message sliding window kept moving the start of
+Discord's history every turn, and per-turn tool surfacing changed the tools block on nearly every
+message [@claude-md]. None of the three had ever been weighed against the cache, because no rule
+yet said to.
+
+**CLAUDE.md's "Cache-stable prompts" section is the fix, and it generalizes this page's two-block
+split into a five-part layout every surface must build in the same order** [@claude-md]:
+
+1. **Tool list** — fixed for the session.
+2. **System message** — identity, core prompts, always-on (constant) lore. Changes only when the
+   ward or the Familiar edits it.
+3. **Conversation history** — append-only; never trimmed or rewritten from the front.
+4. **The per-turn section** — everything that can differ between two turns (time, recall,
+   keyword-activated lore, presence, care framing, notices, tools that come and go), riding at
+   `thalamusDynamicDepth` messages from the bottom, same clamp and same setting this page's
+   dynamic block already used.
+5. **The last few messages and the post-history prompt.**
+
+The rule this generalizes to: *anything that can differ between two turns belongs in the per-turn
+section; a conversation shrinks in one step (a new session or compaction), never by sliding*
+[@claude-md]. The static/dynamic split this page describes was the first instance of that rule;
+the 2026-12-05 regression is the record of what happens when a second feature reinvents the same
+tradeoff without the rule to check it against.
+
+**Pass 1 (0.14.143), shipped:** keyword and at-depth Tome lore moved out of the system message
+into the per-turn section — only a `constant`, non-timed entry still rides in the system message
+(see [Tomes and keyword lore](../architecture/tomes-and-lore)); Discord's presence and
+availability blocks moved to the per-turn section; and the 30-message sliding window was removed
+entirely, first for the ward's own DM (0.14.139) and then for shared Discord rooms (0.14.143) —
+history now only grows, matching rule 3 above [@cache-stable-prompts-build-spec]. Removing the
+window surfaced an unrelated, latent bug in the same code path: Tome sticky/cooldown timers were
+kept in the browser's own page state (gone on reload, never shared with a Discord DM of the same
+conversation) and the browser's copy restarted the timer on every turn, so a "sticky" entry never
+actually expired; Discord carried no timer mechanism at all. `lore-timers.js` replaced both with
+one server-side store keyed by conversation id [@lore-timers-js].
+
+**Still open, by design:** tool surfacing (part 1) still varies per turn because the full tool
+registry is too long for some providers; pass 2 moves the *conditional* tool set into the
+per-turn section, called through one fixed dispatcher tool, after a live test showed that a tool
+described only in prompt text gets bent onto the wrong declared tool by a provider's constrained
+decoding [@cache-stable-prompts-build-spec]. Pass 3 adds a server-side handoff on every session
+end, an optional ward-issued `!new` on Discord, and a rollover announcement in the Familiar's own
+voice, so a conversation that must shrink still does so in one deliberate step rather than by
+trimming [@cache-stable-prompts-build-spec]. See [Limits on what the Familiar sees need the
+ward's sign-off](context-limits-need-ward-sign-off) for the standing rule this regression also
+produced: the removed 30-message window had never been signed off as a ward decision in the
+first place, and both its removal and the points still open above (group-room token growth, the
+Tome slot picker's new meaning, the image budget) are each called out for explicit sign-off
+rather than shipped as an engineering default [@cache-stable-prompts-build-spec].
+
 ## Related
 
+- [Limits on what the Familiar sees need the ward's sign-off](context-limits-need-ward-sign-off) —
+  the standing rule this page's second regression produced, and the precedent (the removed
+  30-message Discord window) that motivated it.
+- [Tomes and keyword lore](../architecture/tomes-and-lore) — where pass 1's lore-placement change
+  and the `lore-timers.js` fix are described in full, alongside the rest of the Tome activation
+  engine.
 - [Architecture](../architecture) — where Thalamus's `enrich()` and the `{ static, dynamic }`
   return shape are introduced at the system level.
 - [Unruh](../architecture/unruh) — one of the two specialists whose output is split across the
