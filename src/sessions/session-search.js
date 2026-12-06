@@ -70,7 +70,7 @@ export function isWardReadableLog(log) {
 /**
  * Search ward-visible session logs for messages matching `query` and/or falling
  * within a time window. Returns ranked matches (more query-terms first, then most
- * recent) as `[{ sessionId, who, when, score, text }]`. Pure over the filesystem;
+ * recent) as `[{ sessionId, file, msg, who, when, score, text }]`. Pure over the filesystem;
  * never throws (an unreadable log is skipped, a missing dir yields []).
  *
  * @param {string}  query          words/phrase; matched case-insensitively (terms ≥2 chars). Optional.
@@ -103,7 +103,7 @@ export async function searchSessionLogs({
     catch { continue; }
     if (!includeVillagerDms && !isWardReadableLog(log)) continue;
     const sid = log?.sessionId ?? f.replace(/\.json$/, '');
-    for (const m of (Array.isArray(log?.messages) ? log.messages : [])) {
+    for (const [msg, m] of (Array.isArray(log?.messages) ? log.messages : []).entries()) {
       if (m?.role !== 'user' && m?.role !== 'assistant') continue;
       const text = messageText(m).trim();
       if (!text) continue;
@@ -117,6 +117,8 @@ export async function searchSessionLogs({
       }
       out.push({
         sessionId: sid,
+        file: f,   // the log's file name and the message's index: which part of the log it's in
+        msg,
         who: m.role === 'user' ? (m.speaker || 'them') : 'me',
         when: Number.isFinite(t) ? t : 0,
         score,

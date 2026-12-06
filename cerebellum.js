@@ -39,9 +39,10 @@ import { promises as fsp, mkdirSync } from 'fs';
 import { SETTINGS_FILE, readSettingsSync } from './settings-store.js';
 import { writeSettings } from './settings-write.js';
 
-import { resolveProviderUrl, connectionReady } from './providers.js';
+import { resolveProviderUrl, connectionReady, resolveReasoningEffort } from './providers.js';
 import { callProviderChat, familiarDeliberationMessages, reasoningOf, assistantToolTurn } from './llm-call.js';
-import { listOwnFiles, readOwnFile, readOwnFileBytes, searchSessions, isSessionLogPath, readSessionLog } from './own-files.js';
+import { listOwnFiles, readOwnFileBytes, searchSessions } from './own-files.js';
+import { readFileInParts, partsForHits, partNote } from './src/files/read-file-parts.js';
 import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from './src/gcal/gcal-attribution.js';
 import { computeAvailability, formatAvailabilityLines } from './src/schedule/schedule-availability.js';
 import { isSensitiveNode } from './src/safety/spine-states.js';
@@ -232,6 +233,23 @@ export function connectionForFeature(settings, feature) {
     if (c) return c;
   }
   return primaryConnectionFrom(settings);
+}
+
+// The model call that writes "what it's about" for the parts of a long log I
+// open (src/files/part-labels.js). On the memorization connection: it's the
+// same kind of reading-back-my-own-words job. RULE A: callProviderChat. null
+// when no connection is ready (the parts then show how they open instead).
+function partLabelCall() {
+  const s = readSettingsSync();
+  const conn = connectionForFeature(s, 'memorization');
+  if (!connectionReady(conn)) return null;
+  return (prompt) => callProviderChat({
+    provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
+    messages: familiarDeliberationMessages({
+      identity: '', body: substituteMacros(prompt, s), cue: '(making a table of contents for one of my logs)',
+    }),
+    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+  });
 }
 
 // ── Triage event log ─────────────────────────────────────────────
@@ -3132,11 +3150,12 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'read_file',
-      description: "I read one of my own files — a Tome, a session log, a doc — when I want to find or recall something specific on purpose, beyond what's already in my context. I pass the file path relative to my root (I find it with list_files first, or from a search_sessions result). A session log comes back as a clean, compact transcript of the conversation (not raw data); a long one shows its most recent part. Read-only, text only, size-capped; my human's secret files (settings, API keys) are off-limits. I only read my files in a private moment with {{user}} — they hold our shared history, which I don't pull into rooms where others are present.",
+      description: "I read one of my own files — a Tome, a session log, a doc — when I want to find or recall something specific on purpose, beyond what's already in my context. I pass the file path relative to my root (I find it with list_files first, or from a search_sessions or search_conversation result). A session log comes back as a clean, compact transcript of the conversation (not raw data). A long file comes in numbered parts: I get a list of them, with when each part was and what it's about, plus the newest parts of a log (or the first parts of anything else), and I open any other part with part. Read-only, text only; my human's secret files (settings, API keys) are off-limits. I only read my files in a private moment with {{user}} — they hold our shared history, which I don't pull into rooms where others are present.",
       parameters: {
         type: 'object',
         properties: {
           path: { type: 'string', description: 'File path relative to my root, e.g. "tomes/ponderings.json" or "logs/2026-06-14.md". I get exact paths from list_files.' },
+          part: { type: 'string', description: 'Optional, for a long file: which part to open, by its number in the list (e.g. "3"), or a few in a row ("3-5"). Search results say which part a line is in. Without it I get the list plus the newest (or first) parts.' },
         },
         required: ['path'],
       },
@@ -3146,7 +3165,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'search_sessions',
-      description: "I glance back through our past conversations — every session log, web or Discord, our DMs and the group rooms I'm in — to find where something was said, so I can go \"let me have a look… ah, that's where {{user}} mentioned it.\" I pass what I'm looking for in plain words (all the words have to turn up in the same message). I get back the rooms and times it came up, who said it, and a snippet — plus the exact log path so I can open the whole thing with read_file if I want the fuller picture. Newest conversations come first. I only do this when it's just {{user}} and me — our history isn't for other rooms.",
+      description: "I glance back through our past conversations — every session log, web or Discord, our DMs and the group rooms I'm in — to find where something was said, so I can go \"let me have a look… ah, that's where {{user}} mentioned it.\" I pass what I'm looking for in plain words (all the words have to turn up in the same message). I get back the rooms and times it came up, who said it, and a snippet — plus the exact log path, and for a long log which part the line is in, so I can open the stretch around it with read_file. Newest conversations come first. I only do this when it's just {{user}} and me — our history isn't for other rooms.",
       parameters: {
         type: 'object',
         properties: {
@@ -3246,7 +3265,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'search_conversation',
-      description: "I look back through what my human and I have actually SAID — the raw messages in our sessions, all the way back, not my distilled memory of them. I reach for this when I need to know how something specific went or what we decided and it isn't in front of me: I can search by words we'd likely have used, OR hand it a stretch of time (since_hours) to read back everything from then. That time mode is the reliable one right after I notice an outcome I was about to ask about — my human's answer often doesn't repeat the event's name (\"it wasn't as scary\"), so I read the window rather than guess keywords. For my distilled memories and facts I use recall instead; this is the verbatim transcript. It reads my own chats with my human and the group rooms we share (not a villager's private DM), and it only ever runs in my own private thinking — nothing it turns up is shown to anyone else.",
+      description: "I look back through what my human and I have actually SAID — the raw messages in our sessions, all the way back, not my distilled memory of them. I reach for this when I need to know how something specific went or what we decided and it isn't in front of me: I can search by words we'd likely have used, OR hand it a stretch of time (since_hours) to read back everything from then. That time mode is the reliable one right after I notice an outcome I was about to ask about — my human's answer often doesn't repeat the event's name (\"it wasn't as scary\"), so I read the window rather than guess keywords. For my distilled memories and facts I use recall instead; this is the verbatim transcript. Each match says which log it's in (and which part of a long one), so I can read the stretch around it with read_file. It reads my own chats with my human and the group rooms we share (not a villager's private DM), and it only ever runs in my own private thinking — nothing it turns up is shown to anyone else.",
       parameters: {
         type: 'object',
         properties: {
@@ -4252,10 +4271,15 @@ export const TOOL_EXECUTORS = {
       return q ? `I looked back through what we've said and found nothing about "${q}".`
                : 'I looked back over that stretch and found nothing we said in it.';
     }
-    const lines = matches.map((m) => {
+    // Which log (and which part of a long one) each line is in, so read_file
+    // can open the stretch around it.
+    const placed = await partsForHits(matches);
+    const lines = matches.map((m, i) => {
       const when = m.when ? relativeTime(new Date(m.when).toISOString(), Date.now()) : 'some time ago';
       const who  = m.who === 'me' ? 'Me' : (m.who && m.who !== 'them' ? m.who : 'Them');
-      return `- [${who} · ${when}] ${m.text.slice(0, 240)}`;
+      const p = placed[i];
+      const where = p?.path ? ` (${p.path}${p.part ? `, part ${p.part} of ${p.parts}` : ''})` : '';
+      return `- [${who} · ${when}] ${m.text.slice(0, 240)}${where}`;
     });
     return `Looking back through what we've said:\n${lines.join('\n')}`;
   },
@@ -5456,27 +5480,15 @@ export const TOOL_EXECUTORS = {
     return `${r.dir}:\n${lines.join('\n')}`;
   },
 
-  read_file: async ({ path: relPath } = {}, ctx = {}) => {
+  // A session log comes back as a compact transcript, not raw JSON. A long file
+  // comes in numbered parts: a list of them (when each was, what it's about),
+  // then the parts asked for (src/files/read-file-parts.js).
+  read_file: async ({ path: relPath, part } = {}, ctx = {}) => {
     if (ctx.wardPrivate === false) {
       return 'Someone else is here, so I won\'t open my own files right now — they hold {{user}}\'s and my history. I can read it once we\'re alone.';
     }
     if (!relPath || typeof relPath !== 'string') return 'I need the path of the file I want to read (I find it with list_files).';
-    // A session log comes back as a compact markdown transcript, not raw JSON —
-    // the conversation, not the wire format (far cheaper to read, and it degrades
-    // to the most-recent part instead of truncating mid-JSON). Anything that isn't
-    // a parseable session log falls through to the plain raw read.
-    if (isSessionLogPath(relPath)) {
-      const s = await readSessionLog(relPath);
-      if (s.ok) {
-        const note = s.truncated ? `\n…(earlier messages not shown — this is the most recent part; I can search within it with search_sessions)` : '';
-        return `${s.path}:\n${s.content}${note}`;
-      }
-      // not a session-shaped file (corrupt / too large) → raw read below
-    }
-    const r = await readOwnFile(relPath);
-    if (!r.ok) return `I couldn't read that: ${r.error}.`;
-    const note = r.truncated ? `\n…(truncated — the file is longer than I read)` : '';
-    return `${r.path}:\n${r.content}${note}`;
+    return readFileInParts(relPath, { part, callLLM: partLabelCall() });
   },
 
   search_sessions: async ({ query, limit } = {}, ctx = {}) => {
@@ -5495,15 +5507,20 @@ export const TOOL_EXECUTORS = {
       const d = new Date(iso);
       return Number.isNaN(d.getTime()) ? 'undated' : d.toISOString().slice(0, 10);
     };
+    // Which part of a long log each line sits in, so I can open just that stretch.
+    const placed = await partsForHits(r.hits.flatMap((h) => h.snippets.map((s) => ({ file: h.file, msg: s.msg }))));
+    let k = 0;
     const lines = r.hits.map((h) => {
       const head = `• ${h.locationLabel} · ${when(h.when)} · ${h.path}`;
       const snips = h.snippets.map((s) => {
         const who = s.speaker ? s.speaker : (s.role === 'assistant' ? 'me' : 'my human');
-        return `    ${who}: ${s.text}`;
+        const where = partNote(placed[k++]);
+        return `    ${who}${where ? ` (${where})` : ''}: ${s.text}`;
       }).join('\n');
       return `${head}\n${snips}`;
     });
-    const more = r.truncated ? `\n(there were more — I showed the ${r.hits.length} most recent. I can read any of these in full with read_file.)` : '\n(I can open any of these in full with read_file.)';
+    const open = 'I can open any of these with read_file, and a part number opens just the stretch around a line.';
+    const more = r.truncated ? `\n(there were more — I showed the ${r.hits.length} most recent. ${open})` : `\n(${open})`;
     return `Here's where "${query.trim()}" came up, most recent first:\n${lines.join('\n')}${more}`;
   },
 
