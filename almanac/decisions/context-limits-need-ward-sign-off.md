@@ -35,7 +35,7 @@ ordering](prompt-cache-aware-context-ordering)), the *sliding* part of the cap b
 provider's prompt cache on every single turn — because the window's start moved forward with every
 new message, no two consecutive requests to the same room shared the same history prefix, so the
 provider could never serve a cached hit on it [@claude-md]. A default nobody had signed off on was
-quietly costing both context and money, for years, before either cost was traced back to it.
+quietly costing both context and money for months before either cost was traced back to it.
 
 The cap was removed entirely: first for the ward's own Discord DM (0.14.139), then for shared
 group rooms (0.14.143) [@claude-md]. History is now append-only on every surface — it only grows,
