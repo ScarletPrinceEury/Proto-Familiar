@@ -47,6 +47,7 @@ export const RETIRED_LIMITS = Object.freeze([
   { id: 'group-room-full-history', version: '0.14.143', text: 'In group rooms I read the whole conversation now, not just the last 30 lines, and tome notes that stay for a few turns (sticky) last their turns on Discord too.' },
   { id: 'read-file-parts', version: '0.14.145', text: 'read_file opens a long file in parts now: a list of them with when each was and what it\'s about, and part opens any one, so the start of a long log isn\'t out of reach. Both searches say which part a line is in.' },
   { id: 'repeating-reminders', version: '0.14.146', text: 'A repeating reminder fires on every date of its series now, until its end date (that whole day included). Before, the first fire ended the whole series, so it went off once.' },
+  { id: 'tools-at-depth', version: '0.14.147', text: "Tools I don't see in my tool list can still be reached: the ones that fit the moment are listed under [My other tools this turn] and I call them with use_tool, and use_tool reaches any tool I'm allowed here if I know its name. request_tools shows me a group's tools without growing my list." },
   { id: 'picture-looks', version: '0.14.123', text: 'WebP pictures and big screenshots get looked at now (the app hands my image reader a small JPG copy, and tries my human\'s other image-capable connections if it fails). A picture\'s note says if I\'m still looking or why I couldn\'t, and in a Discord room I get one more turn when a slow look comes through.' },
 ]);
 

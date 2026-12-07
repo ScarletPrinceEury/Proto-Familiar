@@ -16,6 +16,7 @@ import path from 'path';
 import { mkdirSync, promises as fsp } from 'fs';
 import { REPO_ROOT } from '../../repo-root.js';
 import { findTextToolCalls } from '../../message-sanitize.mjs';
+import { effectiveName } from '../util/effective-call.js';
 
 const LOG_DIR   = path.join(REPO_ROOT, 'logs');
 const LOG_FILE  = path.join(LOG_DIR, 'turn-tools.jsonl');
@@ -33,7 +34,8 @@ export function turnLogEnabled() {
  * treats it as the final answer and the calls never run.
  */
 export function describeRound({ round, finishReason, toolCalls, ran, content, reasoning, closing = false, textCalls = null, claimed = null }) {
-  const calls = (Array.isArray(toolCalls) ? toolCalls : []).map(tc => tc?.function?.name || '?');
+  // A use_tool call is logged as the tool it ran (tools at depth, pass 2).
+  const calls = (Array.isArray(toolCalls) ? toolCalls : []).map(tc => effectiveName(tc) || '?');
   // A call written into the reply as text instead of made (0.14.86).
   const written = typeof content === 'string' ? findTextToolCalls(content).filter(n => !calls.includes(n)) : [];
   return {

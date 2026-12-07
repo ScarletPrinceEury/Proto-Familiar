@@ -151,7 +151,7 @@ import {
   decideTriageViaLLM, deliverToTrustedContact, checkAndFirePendingContacts,
   appendTriageEventLog, readTriageEvents,
   appendReachoutEventLog, readReachoutEvents,
-  appendNoticingEventLog, readNoticingEvents, composeNoticingTools,
+  appendNoticingEventLog, readNoticingEvents, composeNoticingTools, planNoticingTools,
   appendPageWatchEventLog, readPageWatchEvents, readVisionEvents,
   registerPushAdapterFactory, formatItemForPush,
   // Tool dispatch — the registry + executors live in cerebellum; the
@@ -220,6 +220,8 @@ import { substituteMacros } from './macros.js';
 import { withCorePrompts } from './core-prompts.js';
 import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
+import { planTurnTools, useToolContext, executeCall } from './src/tools/tools-at-depth.js';
+import { effectiveName } from './src/util/effective-call.js';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
 import { takeMoodTag, createMoodStreamGuard, createMoodShorthandGuard, chainStreamGuards } from './src/avatar/mood-tag.js';
@@ -757,6 +759,66 @@ async function chatTurn(req, res, rec, priorTurn) {
     }
   }
 
+  // ── This turn's tools, planned before the prompt is assembled ──────────
+  // (cache-stable prompts, pass 2). With tools at depth, `tools` carries a
+  // fixed list (the same every turn) and what this turn surfaces is listed in
+  // the per-turn section, called through use_tool; off, the surfaced modules
+  // go in `tools` as before. Context-sensitive surfacing itself is unchanged:
+  // core + triggered modules, everything reachable via request_tools. Whether
+  // this turn's connection sees (it gates view_image) is worked out here and
+  // reused by the vision block below.
+  let visionCapableTurn = false;
+  if (!visionDisabled()) {
+    try {
+      const sv = readSettingsSync() || {};
+      visionCapableTurn = await resolveVisionCapable(findConnection(sv, { provider, model }) || { provider, model, visionCapable: 'auto' }, sv);
+    } catch (err) { console.warn('[vision] capability check failed (treating this turn as blind):', err?.message ?? err); }
+  }
+  let surfacing = null;   // { selection:Set, used:Set } when active
+  let toolPlan = null;    // planTurnTools result, loop mode only
+  let fullTools = [];
+  if (loopMode) {
+    const sset = readSettingsSync();
+    // Compose the FULL set first, so the provider-safe ceiling can see how big
+    // this turn's registry would be. shouldSurface is default-ON now; it also
+    // forces narrowing (whatever the toggle says) when the full list would
+    // overflow a provider like z.ai.
+    fullTools = composeActiveTools(customTools, sset, { visionCapable: visionCapableTurn });
+    let surfacedTools = null;
+    let freshTriggers = null;
+    if (shouldSurface({ settings: sset, fullCount: fullTools.length })) {
+      const prevAssistant = [...(Array.isArray(messages) ? messages : [])].reverse()
+        .find(m => m?.role === 'assistant' && typeof m.content === 'string')?.content ?? '';
+      const turnText = `${typeof userMessage === 'string' ? userMessage : ''}\n${prevAssistant}`;
+      let villagerNames = [];
+      try { villagerNames = ((await getVillageRegistry())?.villagers ?? []).map(v => v?.name).filter(Boolean); }
+      catch { /* registry unreadable → name-trigger degrades to keywords */ }
+      // A custom tracker's own label ("spoons", "water") surfaces the module even
+      // when it's outside the static vocabulary — only worth the Unruh read when
+      // trackers are on (off ⇒ no tracker tools would compose anyway).
+      let trackerLabels = [];
+      if (trackersEnabled(sset)) {
+        try { trackerLabels = ((await listTrackers())?.trackers ?? []).map(t => t?.label).filter(Boolean); }
+        catch { /* registry unreadable → label-trigger degrades to keywords */ }
+      }
+      const selArgs = { turnText, dynamicBlock: enriched?.dynamic ?? '', villagerNames, trackerLabels };
+      const selection = selectModules({ ...selArgs, sticky: stickyModulesFor(sessionInfo?.sessionId) });
+      // THIS turn's fresh triggers (selection without the sticky carry-over) are
+      // prioritised over stale sticky if the union overflows the ceiling — so a
+      // browse-y message keeps the (large, registry-last) browser module instead
+      // of it being trimmed in favour of a module left over from two turns ago.
+      freshTriggers = selectModules(selArgs);
+      surfacing = { selection, used: new Set() };
+      surfacedTools = composeActiveTools(customTools, sset, { modules: selection, visionCapable: visionCapableTurn });
+    }
+    // Toggle explicitly off AND under the ceiling → the full set, never above
+    // the ceiling (belt-and-suspenders for a provider's hard limit).
+    toolPlan = planTurnTools({ full: fullTools, surfaced: surfacedTools, priority: freshTriggers, settings: sset });
+    if (surfacing) {
+      console.log(`[tools] surfacing: ${surfacing.selection.size ? [...surfacing.selection].join(', ') : '(core only)'} — ${toolPlan.tools.length} tool(s) in the list${toolPlan.mode === 'depth' ? `, ${toolPlan.depth.length} at depth` : ''} (of ${fullTools.length})`);
+    }
+  }
+
   let enrichedMessages = baseMessages;
 
   // 1) Prepend static block to the system message. Lives at the very
@@ -775,8 +837,9 @@ async function chatTurn(req, res, rec, priorTurn) {
   // 2) Depth-inject the dynamic block as a separate system message
   //    N positions from the end. Computed AFTER the static prepend so
   //    the index counts the (possibly newly-created) system message.
-  //    This turn's lore that isn't stable rides in the same section.
-  const injection = injectDynamicAtDepth(enrichedMessages, [enrichedResult.dynamic, lorePerTurn].filter(Boolean).join('\n\n'), depth);
+  //    This turn's lore that isn't stable rides in the same section, and
+  //    then the tools I reach through use_tool this turn (pass 2).
+  const injection = injectDynamicAtDepth(enrichedMessages, [enrichedResult.dynamic, lorePerTurn, toolPlan?.depthBlock].filter(Boolean).join('\n\n'), depth);
   enrichedMessages = injection.messages;
   const injectedAt = injection.injectedAt;
 
@@ -876,7 +939,6 @@ async function chatTurn(req, res, rec, priorTurn) {
   let imagesLiveThisTurn = 0;
   let gifsAsVideoThisTurn = 0;   // animated gifs sent as video_url parts this turn
   let visionFellBack = false;
-  let visionCapableTurn = false;   // does THIS turn's connection see? (gates view_image)
   // Re-materialize forcing stand-ins — the mid-turn hard fallback when a
   // provider rejects the image modality despite an optimistic 'capable' verdict.
   const fallbackToStandins = async () => {
@@ -926,7 +988,6 @@ async function chatTurn(req, res, rec, priorTurn) {
       const settingsForVision = readSettingsSync() || {};
       const connForVision = findConnection(settingsForVision, { provider, model })
         || { provider, model, visionCapable: 'auto' };
-      visionCapableTurn = await resolveVisionCapable(connForVision, settingsForVision);
       // If the chat model can't see live (text-only, or a z.ai-coding describe-
       // only connection), describe the shared images NOW — synchronously —
       // so their stand-ins carry a real description on THIS turn instead of
@@ -998,54 +1059,11 @@ async function chatTurn(req, res, rec, priorTurn) {
     const effort = resolveReasoningEffort({ provider, reasoningEffort });
     if (effort) payload.reasoning_effort = effort;
   }
-  // Context-sensitive tool surfacing (tool-surfacing-build-spec): when the
-  // ward has it on, only core + triggered modules are advertised; everything
-  // stays reachable via request_tools (same-turn recovery). Default OFF.
-  let surfacing = null;   // { selection:Set, used:Set } when active
+  // This turn's tools were planned before the prompt was assembled (toolPlan,
+  // above): the fixed list goes in `tools`, the rest rode the per-turn section.
   let turnDiag = null;    // diagnostics record for this turn (turn-log.js), loop mode only
   if (loopMode) {
-    const sset = readSettingsSync();
-    // Compose the FULL set first, so the provider-safe ceiling can see how big
-    // this turn's registry would be. shouldSurface is default-ON now; it also
-    // forces narrowing (whatever the toggle says) when the full list would
-    // overflow a provider like z.ai.
-    const fullTools = composeActiveTools(customTools, sset, { visionCapable: visionCapableTurn });
-    const ceiling = toolCeiling(sset);
-    let activeTools;
-    if (shouldSurface({ settings: sset, fullCount: fullTools.length })) {
-      const prevAssistant = [...(Array.isArray(messages) ? messages : [])].reverse()
-        .find(m => m?.role === 'assistant' && typeof m.content === 'string')?.content ?? '';
-      const turnText = `${typeof userMessage === 'string' ? userMessage : ''}\n${prevAssistant}`;
-      let villagerNames = [];
-      try { villagerNames = ((await getVillageRegistry())?.villagers ?? []).map(v => v?.name).filter(Boolean); }
-      catch { /* registry unreadable → name-trigger degrades to keywords */ }
-      // A custom tracker's own label ("spoons", "water") surfaces the module even
-      // when it's outside the static vocabulary — only worth the Unruh read when
-      // trackers are on (off ⇒ no tracker tools would compose anyway).
-      let trackerLabels = [];
-      if (trackersEnabled(sset)) {
-        try { trackerLabels = ((await listTrackers())?.trackers ?? []).map(t => t?.label).filter(Boolean); }
-        catch { /* registry unreadable → label-trigger degrades to keywords */ }
-      }
-      const selArgs = { turnText, dynamicBlock: enriched?.dynamic ?? '', villagerNames, trackerLabels };
-      const selection = selectModules({ ...selArgs, sticky: stickyModulesFor(sessionInfo?.sessionId) });
-      // THIS turn's fresh triggers (selection without the sticky carry-over) are
-      // prioritised over stale sticky if the union overflows the ceiling — so a
-      // browse-y message keeps the (large, registry-last) browser module instead
-      // of it being trimmed in favour of a module left over from two turns ago.
-      const freshTriggers = selectModules(selArgs);
-      surfacing = { selection, used: new Set() };
-      activeTools = enforceToolCeiling(
-        composeActiveTools(customTools, sset, { modules: selection, visionCapable: visionCapableTurn }),
-        ceiling,
-        { priorityModules: freshTriggers },
-      );
-      console.log(`[tools] surfacing: ${selection.size ? [...selection].join(', ') : '(core only)'} — ${activeTools.length} tool(s) advertised (of ${fullTools.length})`);
-    } else {
-      // Toggle explicitly off AND under the ceiling → the full set, but never
-      // above the ceiling (belt-and-suspenders for a provider's hard limit).
-      activeTools = enforceToolCeiling(fullTools, ceiling);
-    }
+    const activeTools = toolPlan.tools;
     if (activeTools.length > 0) {
       payload.tools = activeTools;
       payload.tool_choice = 'auto';
@@ -1064,6 +1082,8 @@ async function chatTurn(req, res, rec, priorTurn) {
         retryAfterTools: clientAttempt?.priorToolsRan === true,
         surfaced: surfacing ? [...surfacing.selection] : null,
         offered: toolNames(activeTools),
+        toolMode: toolPlan.mode,
+        depth: toolNames(toolPlan.depth),
         ofFull: fullTools.length,
         requested: [],
         rounds: [],
@@ -1134,11 +1154,17 @@ async function chatTurn(req, res, rec, priorTurn) {
       baseUrl,   // custom/local endpoint the turn is running on (memorize_now reuses it)
     };
     if (surfacing) toolCtx._requestedModules = new Set();
+    // use_tool's reach (tools at depth): what this turn may run, and the fixed list.
+    const useTool = useToolContext(toolPlan);
+    if (useTool) toolCtx._useTool = useTool;
     // request_tools grew the set → the next round advertises the union.
     // Growth-only within a turn; undefined = keep the current payload.tools.
+    // With tools at depth the list never grows: request_tools hands back the
+    // schemas and I call them through use_tool.
     const recomposeTools = () => {
       if (!surfacing || !toolCtx._requestedModules?.size) return undefined;
       if (turnDiag) turnDiag.requested = [...toolCtx._requestedModules];
+      if (useTool) return undefined;
       const union = new Set([...surfacing.selection, ...toolCtx._requestedModules]);
       const sset2 = readSettingsSync();
       return enforceToolCeiling(
@@ -1192,6 +1218,7 @@ async function chatTurn(req, res, rec, priorTurn) {
           })(),
           getTools: recomposeTools,
           rosterTools: () => payload.tools,
+          depthTools: toolPlan?.depth ?? null,
           onRound: (r) => { turnDiag?.rounds.push(r); },
           // Each finished round lands in the session log right away (turn-record.js).
           onToolRound: rec ? (r) => rec.round(r) : null,
@@ -1290,7 +1317,7 @@ async function chatTurn(req, res, rec, priorTurn) {
         // M8 idle-mode outcome reporting: fire-and-forget after response sent.
         {
           const responseText = data.choices?.[0]?.message?.content ?? '';
-          const ranToolNames = (toolRounds ?? []).flatMap(r => (r.toolCalls ?? []).map(tc => tc.function?.name));
+          const ranToolNames = (toolRounds ?? []).flatMap(r => (r.toolCalls ?? []).map(effectiveName));
           tickSurfacing(ranToolNames);
           catchPromises(responseText, ranToolNames);
           if (enriched.surfacedBookmarks?.length > 0) {
@@ -1360,7 +1387,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       if (clientGone() || clientSignal.aborted) break;
       // The time anchor, with this round's tool roster under it, goes LAST
       // (a closing text round has no tools, so no roster).
-      const anchor = anchorWithToolRoster(timeAnchor, forceTextRound ? [] : payload.tools);
+      const anchor = anchorWithToolRoster(timeAnchor, forceTextRound ? [] : payload.tools, forceTextRound ? [] : toolPlan?.depth);
       const payloadMessages = anchor
         ? [...currentMsgs, { role: 'system', content: anchor }]
         : currentMsgs;
@@ -1546,11 +1573,11 @@ async function chatTurn(req, res, rec, priorTurn) {
       }
       if (finishReason === 'tool_calls' && toolCalls.length > 0 && round < liveMaxRounds && !forceTextRound) {
         const timestamp = new Date().toISOString();
-        streamToolNames.push(...toolCalls.map(tc => tc.function?.name));
+        streamToolNames.push(...toolCalls.map(effectiveName));
         // At most liveMaxRounds calls per reply, repeats run once (round-calls.js).
         const { results, held: heldCalls } = await runRoundCalls(toolCalls, {
           max: liveMaxRounds,
-          exec: (tc) => executeToolCall(tc.function.name, tc.function.arguments, toolCtx),
+          exec: (tc) => executeCall(tc, executeToolCall, toolCtx),
         });
         if (heldCalls) callCapHitStream = true;
         // Recorded BEFORE the client check: these tools ran whether or not
@@ -1560,7 +1587,7 @@ async function chatTurn(req, res, rec, priorTurn) {
         res.write(`data: ${JSON.stringify({ _toolRound: { toolCalls, results, content: fullContent || null, timestamp, ...(roundMessages ? { messages: roundMessages } : {}) } })}\n\n`);
         if (surfacing) {
           for (const tc of toolCalls) {
-            const m = TOOL_MODULES[tc.function?.name];
+            const m = TOOL_MODULES[effectiveName(tc)];
             if (m && m !== 'core') surfacing.used.add(m);
           }
           const grown = recomposeTools();
@@ -8175,14 +8202,18 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
   // non-speaking cue fills the `user` slot only because several providers refuse
   // a completion with no user turn at all. (Assembly is a pure helper so the role
   // decision is pinned by a test.)
-  const messages = noticingMessages({ identity, body: noticingBody });
   // My noticing turn reaches for what my live turns reach for (0.14.82, ward
   // decision): core + whatever this turn's own text surfaces + request_tools.
-  // request_tools grows the set for the next round (growth-only), as live.
+  // With tools at depth (pass 2, ward-signed 2026-12-05) the surfaced ones are
+  // listed after my brief and called through use_tool, and request_tools hands
+  // back their schemas; off, request_tools grows the set for the next round.
   const surfacedModules = selectModules({ turnText: noticingBody });
-  const toolCtx = { noticing: true, wardPrivate: true, apiKey: conn.apiKey, _requestedModules: new Set() };
-  const tools = composeNoticingTools(s, { modules: surfacedModules });
-  const getTools = () => (toolCtx._requestedModules.size
+  const toolPlan = planNoticingTools(s, { modules: surfacedModules });
+  const useTool = useToolContext(toolPlan);
+  const messages = noticingMessages({ identity, body: [noticingBody, toolPlan.depthBlock].filter(Boolean).join('\n\n') });
+  const toolCtx = { noticing: true, wardPrivate: true, apiKey: conn.apiKey, _requestedModules: new Set(), ...(useTool ? { _useTool: useTool } : {}) };
+  const tools = toolPlan.tools;
+  const getTools = () => (!useTool && toolCtx._requestedModules.size
     ? composeNoticingTools(readSettingsSync(), { modules: surfacedModules, requested: toolCtx._requestedModules })
     : tools);
 

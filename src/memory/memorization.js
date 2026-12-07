@@ -220,6 +220,7 @@ import { applyMemoryIntegrityGate } from '../safety/memory-integrity.js';
 import { getRegistry, standingConsentActive } from '../village/village.js';
 import { withoutBlockedLines } from '../village/blocklist.js';
 import { speakerOf, labelAsSpeaker } from '../village/web-speakers.js';
+import { effectiveCall } from '../util/effective-call.js';
 import { disclosableVillagerFields } from '../village/village-card.js';
 import { deriveMemoryAudience, deriveNodeAudience, mostRestrictiveAudience } from '../village/audience.js';
 import { GRAPH_ENTITY_TYPES_STR, GRAPH_NODE_RUBRIC } from './graph-vocab.js';
@@ -1098,9 +1099,9 @@ export function itemsTakenOffLive(messages) {
   const out = new Set();
   for (const m of Array.isArray(messages) ? messages : []) {
     for (const tc of Array.isArray(m?.tool_calls) ? m.tool_calls : []) {
-      if (tc?.function?.name !== 'tracker_remove_item') continue;
-      let args;
-      try { args = JSON.parse(tc.function.arguments || '{}'); } catch { continue; }
+      // Through use_tool too (tools at depth): the tool it ran and its arguments.
+      const { name: called, args, rawArgs } = effectiveCall(tc);
+      if (called !== 'tracker_remove_item' || rawArgs !== undefined) continue;
       if (typeof args?.tracker_id === 'string' && typeof args?.name === 'string') {
         out.add(`${args.tracker_id.trim()}|${trackerItemKey(args.name)}`);
       }

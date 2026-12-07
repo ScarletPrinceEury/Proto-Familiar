@@ -17,14 +17,13 @@
  * Text I read: plain facts, no verdict.
  */
 
-/** Same tool and same arguments, whatever key order or spacing they came in. */
+import { effectiveCall } from './effective-call.js';
+
+/** Same tool and same arguments, whatever key order or spacing they came in.
+ *  A use_tool call signs as the tool it runs, so use_tool(x, a) repeats x(a). */
 export function callSignature(tc) {
-  const name = tc?.function?.name ?? '';
-  const raw = tc?.function?.arguments ?? '';
-  let args = raw;
-  if (typeof raw === 'string') {
-    try { args = raw.trim() ? JSON.parse(raw) : {}; } catch { return `${name}\u0000${raw.trim()}`; }
-  }
+  const { name, args, rawArgs } = effectiveCall(tc);
+  if (rawArgs !== undefined) return `${name}\u0000${rawArgs.trim()}`;
   return `${name}\u0000${stableStringify(args)}`;
 }
 

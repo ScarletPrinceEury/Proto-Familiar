@@ -378,6 +378,9 @@ const state = {
   // ceiling (maxToolsPerTurn) auto-trims regardless. Everything stays reachable
   // via request_tools.
   toolSurfacingEnabled:    true,
+  // Cache-stable prompts, pass 2: a fixed tool list every turn, the surfaced
+  // tools listed at depth and called through use_tool. Off → the old way.
+  toolsAtDepth:            true,
   toolStickyTurns:         2,
   maxToolsPerTurn:         64,   // provider-safe tool ceiling (ward-tunable)
   // Browser (browser build spec §10). Default OFF — like web search, being able
@@ -626,7 +629,7 @@ const SERVER_SYNCED_KEYS = [
   'provider', 'apiKey', 'baseUrl', 'model', 'streaming', 'temperature', 'maxTokens',
   'userName', 'charName', 'webSpeakers',
   'systemPrompt', 'characterProfile', 'userProfile', 'postHistoryPrompt', 'postHistoryRole',
-  'toolsEnabled', 'customTools', 'toolSurfacingEnabled', 'toolStickyTurns', 'maxToolsPerTurn', 'toolRoundsPerTurn',
+  'toolsEnabled', 'customTools', 'toolSurfacingEnabled', 'toolsAtDepth', 'toolStickyTurns', 'maxToolsPerTurn', 'toolRoundsPerTurn',
   'stewardshipEnabled', 'spineStatesEnabled', 'dayStartAnchor', 'dayStartGapHours', 'briefLookaheadDays', 'docketMinAgeDays',
   'routineReviewEnabled', 'routineReviewDays',
   'webSearchEnabled', 'webSearchBackend', 'webSearchApiProvider', 'webSearchApiKey',
@@ -5273,6 +5276,7 @@ function readSettingsFromUI() {
   }
   state.toolsEnabled      = $('tools-enabled').checked;
   if ($('tool-surfacing-toggle')) state.toolSurfacingEnabled = $('tool-surfacing-toggle').checked;
+  if ($('tools-at-depth-toggle')) state.toolsAtDepth = $('tools-at-depth-toggle').checked;
   if ($('tool-sticky-turns')) {
     const n = parseInt($('tool-sticky-turns').value, 10);
     state.toolStickyTurns = Number.isInteger(n) && n >= 0 && n <= 10 ? n : 2;
@@ -5424,6 +5428,7 @@ function writeSettingsToUI() {
   if ($('hippocampus-toggle')) setIfNotFocused($('hippocampus-toggle'), 'checked', state.hippocampusEnabled !== false);
   if ($('notif-sound-toggle')) setIfNotFocused($('notif-sound-toggle'), 'checked', state.notificationSounds !== false);
   if ($('tool-surfacing-toggle')) setIfNotFocused($('tool-surfacing-toggle'), 'checked', state.toolSurfacingEnabled !== false);
+  if ($('tools-at-depth-toggle')) setIfNotFocused($('tools-at-depth-toggle'), 'checked', state.toolsAtDepth !== false);
   if ($('tool-sticky-turns')) setIfNotFocused($('tool-sticky-turns'), 'value', state.toolStickyTurns ?? 2);
   if ($('tool-rounds-per-turn')) setIfNotFocused($('tool-rounds-per-turn'), 'value', state.toolRoundsPerTurn ?? 12);
   if ($('stewardship-toggle')) setIfNotFocused($('stewardship-toggle'), 'checked', state.stewardshipEnabled !== false);
@@ -7016,7 +7021,7 @@ function init() {
     'memory-sweep-toggle',
     'phylactery-llm-max-tokens', 'phylactery-llm-timeout', 'identity-budget-tokens', 'identity-graduation-paused',
     'mood-visible-toggle',
-    'tool-surfacing-toggle', 'tool-sticky-turns', 'tool-rounds-per-turn',
+    'tool-surfacing-toggle', 'tools-at-depth-toggle', 'tool-sticky-turns', 'tool-rounds-per-turn',
     'stewardship-toggle', 'day-start-anchor', 'day-start-gap-hours', 'brief-lookahead-days', 'docket-min-age-days',
     'routine-review-toggle', 'routine-review-days',
     'tome-graduation-toggle', 'tome-graduation-tidy', 'tome-tagging-toggle', 'needs-tracking-toggle',

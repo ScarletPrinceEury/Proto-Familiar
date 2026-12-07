@@ -109,6 +109,7 @@ import { TOOL_MODULES, CORE, MODULE_INDEX, normalizeRequestedModules, anchorWith
 import { describeRound } from './src/diagnostics/turn-log.js';
 import { settleTextToolCalls } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
+import { executeCall, runUseTool, requestedToolsText, planTurnTools, USE_TOOL_NAME } from './src/tools/tools-at-depth.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
@@ -5070,6 +5071,13 @@ export const TOOL_EXECUTORS = {
     for (const m of known) ctx._requestedModules.add(m);
     // Every pull is a surfacing miss — the tuning signal for triggers.
     console.log(`[tools] surfacing miss — requested: ${known.join(', ')}${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}`);
+    // Tools at depth (pass 2): the fixed list never grows mid-turn. The tools
+    // come back here as their schemas; I call them with use_tool, and they ride
+    // the next turns' depth lists (sticky, via _requestedModules).
+    if (ctx._useTool) {
+      return requestedToolsText(known, ctx._useTool) + (unknown.length ? `
+(There's no module called ${unknown.join(', ')}.)` : '');
+    }
     // Wording matters: the recompose puts these tools in front of me on my VERY
     // NEXT action in THIS turn, so I go ahead and use them now — not "later" or
     // "next time". (An earlier "from my next step on" read as a future turn and
@@ -6154,6 +6162,28 @@ export function composeNoticingTools(settings = readSettingsSync(), { modules = 
   return [...registry, ...[REACH_OUT_TO_WARD_TOOL, SET_NEXT_CHECK_TOOL].map(t => substituteToolMacros(t, settings))];
 }
 
+/**
+ * My noticing turn's tools with tools at depth (cache-stable prompts, pass 2;
+ * ward-signed 2026-12-05: the same tools, half of them through use_tool). The
+ * fixed list is core, my always-tools, web and weather, and my two
+ * noticing-only tools; what this turn's text surfaces is listed at depth.
+ * Everything a noticing turn may use stays reachable through use_tool. With
+ * tools at depth off, the turn gets composeNoticingTools as before.
+ */
+export function planNoticingTools(settings = readSettingsSync(), { modules = null } = {}) {
+  const full = [
+    ...composeActiveTools([], settings, { visionCapable: false }).filter(t => !NOTICING_EXCLUDED_TOOLS.has(t.function?.name)),
+    ...[REACH_OUT_TO_WARD_TOOL, SET_NEXT_CHECK_TOOL].map(t => substituteToolMacros(t, settings)),
+  ];
+  const surfacingOn = shouldSurface({ settings, fullCount: BUILTIN_TOOLS.length });
+  return planTurnTools({
+    full,
+    surfaced: surfacingOn ? composeNoticingTools(settings, { modules }) : null,
+    settings,
+    alsoFixed: NOTICING_ALWAYS_TOOLS,
+  });
+}
+
 export function composeActiveTools(customTools, settings = readSettingsSync(), opts = {}) {
   const webOn = webSearchEnabled(settings);
   const gcalWriteOn = gcalWriteEnabled(settings);
@@ -6471,6 +6501,10 @@ export function renderToolResult(raw) {
  * chat path.
  */
 export async function executeToolCall(name, argsJson, ctx = {}) {
+  // A tool outside my fixed list, called by name (cache-stable prompts, pass 2).
+  // The tool loops open use_tool before their own executor (executeCall), so a
+  // surface's name-based gates see the real tool; this covers a direct call.
+  if (name === USE_TOOL_NAME) return runUseTool(argsJson, executeToolCall, ctx);
   if (Object.prototype.hasOwnProperty.call(TOOL_EXECUTORS, name)) {
     try {
       const args = argsJson ? JSON.parse(argsJson) : {};
@@ -6573,6 +6607,9 @@ export async function runToolCallLoop({
   // The tools this turn advertises when getTools() hasn't grown them (array or
   // () => array): what the end-of-context roster names. Omitted → no roster.
   rosterTools = null,
+  // This turn's tools reached through use_tool (tools at depth): the roster
+  // names them too.
+  depthTools  = null,
   // Diagnostics (turn-log.js): called with describeRound()'s record each round.
   onRound     = null,
   // Awaited after each round's tools have run, before the next round: the
@@ -6600,7 +6637,7 @@ export async function runToolCallLoop({
     const roundTools = grownTools ?? (typeof rosterTools === 'function' ? rosterTools() : rosterTools);
     // The time anchor, with this round's tool roster under it, goes LAST so
     // both sit where the model is reading, however long the context has grown.
-    const anchor = anchorWithToolRoster(timeAnchor, roundTools);
+    const anchor = anchorWithToolRoster(timeAnchor, roundTools, depthTools);
     const payloadMessages = anchor
       ? [...currentMsgs, { role: 'system', content: anchor }]
       : currentMsgs;
@@ -6642,7 +6679,8 @@ export async function runToolCallLoop({
     // every call still gets a result, a held one a note that it didn't run.
     const { results, held } = await runRoundCalls(toolCalls, {
       max: maxRounds,
-      exec: (tc) => executeTool(tc.function?.name ?? '', tc.function?.arguments ?? '', toolCtx),
+      // use_tool is opened here, so the surface's executor sees the real tool.
+      exec: (tc) => executeCall(tc, executeTool, toolCtx),
     });
     if (held) callCapHit = true;
     toolRounds.push({ toolCalls, results, content: message.content || null, timestamp });
