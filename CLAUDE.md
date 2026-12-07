@@ -421,7 +421,7 @@ Rules:
 - Tools that come and go are described in the per-turn section and called through the fixed list (`use_tool`, `src/tools/tools-at-depth.js`, 0.14.147). A new tool loop runs its calls through `executeCall`, and anything that reads which tool ran uses `effectiveCall`/`effectiveName` (`src/util/effective-call.js`), never the raw call name.
 - Same input renders the same bytes: stable key order, no clock values or random ids outside the per-turn section.
 - Every surface uses the same layout and the same depth setting: web, Discord, voice, the bridge.
-- Trimming tokens by changing the front of the request is almost always a loss. More stable tokens beat fewer changing ones. The exception is a request that outgrows the model's context, which is handled by a step (a new session), never a slide.
+- Trimming tokens by changing the front of the request is almost always a loss. More stable tokens beat fewer changing ones. The exception is a request that outgrows the model's context, which is handled by a step (a new session), never a slide: rollover (`src/sessions/rollover.js`, 0.14.149) moves it to a fresh conversation that opens with my handoff, after a line from me.
 - Check, don't assume: `/api/last-prompt` shows what was sent, and two consecutive turns should match down to the per-turn section. A change to prompt assembly ships with a test that builds two turns and asserts that.
 
 **Recorded mistake (2026-12-05):** two consecutive Discord turns shared 1–36% of the request. Keyword lore at the top of the system message, a 30-message sliding window and per-turn tool surfacing each broke the cache, and none of them was ever weighed against it, because this rule didn't exist.

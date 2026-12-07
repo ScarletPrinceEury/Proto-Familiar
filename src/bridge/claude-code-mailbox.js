@@ -72,6 +72,16 @@ export function createClaudeCodeMailbox({
     return { sessionId: id, isNew: true };
   }
 
+  /** The conversation carries on in another session (a rollover, pass 3b). */
+  async function adoptSession({ sessionId: id, startedAt = null } = {}) {
+    if (typeof id !== 'string' || !id) return false;
+    try {
+      mkdirSync(path.dirname(stateFile), { recursive: true });
+      await fsp.writeFile(stateFile, JSON.stringify({ sessionId: id, startedAt: startedAt || now().toISOString() }, null, 2));
+      return true;
+    } catch (err) { log('could not save the bridge session id:', err?.message ?? err); return false; }
+  }
+
   /** The stored bridge conversation. */
   async function readHistory(id) {
     try {
@@ -139,7 +149,7 @@ export function createClaudeCodeMailbox({
     return (await readInbox()).slice(-Math.max(1, limit)).reverse();
   }
 
-  return { sessionId, readHistory, leaveNote, takeNotes, listNotes, enabled: () => bridgeEnabled(readSettings()) };
+  return { sessionId, adoptSession, readHistory, leaveNote, takeNotes, listNotes, enabled: () => bridgeEnabled(readSettings()) };
 }
 
 /**

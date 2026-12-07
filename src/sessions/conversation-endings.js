@@ -17,6 +17,10 @@ import { enqueueSessionByDay } from '../memory/memorization.js';
 import { writeSessionLog, appendSessionMessages } from './session-log.js';
 import { getSessionBinding, setSessionBinding, WARD_PRIVATE_KEY } from './session-bindings.js';
 import { startNewConversation, HANDOFF_WAIT_MS } from './new-conversation.js';
+import { handoffNoteMessage } from './handoff.js';
+import {
+  rolloverLine, rolloverAppNote, rolloverFailedText, rolloverFailedNote, ROLLOVER_NOTE_TYPE,
+} from './rollover.js';
 
 export const LOGS_DIR = path.join(REPO_ROOT, 'logs');
 
@@ -103,7 +107,8 @@ export async function newWardConversation({
   oldSessionId = null, reason = 'new', waitMs = HANDOFF_WAIT_MS, makeFresh = null,
   settings = readSettingsSync(), logsDir = LOGS_DIR,
 } = {}) {
-  const id = oldSessionId ?? (await getSessionBinding(WARD_PRIVATE_KEY).catch(() => null))?.sessionId ?? null;
+  const pointer = (await getSessionBinding(WARD_PRIVATE_KEY).catch(() => null))?.sessionId ?? null;
+  const id = oldSessionId ?? pointer;
   const oldSession = await readLog(id, logsDir);
   return startNewConversation({
     oldSession, reason, waitMs,
@@ -111,7 +116,57 @@ export async function newWardConversation({
       const at = new Date().toISOString();
       return { sessionId: sessionSlugId(), startedAt: at, endedAt: null, location: null, updatedAt: at };
     }),
-    bind: (fresh) => setSessionBinding(WARD_PRIVATE_KEY, fresh.sessionId, { at: fresh.startedAt }),
+    // The shared pointer moves only when the conversation ending is the one it
+    // points at (or there's none): ending some other conversation (the Claude
+    // Code bridge's, an older one) must not take my human's current one away.
+    bind: (fresh) => (!pointer || pointer === id)
+      ? setSessionBinding(WARD_PRIVATE_KEY, fresh.sessionId, { at: fresh.startedAt })
+      : undefined,
     ...endingDeps({ settings, wardOwn: true, logsDir }),
   });
+}
+
+/**
+ * Roll over a conversation that outgrew the model (pass 3b, Part D). My line
+ * goes into the old conversation as this turn's reply (or, when tools already
+ * ran, as the words of a turn that got cut off, so my handoff says what ran),
+ * then the rollover note, then `startNext()` starts the fresh conversation,
+ * which opens with my handoff. `wardOwn`: my line is written with my identity;
+ * in a shared room it's the plain default. Never throws.
+ *
+ * @returns {Promise<{ok:true, line, toolsRan, next} | {ok:false, line, toolsRan, error, text}>}
+ */
+export async function rollOverConversation({
+  oldSessionId, rec = null, model = null, provider = null, wardOwn = true,
+  sizeTokens = null, messageCount = null, startNext,
+  settings = readSettingsSync(), logsDir = LOGS_DIR,
+}) {
+  const line = await rolloverLine({ callLLM: wardOwn ? handoffCaller(settings) : null });
+  const toolsRan = !!rec?.toolsRan;
+  console.warn(`[rollover] ${oldSessionId ?? '(no conversation id)'} (${messageCount ?? '?'} messages, ~${sizeTokens ?? '?'} tokens) outgrew ${provider ?? '?'}/${model ?? '?'}; moving to a fresh conversation${toolsRan ? ' (tools had already run this turn)' : ''}`);
+  try {
+    if (rec) {
+      if (toolsRan) { rec.setPartial(line); await rec.settle(); }
+      else await rec.finish(line);
+    } else if (oldSessionId) {
+      await appendSessionMessages(oldSessionId, [{ id: `rollover-${Date.now().toString(36)}`, role: 'assistant', content: line, timestamp: new Date().toISOString() }], { logsDir });
+    }
+    if (oldSessionId) {
+      await appendSessionMessages(oldSessionId, [handoffNoteMessage({ content: rolloverAppNote({ model }), noteType: ROLLOVER_NOTE_TYPE })], { logsDir });
+    }
+  } catch (err) {
+    console.warn(`[rollover] couldn't record the line in ${oldSessionId}: ${err?.message ?? err}`);
+  }
+  let next = null;
+  try { next = await startNext(); } catch (err) { next = { ok: false, error: err?.message ?? String(err) }; }
+  if (!next?.ok) {
+    const error = next?.error ?? 'unknown reason';
+    console.warn(`[rollover] starting a fresh conversation failed: ${error}`);
+    if (oldSessionId) {
+      await appendSessionMessages(oldSessionId, [handoffNoteMessage({ content: rolloverFailedNote(error), noteType: 'rollover-failed' })], { logsDir }).catch(() => {});
+    }
+    return { ok: false, line, toolsRan, error, text: rolloverFailedText(error) };
+  }
+  console.log(`[rollover] ${oldSessionId} → ${next.session.sessionId} (handoff ${next.handoff})`);
+  return { ok: true, line, toolsRan, next };
 }

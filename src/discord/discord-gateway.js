@@ -58,7 +58,8 @@ import { extractTurnReply, deadlineSignal, isTimeoutError, isUsageLimitError } f
 import { sendWithNames } from '../../name-field.js';
 import { logDiscordWrite } from './discord-write-log.js';
 import { enqueueSessionByDay, readConsentPending, pruneConsentPending } from '../memory/memorization.js';
-import { newWardConversation, endingDeps } from '../sessions/conversation-endings.js';
+import { newWardConversation, endingDeps, rollOverConversation } from '../sessions/conversation-endings.js';
+import { isContextOverflow, approxTokens } from '../sessions/rollover.js';
 import { startNewConversation } from '../sessions/new-conversation.js';
 import {
   isConsentCommand, parseConsentCommand, buildConsentMenu, applyConsentSet, consentHelpText,
@@ -2770,6 +2771,44 @@ async function observeMessage(gw, msg, decision) {
 // caller runs a turn outside the queue (tests), which leaves only the per-call bound.
 // The turn's recorder settles however the turn ends: a turn abandoned after its
 // tools ran keeps a cut-off note beside them (turn-record.js).
+/**
+ * Roll a Discord room's conversation over when it's outgrown the model (pass
+ * 3b, Part D): my line (in my human's own room, written in my voice; in a
+ * shared room the plain default), the rollover note, then the room's next
+ * conversation, opening with my handoff. Posts the line. Returns true when the
+ * message should be answered again in the fresh conversation (no tool ran yet
+ * and it was addressed to me), false otherwise.
+ */
+async function rollOverDiscordTurn(gw, { msg, decision, session, rec, conn, audienceTag, label, bindKey, apiMessages }) {
+  const kind = decision.kind === 'guild' ? 'group' : 'private';
+  const ro = await rollOverConversation({
+    oldSessionId: session.sessionId, rec, model: conn?.model, provider: conn?.provider,
+    wardOwn: audienceTag === 'ward-private',
+    sizeTokens: approxTokens(apiMessages), messageCount: session.messages?.length ?? null,
+    startNext: async () => {
+      const fresh = await withLock('discord:session-map', async () => {
+        const map = await readMap();
+        const entry = bindKey ? await getSessionBinding(bindKey) : map[decision.locationKey];
+        return rotateLocationLocked({ map, entry, locationKey: decision.locationKey, locationLabel: label, kind, bindKey, reason: 'rollover' });
+      });
+      return fresh ? { ok: true, session: fresh, handoff: 'pending' } : { ok: false, error: "the new conversation's log wouldn't write" };
+    },
+  });
+  const line = stripLlmTimestamps(ro.line);
+  const say = (text) => sendChannelMessage(gw.config.token, msg.channel_id, text).catch(() => {});
+  if (!ro.ok) { await say(`${line}
+
+${ro.text}`); return false; }
+  if (ro.toolsRan) {
+    await say(`${line}
+
+(The tools I'd started this turn did run. Say "go on" and I'll pick it up from my note.)`);
+    return false;
+  }
+  await say(line);
+  return !decision.ambient;
+}
+
 async function handleTurn(gw, msg, decision, turn = null) {
   const recHolder = { rec: null, lateLook: null };
   try { return await answerTurn(gw, msg, decision, turn, recHolder); }
@@ -3311,6 +3350,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   }
 
   let rawReply;
+  let overflowErr = null;   // the request was too big for the model (pass 3b rollover)
   let ranToolNames = [];   // every tool this turn ran (the promise catch reads them)
   let turnUnbackedClaim = null;   // a claim no tool backed, after the retry (claimed-actions.js)
   if (discordTools.length) {
@@ -3463,6 +3503,10 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         // go straight to the honest note instead.
         console.warn(`[discord] tool loop timed out in ${decision.locationKey} — not retrying:`, err?.message ?? err);
         rawReply = '';
+      } else if (isContextOverflow(err?.status, err?.message)) {
+        // Too big for the model: a plain call would be too big too (pass 3b).
+        overflowErr = err;
+        rawReply = '';
       } else {
         // A whole-loop failure (e.g. provider error) must never cost the person a
         // reply — fall back to a plain no-tools call.
@@ -3503,7 +3547,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // did, then a plain no-tools call so it MUST answer in words. Only if that
     // is still empty do we fall through to the quiet path.
     // (Not once the turn deadline has fired — that round could only fail.)
-    if ((!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient && turnRounds.length && !turnSignal?.aborted) {
+    if (!overflowErr && (!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient && turnRounds.length && !turnSignal?.aborted) {
       try {
         const replay = wardClosingReplayMessages(apiMessages, turnRounds);
         rawReply = await callChat({ conn, messages: withAnchor(replay), settings, signal: turnSignal }).catch(err => { closingErr = err; return ''; });
@@ -3518,8 +3562,9 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // reasoning (GLM-5.3) and never reached content. Say so honestly instead of
     // vanishing or dumping raw chain-of-thought; their message is already saved,
     // so fall through to deliver the note. For villager/ambient turns, no words
-    // is a fine abstain — stay quiet.
-    if (!rawReply || !rawReply.trim()) {
+    // is a fine abstain — stay quiet. (Too big for the model: the rollover
+    // below handles it.)
+    if (!overflowErr && (!rawReply || !rawReply.trim())) {
       if (decision.isWard && !decision.ambient) {
         rawReply = providerFailureNote(closingErr);
       } else {
@@ -3541,9 +3586,23 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       console.warn('[discord] plain reply failed/empty:', err?.message ?? err);
       return '';
     });
-    if ((!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient) {
+    if (isContextOverflow(plainErr?.status, plainErr?.message)) overflowErr = plainErr;
+    else if ((!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient) {
       rawReply = providerFailureNote(plainErr);
     }
+  }
+
+  // Too big for the model (pass 3b, Part D): this room's conversation rolls
+  // over instead of the turn ending empty. My line goes out; a direct message
+  // that ran no tools is answered again in the fresh conversation. Once per
+  // message: a message that's too big even there gets the plain failure note.
+  if (overflowErr && !turn?.abandoned) {
+    if (!msg._rolledOver) {
+      const rerun = await rollOverDiscordTurn(gw, { msg, decision, session, rec, conn, audienceTag, label, bindKey, apiMessages });
+      if (rerun) { msg._rolledOver = true; return handleTurn(gw, msg, decision, turn); }
+      return;
+    }
+    if (decision.isWard && !decision.ambient) rawReply = providerFailureNote(overflowErr);
   }
 
   // Abandoned: this turn hung so long that enqueueTurn already released the

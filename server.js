@@ -221,7 +221,8 @@ import { withCorePrompts } from './core-prompts.js';
 import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
 import { planTurnTools, useToolContext, executeCall } from './src/tools/tools-at-depth.js';
-import { newWardConversation } from './src/sessions/conversation-endings.js';
+import { newWardConversation, rollOverConversation } from './src/sessions/conversation-endings.js';
+import { isContextOverflow, approxTokens } from './src/sessions/rollover.js';
 import { HANDOFF_WAIT_MS } from './src/sessions/new-conversation.js';
 import { effectiveName } from './src/util/effective-call.js';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
@@ -1137,6 +1138,47 @@ async function chatTurn(req, res, rec, priorTurn) {
     else if (gated.rewritten) console.log(`[server] outgoing filter rewrote reply (audience=${audienceTag})`);
   };
 
+  // A conversation that's outgrown the model rolls over (cache-stable prompts,
+  // pass 3b, Part D): my line in the old conversation, the rollover note, and
+  // a fresh conversation that opens with my handoff. Returns { line, extra }
+  // for the response (extra is _rolledOver, or _rolloverFailed with the plain
+  // reason), or null when there's no conversation to roll over (the provider's
+  // error then goes back as before).
+  const rollOverThisTurn = async () => {
+    const oldSessionId = sessionInfo?.sessionId ?? rec?.sessionId ?? null;
+    if (!oldSessionId || !isValidSessionId(oldSessionId)) return null;
+    const ro = await rollOverConversation({
+      oldSessionId, rec, model, provider, wardOwn: audienceTag === 'ward-private',
+      sizeTokens: approxTokens(enrichedMessages), messageCount: Array.isArray(messages) ? messages.length : null,
+      startNext: () => newWardConversation({ oldSessionId, reason: 'rollover' }),
+    });
+    if (!ro.ok) return { line: ro.line, extra: { _rolloverFailed: { error: ro.error, text: ro.text } } };
+    const next = ro.next.session;
+    return {
+      line: ro.line,
+      extra: { _rolledOver: { sessionId: next.sessionId, startedAt: next.startedAt, messages: next.messages, resend: !ro.toolsRan, handoff: ro.next.handoff } },
+    };
+  };
+  // The same, as a whole non-stream response body.
+  const rolledOverResponse = (ro) => ({
+    choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: ro.line } }],
+    ...ro.extra,
+    ...(rec ? { _turnRecord: { turnId: rec.turnId, messages: rec.messages() } } : {}),
+  });
+  // The same, as the end of a stream.
+  const endStreamWithRollover = (ro) => {
+    if (!res.headersSent) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader('X-Accel-Buffering', 'no');
+    }
+    res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { role: 'assistant', content: ro.line }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\n`);
+    res.write(`data: ${JSON.stringify(ro.extra)}\n\n`);
+    res.write('data: [DONE]\n\n');
+    return res.end();
+  };
+
   // ── Tool-call loop (loop mode only) ──────────────────────────────
   // Internal provider re-calls do NOT pass through the /api/chat rate
   // limiter — one user message costs one request against the limit no
@@ -1348,6 +1390,11 @@ async function chatTurn(req, res, rec, priorTurn) {
         return res.json(data);
       } catch (err) {
         if (err.status === 499) return; // client already gone — nothing to send
+        // Too big for the model: roll over instead of a dead end (pass 3b).
+        if (isContextOverflow(err.status, err.body)) {
+          const ro = await rollOverThisTurn();
+          if (ro) return res.json(rolledOverResponse(ro));
+        }
         res.status(err.status ?? 502).setHeader('Content-Type', 'application/json');
         return res.send(err.body ?? JSON.stringify({ error: err.message }));
       }
@@ -1443,6 +1490,12 @@ async function chatTurn(req, res, rec, priorTurn) {
           currentMsgs = await fallbackToStandins();
           round--;   // re-run this round with the stand-in messages
           continue;
+        }
+        // Too big for the model: roll over instead of a dead end (pass 3b),
+        // whether or not this turn's earlier rounds already streamed.
+        if (isContextOverflow(upstream.status, text)) {
+          const ro = await rollOverThisTurn();
+          if (ro) return endStreamWithRollover(ro);
         }
         if (!headersSent) {
           res.status(upstream.status).setHeader('Content-Type', 'application/json');
@@ -1730,6 +1783,11 @@ async function chatTurn(req, res, rec, priorTurn) {
     let text;
     try { text = await upstream.text(); }
     catch (err) { return failRaw(err); }
+    // Too big for the model: roll over instead of a dead end (pass 3b).
+    if (isContextOverflow(upstream.status, text)) {
+      const ro = await rollOverThisTurn();
+      if (ro) return res.json(rolledOverResponse(ro));
+    }
     res.status(upstream.status);
     res.setHeader('Content-Type', 'application/json');
     // RULE A at the one seam every non-stream reply crosses. A thinking model
@@ -1792,6 +1850,11 @@ async function chatTurn(req, res, rec, priorTurn) {
     let text;
     try { text = await upstream.text(); }
     catch (err) { return failRaw(err); }
+    // Too big for the model: roll over instead of a dead end (pass 3b).
+    if (isContextOverflow(upstream.status, text)) {
+      const ro = await rollOverThisTurn();
+      if (ro) return endStreamWithRollover(ro);
+    }
     res.status(upstream.status).setHeader('Content-Type', 'application/json');
     return res.send(text);
   }

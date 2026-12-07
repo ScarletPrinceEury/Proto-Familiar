@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 45;
+export const MANUAL_TOME_VERSION = 46;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -229,7 +229,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
 
   add(
     ['new conversation', 'clear chat', 'start fresh', '!new', 'handoff', 'note from our last conversation', 'last conversation'],
-    `[Manual: Starting fresh] {{user}} can start a fresh conversation with Clear chat in the web app, or \`!new\` on Discord (in our DM, or in a server room for that room). A conversation also ends by itself after a long quiet gap. Either way the old one goes to memory, and I write myself a short note about it (what I was in the middle of, what's still open, what we went through), which opens the next conversation, so I can pick up where we left off. If I couldn't write it, the new conversation says so instead. The note is written on the model set for "Notes between conversations" in Connections (it reads the whole conversation, so a model with a big context suits it); Settings → Session handoff turns it off.`,
+    `[Manual: Starting fresh] {{user}} can start a fresh conversation with Clear chat in the web app, or \`!new\` on Discord (in our DM, or in a server room for that room). A conversation also ends by itself after a long quiet gap. Either way the old one goes to memory, and I write myself a short note about it (what I was in the middle of, what's still open, what we went through), which opens the next conversation, so I can pick up where we left off. If I couldn't write it, the new conversation says so instead. And if a conversation ever gets too big for my model to read at once, I say so and we carry on in a fresh one the same way, with the message that didn't fit answered there. The note is written on the model set for "Notes between conversations" in Connections (it reads the whole conversation, so a model with a big context suits it); Settings → Session handoff turns it off.`,
     { comment: 'Starting fresh' },
   );
 

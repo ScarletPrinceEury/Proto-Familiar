@@ -116,6 +116,12 @@ export function createClaudeCodeBridge({
         messages: [...history, ...recorded],
       }, { logsDir, merge: true });
       if (!saved.ok) log('could not save the bridge turn:', saved.reason);
+      // The conversation got too big for the model and rolled over (pass 3b):
+      // the next bridge turn carries on in the fresh one.
+      if (data?._rolledOver?.sessionId) {
+        await mailbox.adoptSession?.(data._rolledOver);
+        log(`the conversation rolled over to ${data._rolledOver.sessionId}`);
+      }
       const notes = await mailbox.takeNotes({ via: 'bridge' }).catch(() => []);
       const usage = data?._usage ?? data?.usage ?? null;
       if (!reply) {
