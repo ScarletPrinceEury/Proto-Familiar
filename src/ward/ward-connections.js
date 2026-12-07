@@ -30,6 +30,7 @@ export const FEATURE_CONNECTIONS = [
   { key: 'reachout',       label: 'Warm reach-outs' },
   { key: 'tomeGraduation', label: 'Tome graduation' },
   { key: 'vision',         label: 'Describing images (vision)' },
+  { key: 'handoff',        label: 'Notes between conversations (handoff)' },
 ];
 
 /** Is this message the connection command? (`!connection`, `!conn`, `!model`,

@@ -61,7 +61,21 @@ export function proactiveSessionDisabled() {
   return process.env.PROTO_FAMILIAR_PROACTIVE_SESSION_DISABLED === '1';
 }
 
-export async function appendWardProactiveTurn({ text, kind = null, messageId = null, logsDir, bindingsFile, now = Date.now } = {}) {
+// `rotate` (pass 3): when my human's conversation has idled out, the caller's
+// rotate({ oldSessionId, makeFresh }) ends it properly (memory + my handoff note)
+// and returns { ok, session } for the fresh one this message opens. Without it,
+// or if it fails, a fresh id is minted here as before.
+/** A fresh session log opened by a proactive message. */
+function freshProactiveSession(sessionId, iso) {
+  return {
+    sessionId, startedAt: iso, endedAt: null, provider: null, model: null,
+    audienceTag: 'ward-private',
+    location: { platform: 'proactive', kind: 'reachout', label: 'From my Familiar' },
+    participants: [], messages: [],
+  };
+}
+
+export async function appendWardProactiveTurn({ text, kind = null, messageId = null, logsDir, bindingsFile, now = Date.now, rotate = null } = {}) {
   try {
     if (proactiveSessionDisabled()) return { ok: false, reason: 'disabled' };
     const content = stripLlmTimestamps(String(text ?? '').trim());
@@ -78,7 +92,12 @@ export async function appendWardProactiveTurn({ text, kind = null, messageId = n
       catch { existing = null; }
       const lastAt = new Date(b?.lastTurnAt ?? existing?.updatedAt ?? 0).getTime();
       if (!Number.isFinite(lastAt) || (nowMs - lastAt) >= SESSION_IDLE_ROTATE_MS) {
+        const oldSessionId = sessionId;
         sessionId = null; existing = null;   // idled → fresh session, so the reply threads to THIS message
+        if (typeof rotate === 'function') {
+          const r = await rotate({ oldSessionId, makeFresh: () => freshProactiveSession(sessionSlugId(), iso) }).catch(() => null);
+          if (r?.ok && r.session?.sessionId) { sessionId = r.session.sessionId; existing = r.session; }
+        }
       }
     }
     if (!sessionId) sessionId = sessionSlugId();
@@ -92,12 +111,7 @@ export async function appendWardProactiveTurn({ text, kind = null, messageId = n
       role: 'assistant', content, meta: { proactive: true, ...(kind ? { kind } : {}) },
     }], iso);
 
-    const data = existing ?? {
-      sessionId, startedAt: iso, endedAt: null, provider: null, model: null,
-      audienceTag: 'ward-private',
-      location: { platform: 'proactive', kind: 'reachout', label: 'From my Familiar' },
-      participants: [], messages: [],
-    };
+    const data = existing ?? freshProactiveSession(sessionId, iso);
     data.sessionId = sessionId;
     data.messages = [...(Array.isArray(data.messages) ? data.messages : []), msg];
     data.updatedAt = iso;

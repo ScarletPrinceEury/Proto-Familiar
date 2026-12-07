@@ -321,8 +321,24 @@ lifecycle of the autonomous loops:
   a graph node; the link POST also fires description→node graduation).
   All refuse politely when vision is off.
 - `POST /api/interest/engage` — fire-and-forget engagement bump.
-- `POST /api/session/handoff` — store session-end intent for the
-  next session.
+- `POST /api/session/new {sessionId?, reason?}` — end my human's conversation
+  and start the next, server-side (0.14.148, cache-stable prompts pass 3): the
+  old one gets its end stamp and goes to memory, the shared pointer moves to a
+  fresh session at once, and the Familiar's handoff note opens it. Clear chat
+  and the web's idle end call it; Discord's `!new` and 6-hour rotation and an
+  idled-out proactive message run the same function (`src/sessions/`:
+  `handoff.js` writes the note from the WHOLE conversation, in parts when it's
+  too big for one call, on the `handoff` feature connection;
+  `new-conversation.js` is `startNewConversation`; `conversation-endings.js`
+  wires both). The note is an app note (`noteType: 'handoff'`), the
+  conversation's first message, so it's in history (and cached) for the whole
+  conversation; a note that can't be written leaves a plain failure note
+  (`handoff-failed`). Unruh keeps a copy for the Temporal editor's Handoff tab,
+  marked consumed once placed. A shared room's note is written from that room's
+  transcript alone, without the identity block; villager DMs get none. An open
+  page follows a moved pointer through its poll (`followMovedPointer`).
+- `POST /api/session/handoff` — store a handoff in Unruh directly (the browser
+  no longer writes one; kept for external callers).
 
 **Logs / Tomes:** familiar endpoints for session JSON and Tome CRUD.
 

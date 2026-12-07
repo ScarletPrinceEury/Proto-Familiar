@@ -1646,11 +1646,12 @@ export async function saveBookmark({ topic, resource, note } = {}) {
  * Best-effort: a down Unruh just means the next session starts cold.
  *
  * @param {{ intent?: string, threads?: string[], sessionId?: string }} args
- * @returns {Promise<boolean>}
+ * @returns {Promise<{ok: boolean, id?: string}>} the stored row's id, so a
+ *   handoff placed in the next conversation can be marked consumed (pass 3)
  */
 export async function recordHandoff({ intent, threads, sessionId } = {}) {
   await startThalamus();
-  if (!unruhClient) return false;
+  if (!unruhClient) return { ok: false };
   try {
     const r = await unruhClient.callTool({
       name: 'session_set_handoff',
@@ -1661,11 +1662,12 @@ export async function recordHandoff({ intent, threads, sessionId } = {}) {
       },
     });
     const err = mcpToolError(r);
-    if (err) { console.error('[thalamus] session_set_handoff rejected:', err); return false; }
-    return true;
+    if (err) { console.error('[thalamus] session_set_handoff rejected:', err); return { ok: false }; }
+    const out = parseToolText(r, { ok: true });
+    return { ok: out?.ok !== false, id: out?.id ?? null };
   } catch (err) {
     console.error('[thalamus] session_set_handoff failed:', err?.message ?? err);
-    return false;
+    return { ok: false };
   }
 }
 
