@@ -118,7 +118,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const LOGS_DIR  = path.join(REPO_ROOT, 'logs');
 const MAP_FILE  = path.join(REPO_ROOT, 'tomes', '.discord-map.json');
 
-const API_BASE = 'https://discord.com/api/v10';
+// Discord's REST API. PROTO_FAMILIAR_DISCORD_API_BASE points it at a local fake
+// for route tests (tests/helpers/fake-discord.mjs). Only a loopback http URL is
+// honoured, so a stray setting can never send the bot token anywhere else.
+const API_BASE = discordApiBase(process.env.PROTO_FAMILIAR_DISCORD_API_BASE);
+export function discordApiBase(raw) {
+  const s = String(raw ?? '').trim();
+  if (/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i.test(s)) return s.replace(/\/+$/, '');
+  return 'https://discord.com/api/v10';
+}
 
 // GUILDS | GUILD_VOICE_STATES | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
 // MESSAGE_CONTENT is a privileged intent — the ward must enable it on

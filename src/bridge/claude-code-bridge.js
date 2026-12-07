@@ -105,7 +105,14 @@ export function createClaudeCodeBridge({
       // A failed turn is already in the log as far as it got (my message, any
       // tools that ran, a cut-off note); the next turn reads it from there.
       if (!res.ok) return { ok: false, error: `the chat turn failed (HTTP ${res.status}): ${JSON.stringify(data)?.slice(0, 200)}` };
-      const reply = stripLlmTimestamps(extractTurnReply(data?.choices?.[0] ?? {})).trim();
+      const finalReply = stripLlmTimestamps(extractTurnReply(data?.choices?.[0] ?? {})).trim();
+      // What I wrote alongside my tool calls is part of my reply too ("let me
+      // look in my tomes first…"). Only my last round's words used to come
+      // back, so Claude Code never saw the rest (the same gap Discord had,
+      // 0.14.144). Each round's words, then the last, as a voice call speaks them.
+      const roundWords = (Array.isArray(data?._toolRounds) ? data._toolRounds : [])
+        .map(r => (typeof r?.content === 'string' ? stripLlmTimestamps(r.content).trim() : '')).filter(Boolean);
+      const reply = finalReply ? [...roundWords, finalReply].join('\n\n') : '';
       const toolsUsed = (Array.isArray(data?._toolRounds) ? data._toolRounds : [])
         .flatMap(r => (Array.isArray(r.toolCalls) ? r.toolCalls : []).map(effectiveName).filter(Boolean));
       const recorded = Array.isArray(data?._turnRecord?.messages) ? data._turnRecord.messages : [];
