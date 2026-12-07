@@ -22,7 +22,7 @@
  * Map remain their surface.
  */
 
-import { expandOccurrences, localDateKey } from './recurrence.js';
+import { expandOccurrences, localDateKey, localNaiveIso } from './recurrence.js';
 import { relativeTime } from '../../relative-time.js';
 import { forecastAtHour, isAdverseHour, formatItemWeather } from '../weather/weather-format.js';
 
@@ -79,12 +79,6 @@ export function effectiveLeadMs(node, defaultLeadMs) {
 function whenMsOf(node) {
   const t = new Date(node?.when ?? '').getTime();
   return Number.isFinite(t) ? t : null;
-}
-
-function localNaiveIso(ms) {
-  const d = new Date(ms);
-  const p = (n) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 function inAlertWindow(whenMs, nowMs, leadMs, graceMs) {

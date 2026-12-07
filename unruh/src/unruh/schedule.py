@@ -436,12 +436,18 @@ def get_due_reminders(
     now: str | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """Return reminder nodes whose when_ts has arrived and that have
-    not yet been resolved (fired / cancelled / done).
+    """Return ONE-TIME reminder nodes whose when_ts has arrived and that
+    have not yet been resolved (fired / cancelled / done).
 
-    `now` is an ISO-8601 UTC string; if omitted, the current wall
+    `now` is a local-naive ISO-8601 string; if omitted, the current wall
     clock is used. Returning a list (not a generator) keeps the MCP
     JSON shape simple.
+
+    Repeating reminders (payload.recurrence) are left out: their when_ts
+    is only the first date, and the rest are computed Node-side
+    (recurring-reminders.js), which fires each date and marks it with
+    resolve_occurrence. Returning the anchor here is what used to fire a
+    series once and then end it.
 
     Pure read — does NOT mark anything fired. Callers do that with
     schedule.resolve(id, 'fired') after delivery succeeds, so a
@@ -456,6 +462,7 @@ def get_due_reminders(
               AND resolution IS NULL
               AND when_ts IS NOT NULL
               AND when_ts <= ?
+              AND json_extract(payload_json, '$.recurrence') IS NULL
             ORDER BY when_ts ASC
             LIMIT ?""",
         (now, limit),
@@ -599,13 +606,16 @@ def reminders_health(conn: sqlite3.Connection) -> dict[str, Any]:
 
     Reports:
       - total reminders in the DB
-      - pending (resolution IS NULL)
-      - overdue (resolution IS NULL AND when_ts <= now): if this
-        number grows monotonically, the scheduler is stuck.
-      - next_fires_at: when the next pending reminder will fire,
-        or None.
-      - last_fired: ISO of the most-recently-fired reminder (a sanity
-        check that something actually ran recently).
+      - pending (one-time, resolution IS NULL)
+      - overdue (one-time, resolution IS NULL AND when_ts <= now): if
+        this number grows monotonically, the scheduler is stuck.
+      - recurring: repeating reminders still running. Their when_ts is
+        only the first date, so they'd sit in `overdue` forever; their
+        dates are fired Node-side and counted here instead.
+      - next_fires_at: when the next pending one-time reminder will
+        fire, or None.
+      - last_fired: ISO of the most-recently-fired one-time reminder (a
+        sanity check that something actually ran recently).
 
     The Node-side scheduler calls this on every tick and logs a
     warning if `overdue` keeps growing across ticks. Surfacing
@@ -615,16 +625,20 @@ def reminders_health(conn: sqlite3.Connection) -> dict[str, Any]:
     totals = conn.execute(
         """SELECT
               COUNT(*) AS total,
-              SUM(CASE WHEN resolution IS NULL                          THEN 1 ELSE 0 END) AS pending,
-              SUM(CASE WHEN resolution IS NULL AND when_ts <= ?         THEN 1 ELSE 0 END) AS overdue
-            FROM nodes
-           WHERE layer = 'schedule' AND type = 'reminder'""",
+              SUM(CASE WHEN resolution IS NULL AND NOT rec                THEN 1 ELSE 0 END) AS pending,
+              SUM(CASE WHEN resolution IS NULL AND NOT rec AND when_ts <= ? THEN 1 ELSE 0 END) AS overdue,
+              SUM(CASE WHEN resolution IS NULL AND rec                    THEN 1 ELSE 0 END) AS recurring
+            FROM (SELECT resolution, when_ts,
+                         json_extract(payload_json, '$.recurrence') IS NOT NULL AS rec
+                    FROM nodes
+                   WHERE layer = 'schedule' AND type = 'reminder')""",
         (now,),
     ).fetchone()
     next_row = conn.execute(
         """SELECT when_ts FROM nodes
             WHERE layer = 'schedule' AND type = 'reminder'
               AND resolution IS NULL AND when_ts IS NOT NULL
+              AND json_extract(payload_json, '$.recurrence') IS NULL
             ORDER BY when_ts ASC LIMIT 1""",
     ).fetchone()
     last_row = conn.execute(
@@ -637,6 +651,7 @@ def reminders_health(conn: sqlite3.Connection) -> dict[str, Any]:
         "total":          int(totals["total"]   or 0),
         "pending":        int(totals["pending"] or 0),
         "overdue":        int(totals["overdue"] or 0),
+        "recurring":      int(totals["recurring"] or 0),
         "next_fires_at":  next_row["when_ts"]    if next_row else None,
         "last_fired":     last_row["updated_at"] if last_row else None,
         "now":            now,

@@ -1205,9 +1205,23 @@ twin, `!consolidate memory` / the "Roll up memories" button, calls the existing
 console↔UI parity rule in practice: every ward console command has a UI control.
 
 **`reminders-loop.js`** — autonomous singleton. Every 30s, calls
-Unruh's `reminders_due` MCP tool, enqueues each into the outbox
-(idempotent on origin id so retries don't double-fire), then marks
-the schedule node `resolution='fired'`. The frontend's outbox poller
+Unruh's `reminders_due` MCP tool for due one-time reminders, enqueues
+each into the outbox (idempotent on origin id so retries don't
+double-fire), then marks the schedule node `resolution='fired'`.
+**Repeating reminders (0.14.146, `recurring-reminders.js`)** fire on
+every date of their series: `reminders_due` leaves them out (their
+`when_ts` is only the first date), and `reminderSource` expands
+`listRecurring` with the JS expander, picks each series' most recent
+arrived date (only that one after downtime; never a date from before
+the reminder's `created_at` except its own first date; never a date
+that already has a resolution), enqueues it with origin id
+`<id>:<YYYY-MM-DD>`, and marks that date alone via
+`resolve_occurrence` (`payload.resolutions[date]='fired'`), so the
+series stays open until its rule ends. A bare `until` date counts the
+whole day (`untilMsOf`). Before this, the anchor came through
+`reminders_due` and was resolved whole with `series:true`, so every
+repeating reminder fired once and ended. `reminders_health` counts
+running series apart (`recurring`) instead of as overdue. The frontend's outbox poller
 turns each item into an assistant chat message in the active session.
 Health-watch warns when `overdue` climbs across consecutive ticks.
 The same tick also carries the **event lead-time alert pass**
@@ -3175,7 +3189,7 @@ Recurring anchors are dropped from the merged window if they'd otherwise appear 
 - HTTP `POST /api/temporal/schedule/:id/resolve_occurrence`
 - Temporal-editor "✓ done" / "✕ cancel" buttons auto-route to the per-occurrence endpoint when the item is an expanded occurrence (carries `__occurrence_of`).
 
-The anchor's own `resolution` column still cancels the WHOLE series rather than one occurrence — but ending a whole recurring series is **fail-closed** (0.8.99). `schedule.resolve()` raises `RecurringSeriesError` on a recurring node unless the caller passes `series=True`; the `schedule_resolve` MCP tool surfaces this as `{ok:false, code:'recurring_needs_scope', id, label}`. This exists because the destructive whole-series cancel was the silent default of an ambiguous call — "cancel this week's wash day" almost always means one occurrence, and the Familiar (or a UI click on the anchor) could wipe out every future Sunday by omitting `occurrence_date`. Now the caller must opt in: pass `occurrence_date` for one instance (the usual path), or `scope:'series'` (BUILTIN_TOOL) / `series:true` (MCP/HTTP) to deliberately end the series. The reminders-fire path (`fireReminder`) passes `series:true` so its historical whole-node semantics are preserved. The temporal-editor's whole-node resolve confirms via a dialog before ending a series.
+The anchor's own `resolution` column still cancels the WHOLE series rather than one occurrence — but ending a whole recurring series is **fail-closed** (0.8.99). `schedule.resolve()` raises `RecurringSeriesError` on a recurring node unless the caller passes `series=True`; the `schedule_resolve` MCP tool surfaces this as `{ok:false, code:'recurring_needs_scope', id, label}`. This exists because the destructive whole-series cancel was the silent default of an ambiguous call — "cancel this week's wash day" almost always means one occurrence, and the Familiar (or a UI click on the anchor) could wipe out every future Sunday by omitting `occurrence_date`. Now the caller must opt in: pass `occurrence_date` for one instance (the usual path), or `scope:'series'` (BUILTIN_TOOL) / `series:true` (MCP/HTTP) to deliberately end the series. The reminders scheduler never ends a series: since 0.14.146 it marks each fired date with `resolve_occurrence`, and resolves a one-time reminder with `series:false` (it used to pass `series:true`, which ended every repeating reminder at its first fire). The temporal-editor's whole-node resolve confirms via a dialog before ending a series.
 
 UI: the temporal-editor schedule-create form has a **Repeats** dropdown with the common presets. The Familiar's `schedule_add_*` BUILTIN_TOOLS accept a `recurrence` object so the model can set arbitrary rules — including the "last Friday" pattern — directly from chat.
 
@@ -3515,7 +3529,7 @@ that is the contract talking — update all seams together or stop.
 |---|---|---|---|
 | Memorization | 5s tick | `PROTO_FAMILIAR_MEMORIZE_DISABLED=1` | Drains queue of session-memorization jobs |
 | Pondering | 1min tick + tier-based interval | Settings toggle + `PROTO_FAMILIAR_PONDERING_DISABLED=1` | Picks an interest, ponders it, writes a real tome entry. When web search is on, a tick may first do bounded unattended research (`ponder-research.js` + `ponder-web-budget.js`, §8.5): the model names searches/URLs, code executes the reads under a shared daily budget, sources are cited in the ponder and audited under surface `pondering`. Settings toggle + `PROTO_FAMILIAR_PONDER_WEB_DISABLED=1` |
-| Reminders | 30s tick | `PROTO_FAMILIAR_REMINDERS_DISABLED=1` | Polls `reminders_due`, enqueues into outbox, marks fired; same tick runs event lead-time alerts (`PROTO_FAMILIAR_EVENT_ALERTS_DISABLED=1` to silence those alone), the weather refresh (self-gated to a 6h cadence; `PROTO_FAMILIAR_WEATHER_DISABLED=1`), and elapsed-stamping of long-past unresolved events (self-gated hourly; `PROTO_FAMILIAR_ELAPSED_STAMP_DISABLED=1`) — both ride this tick rather than spinning their own loops |
+| Reminders | 30s tick | `PROTO_FAMILIAR_REMINDERS_DISABLED=1` | Polls `reminders_due` (one-time) and the repeating reminders' due dates (`recurring-reminders.js`), enqueues into outbox, marks fired (per date for a series); same tick runs event lead-time alerts (`PROTO_FAMILIAR_EVENT_ALERTS_DISABLED=1` to silence those alone), the weather refresh (self-gated to a 6h cadence; `PROTO_FAMILIAR_WEATHER_DISABLED=1`), and elapsed-stamping of long-past unresolved events (self-gated hourly; `PROTO_FAMILIAR_ELAPSED_STAMP_DISABLED=1`) — both ride this tick rather than spinning their own loops |
 | Page watches | 5min base tick + per-watch interval (~6h default, 15min floor) | Settings toggle + `PROTO_FAMILIAR_PAGE_WATCH_DISABLED=1` | Re-reads each watched URL over the static read path, diffs in code, and only on a real change asks the LLM whether to surface an outbox banner (§9 Horizon #1; `page-watch.js` + `page-watch-loop.js`). Inert until a watch is registered. `logs/page-watch-events.jsonl` |
 | Silence triage | 5min tick + LLM-set cool-down | `PROTO_FAMILIAR_TRIAGE_DISABLED=1` | LLM decides "should I reach out?" given threat + silence |
 | Warm reach-out | 10min tick + LLM-set cool-down | Settings toggle + `PROTO_FAMILIAR_WARMTH_DISABLED=1` | Warm non-crisis outreach (ward banner or warm-villager DM); stands down at moderate+ threat |
