@@ -499,6 +499,12 @@ the prompt was already built). All three of those were live in this
 codebase, passing every existing test, until someone watched the actual
 behavior. A pipeline test is what closes that gap — root cause #4 in this
 post-mortem was zero pipeline-level execution of the orchestration paths.
+**Route-level tests (0.14.150):** `tests/helpers/boot-server.mjs` boots the real
+`server.js` in an isolated temp copy (its own settings, logs and tomes; loops,
+Unruh and Phylactery off) against a stub model, and `tests/helpers/fake-discord.mjs`
+fakes Discord's REST + gateway for it (`PROTO_FAMILIAR_DISCORD_API_BASE`, loopback
+only). Use them when a change lives in `/api/chat` or a Discord turn; see
+`tests/api-chat-route.test.mjs` and `tests/discord-route.test.mjs`.
 
 ## ⚠️ Every capability I give the Familiar must be reachable BY the Familiar
 
