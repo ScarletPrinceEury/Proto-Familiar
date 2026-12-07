@@ -58,6 +58,8 @@ import { extractTurnReply, deadlineSignal, isTimeoutError, isUsageLimitError } f
 import { sendWithNames } from '../../name-field.js';
 import { logDiscordWrite } from './discord-write-log.js';
 import { enqueueSessionByDay, readConsentPending, pruneConsentPending } from '../memory/memorization.js';
+import { newWardConversation, endingDeps } from '../sessions/conversation-endings.js';
+import { startNewConversation } from '../sessions/new-conversation.js';
 import {
   isConsentCommand, parseConsentCommand, buildConsentMenu, applyConsentSet, consentHelpText,
   CONSENT_CID, buildConsentHomeView, buildCategoryView, buildMemoriesView, buildPendingView, buildDoneView,
@@ -83,7 +85,7 @@ import { recordKnock, recordLocationKnock, recordServer } from '../village/knock
 import { gateRoomReply } from '../safety/outgoing-filter.js';
 import { releaseRefusalText } from '../village/held-relays.js';
 import { enqueueOutbox, acknowledgePendingByKind } from '../safety/outbox.js';
-import { writeSessionLog as writeSessionLogShared } from '../sessions/session-log.js';
+import { writeSessionLog as writeSessionLogShared, mergeMessages as mergeSessionMessages } from '../sessions/session-log.js';
 import { getSessionBinding, setSessionBinding, WARD_PRIVATE_KEY, SESSION_IDLE_ROTATE_MS } from '../sessions/session-bindings.js';
 
 // Auto-unify: the ward's Discord DM shares ONE session with their web private
@@ -1156,6 +1158,68 @@ async function writeSessionLog(data) {
   if (!r.ok) console.warn(`[discord] session log write failed: ${r.reason}`);
 }
 
+/** A fresh session log for a Discord location. */
+function freshDiscordSession(locationKey, locationLabel, kind, nowMs = Date.now()) {
+  return {
+    sessionId: sessionSlugId(),  // readable log filename (s-YYYYMMDD-xxxx)
+    startedAt: new Date(nowMs).toISOString(),
+    endedAt: null,
+    provider: null,
+    model: null,
+    audienceTag: null,
+    messages: [],
+    location: { platform: 'discord', key: locationKey, label: locationLabel, kind },
+    participants: [],
+    updatedAt: new Date(nowMs).toISOString(),
+  };
+}
+
+// Notes still being written for a rotated session (pass 3): a turn about to
+// answer in that session waits a little for it (awaitRotationNote).
+const _pendingHandoffs = new Map();
+const ROTATION_NOTE_WAIT_MS = 20_000;
+
+/**
+ * End a location's conversation and start the next, under the session-map
+ * lock the caller holds. My human's own conversation (bindKey) goes through
+ * the shared pointer; a guild room through its map entry; a villager DM ends
+ * and goes to memory without a note (the signed spec covers my human's
+ * conversation and group rooms). Returns the fresh session, or null when the
+ * new log couldn't be written (the caller then starts one the old way).
+ */
+async function rotateLocationLocked({ map, entry, locationKey, locationLabel, kind, bindKey, reason }) {
+  const makeFresh = () => freshDiscordSession(locationKey, locationLabel, kind);
+  let r;
+  if (bindKey) {
+    r = await newWardConversation({ oldSessionId: entry?.sessionId ?? null, reason, waitMs: 0, makeFresh });
+  } else {
+    const deps = endingDeps({ wardOwn: false });
+    r = await startNewConversation({
+      oldSession: entry?.sessionId ? await readSessionLog(entry.sessionId) : null,
+      reason, waitMs: 0, makeFresh, ...deps,
+      handoffOn: deps.handoffOn && kind === 'group',
+      bind: async (fresh) => { map[locationKey] = { sessionId: fresh.sessionId, lastTurnAt: fresh.startedAt }; await writeMap(map); },
+    });
+  }
+  if (!r?.ok) { console.warn(`[discord] rotating ${locationKey} failed: ${r?.error ?? 'unknown'}`); return null; }
+  _pendingHandoffs.set(r.session.sessionId, r.settled);
+  r.settled.finally(() => setTimeout(() => _pendingHandoffs.delete(r.session.sessionId), 60_000).unref?.());
+  return r.session;
+}
+
+/** A turn in a just-rotated session waits (bounded) for my note to land, then
+ *  reads it into the session it's about to answer in. */
+async function awaitRotationNote(session) {
+  const pending = _pendingHandoffs.get(session?.sessionId);
+  if (!pending) return;
+  _pendingHandoffs.delete(session.sessionId);
+  let timer;
+  await Promise.race([pending, new Promise((r) => { timer = setTimeout(r, ROTATION_NOTE_WAIT_MS); timer.unref?.(); })]);
+  clearTimeout(timer);
+  const log = await readSessionLog(session.sessionId);
+  if (log?.messages?.length) session.messages = mergeSessionMessages(session.messages ?? [], log.messages);
+}
+
 /** Get (or rotate) the session for a location. One location = one live
  *  session thread; a long idle gap starts a fresh session so logs stay
  *  bounded and "sessions" keep meaning something. */
@@ -1173,37 +1237,13 @@ async function sessionForLocation(locationKey, locationLabel, kind, { bindKey = 
         const log = await readSessionLog(entry.sessionId);
         if (log) return log;
       } else {
-        // session idled out — memorize it before rotating
-        const oldLog = await readSessionLog(entry.sessionId);
-        if (oldLog?.messages?.length >= 2) {
-          const settings = readSettingsSync();
-          const conn = primaryConnectionFrom(settings);
-          if (connectionReady(conn)) {
-            enqueueSessionByDay({
-              sessionId: oldLog.sessionId,
-              messages:  oldLog.messages,
-              provider:  conn.provider,
-              apiKey:    conn.apiKey,
-              model:     conn.model,
-              baseUrl:   conn.baseUrl,
-              audienceTag: oldLog.audienceTag ?? 'ward-private',
-            }).catch(err => console.warn('[discord] memorize on rotate failed:', err.message));
-          }
-        }
+        // The conversation idled out: it ends, goes to memory, and the next one
+        // opens with my note about it (pass 3, conversation-endings.js).
+        const rotated = await rotateLocationLocked({ map, entry, locationKey, locationLabel, kind, bindKey, reason: 'rotation' });
+        if (rotated) return rotated;
       }
     }
-    const fresh = {
-      sessionId: sessionSlugId(),  // readable log filename (s-YYYYMMDD-xxxx)
-      startedAt: new Date(nowMs).toISOString(),
-      endedAt: null,
-      provider: null,
-      model: null,
-      audienceTag: null,
-      messages: [],
-      location: { platform: 'discord', key: locationKey, label: locationLabel, kind },
-      participants: [],
-      updatedAt: new Date(nowMs).toISOString(),
-    };
+    const fresh = freshDiscordSession(locationKey, locationLabel, kind, nowMs);
     if (bindKey) {
       await setSessionBinding(bindKey, fresh.sessionId, { at: fresh.startedAt });
     } else {
@@ -1478,6 +1518,30 @@ async function respondToInteraction(token, interaction, { type = 7, data }) {
 // isWard at the call site); a villager typing "/update" is just chat.
 function isUpdateCommand(content) {
   return /^\/update(\s+now)?\s*$/i.test(String(content ?? '').trim());
+}
+
+// Ward-only `!new` (pass 3): end this conversation and start a fresh one,
+// the same function as the web's Clear chat. In my human's DM it moves the
+// shared pointer (the web follows); in a guild room it rotates that room. A
+// villager typing it is just chat.
+export function isNewCommand(content) {
+  return /^!new\s*$/i.test(String(content ?? '').trim());
+}
+
+async function handleNewCommand(gw, { msg, decision }) {
+  const say = (text) => sendChannelMessage(gw.config.token, msg.channel_id, text).catch(() => {});
+  const registry = await getRegistry();
+  const regLoc = (registry.locations ?? []).find(l => l.key === decision.locationKey);
+  const label = regLoc?.label ?? `Discord channel ${msg.channel_id}`;
+  const kind = decision.kind === 'guild' ? 'group' : 'private';
+  const bindKey = (decision.kind === 'ward-dm' && sessionUnifyEnabled()) ? WARD_PRIVATE_KEY : null;
+  const fresh = await withLock('discord:session-map', async () => {
+    const map = await readMap();
+    const entry = bindKey ? await getSessionBinding(bindKey) : map[decision.locationKey];
+    return rotateLocationLocked({ map, entry, locationKey: decision.locationKey, locationLabel: label, kind, bindKey, reason: 'new' });
+  });
+  if (!fresh) return say("I couldn't start a fresh conversation just now (the new log wouldn't write). The current one carries on.");
+  return say('Started a fresh conversation. The last one is going to memory.');
 }
 
 // Ward-only `!consolidate [ponderings|memory]` — the DM twin of the UI's
@@ -2859,7 +2923,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     }
     if (decision.kind === 'ward-dm') {
       await sendChannelMessage(gw.config.token, msg.channel_id,
-        '`!consent` is the villagers\' menu about themselves. For your own controls here: `!queue` to review what I\'m holding for your OK, `!connection` to pick where I run. Your full settings live in the web app\'s Village and Connections panels.').catch(() => {});
+        '`!consent` is the villagers\' menu about themselves. For your own controls here: `!new` to start a fresh conversation, `!queue` to review what I\'m holding for your OK, `!connection` to pick where I run. Your full settings live in the web app\'s Village and Connections panels.').catch(() => {});
       return;
     }
     // In a guild room: ignore quietly (personal data never renders in a room).
@@ -2898,6 +2962,9 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // villager DMs and guild rooms keep their own per-location session.
   const bindKey = (decision.kind === 'ward-dm' && sessionUnifyEnabled()) ? WARD_PRIVATE_KEY : null;
   const session = await sessionForLocation(decision.locationKey, label, decision.kind === 'guild' ? 'group' : 'private', { bindKey });
+  // Just rotated after a long gap: my note about the last conversation is
+  // being written; wait a little so this reply has it (pass 3).
+  await awaitRotationNote(session);
   // A real incoming message supersedes any pending revisit for this location.
   cancelRevisitsForLocation(decision.locationKey).catch(() => {});
   if (!decision.isWard && decision.speakerName) {
@@ -3940,6 +4007,12 @@ function onDispatch(t, d) {
         {
           const voiceAction = decision.isWard ? parseVoiceCommand(d.content) : null;
           if (voiceAction) { await handleVoiceCommand(gw, d, voiceAction); return; }
+        }
+
+        // Ward-only `!new` (pass 3): a fresh conversation, in the DM or a guild room.
+        if (decision.isWard && (decision.kind === 'ward-dm' || decision.kind === 'guild') && isNewCommand(d.content)) {
+          await handleNewCommand(gw, { msg: d, decision });
+          return;
         }
 
         // Ward-only console commands, ward-DM only (personal data + settings

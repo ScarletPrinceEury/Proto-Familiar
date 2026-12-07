@@ -11,7 +11,12 @@
 >   `src/util/effective-call.js`). The web streaming loop's `use_tool` path gets
 >   its route-level test with the `/api/chat` boot harness; the behavioural check
 >   on my human's live model runs after the restart.
-> - **Next:** pass 3 (handoff, `!new`, rollover).
+> - **Pass 3a shipped (0.14.148):** Parts F + C (`src/sessions/handoff.js`,
+>   `new-conversation.js`, `conversation-endings.js`; `POST /api/session/new`,
+>   `!new`). Villager DMs end without a note (the spec names my human's
+>   conversation and group rooms); a room's note is written without the identity
+>   block.
+> - **Next:** pass 3b, Part D (rollover).
 > - `!new` stays in as an optional manual command alongside rollover (ward,
 >   2026-12-05) and is built in pass 3 with the handoff. The rule this implements is `CLAUDE.md` → "Cache-stable
 > prompts"; the layout and the known gaps are in `docs/architecture.md` →

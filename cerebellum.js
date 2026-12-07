@@ -706,7 +706,15 @@ export async function enqueueAndDispatch(args, deps = {}) {
       // Share the outbox id so the web's own outbox-injection treats this as the
       // same message, not a second copy (the log merges by id; the browser's
       // pollSessionDelta skips proactive turns).
-      await appendWardProactiveTurn({ text: formatItemForPush(item), kind: args.kind, messageId: proactiveMessageId(enq.id), logsDir: LOGS_DIR });
+      await appendWardProactiveTurn({
+        text: formatItemForPush(item), kind: args.kind, messageId: proactiveMessageId(enq.id), logsDir: LOGS_DIR,
+        // An idled-out conversation ends properly first (memory + my handoff note,
+        // pass 3). Loaded on use: conversation-endings imports this module.
+        rotate: async ({ oldSessionId, makeFresh }) => {
+          const { newWardConversation } = await import('./src/sessions/conversation-endings.js');
+          return newWardConversation({ oldSessionId, reason: 'rotation', waitMs: 0, makeFresh });
+        },
+      });
     }
   }
   return enq;

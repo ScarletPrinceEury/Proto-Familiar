@@ -221,6 +221,8 @@ import { withCorePrompts } from './core-prompts.js';
 import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
 import { planTurnTools, useToolContext, executeCall } from './src/tools/tools-at-depth.js';
+import { newWardConversation } from './src/sessions/conversation-endings.js';
+import { HANDOFF_WAIT_MS } from './src/sessions/new-conversation.js';
 import { effectiveName } from './src/util/effective-call.js';
 import { settleTextToolCalls, createDsmlStreamGuard, guardStreamEvent } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
@@ -3084,12 +3086,34 @@ app.post('/api/bridge/claude-code/inbox/take', async (req, res) => {
 
 app.post('/api/session/handoff', async (req, res) => {
   const { intent, threads, sessionId } = req.body ?? {};
-  const ok = await recordHandoff({
+  const r = await recordHandoff({
     intent: typeof intent === 'string' ? intent : null,
     threads: Array.isArray(threads) ? threads : [],
     sessionId: typeof sessionId === 'string' ? sessionId : null,
   });
-  res.json({ ok });
+  res.json({ ok: !!r?.ok });
+});
+
+// POST /api/session/new {sessionId?, reason?} — end my human's conversation and
+// start the next one, server-side (cache-stable prompts, pass 3): the old one
+// gets its end stamp and goes to memory, the shared pointer moves to a fresh
+// session at once, and my handoff note opens it (conversation-endings.js). Clear
+// chat and the web's idle end call this; `!new` on Discord is the same function.
+// Waits a little for the note; one that's slower lands in the new conversation
+// when it's written (the page's poll picks it up). `sessionId` is the page's
+// current conversation (default: the shared pointer).
+app.post('/api/session/new', async (req, res) => {
+  const { sessionId, reason } = req.body ?? {};
+  if (sessionId != null && !isValidSessionId(sessionId)) return res.status(400).json({ ok: false, error: 'Invalid session ID.' });
+  const why = ['clear', 'idle'].includes(reason) ? reason : 'new';
+  try {
+    const r = await newWardConversation({ oldSessionId: sessionId ?? null, reason: why, waitMs: why === 'clear' ? 15_000 : HANDOFF_WAIT_MS });
+    if (!r.ok) return res.status(500).json({ ok: false, error: r.error });
+    res.json({ ok: true, sessionId: r.session.sessionId, startedAt: r.session.startedAt, messages: r.session.messages, handoff: r.handoff });
+  } catch (err) {
+    console.error('[sessions] /api/session/new failed:', err?.message ?? err);
+    res.status(500).json({ ok: false, error: String(err?.message ?? err) });
+  }
 });
 
 // ── Log endpoints ───────────────────────────────────────────────

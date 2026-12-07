@@ -914,8 +914,9 @@ const FEATURE_CONNECTIONS = [
   { key: 'reachout',       label: 'Warm reach-outs' },
   { key: 'tomeGraduation', label: 'Tome graduation' },
   { key: 'vision',         label: 'Describing images (vision)' },
-  // Session-handoff summaries are generated client-side on the chat connection,
-  // so they already follow whatever you're chatting on — no separate routing.
+  // The note your Familiar writes when a conversation ends (server-side since
+  // 0.14.148). A model with a big context suits it: it reads the whole thing.
+  { key: 'handoff',        label: 'Notes between conversations (handoff)' },
 ];
 
 // Build the per-feature connection dropdowns. Options are the saved connections
@@ -2060,11 +2061,34 @@ async function claimActiveSession(sessionId) {
   } catch { /* non-critical */ }
 }
 
+// A fresh conversation started elsewhere (`!new` or the 6-hour rotation on
+// Discord, another page's Clear chat) moves the shared pointer. The page
+// follows it, or its next send would claim the old conversation back
+// (pass 3). Checked every few polls; only ever moves forward to a newer one.
+let _pointerPollCount = 0;
+async function followMovedPointer() {
+  if (!sessionUnifyOn() || _turnInFlight) return false;
+  let active;
+  try {
+    const r = await fetch('/api/session/active');
+    if (!r.ok) return false;
+    active = await r.json();
+  } catch { return false; }
+  if (!active?.sessionId || active.sessionId === state.sessionId) return false;
+  const theirs = Date.parse(active.startedAt || '');
+  const ours = Date.parse(state.sessionStartedAt || '');
+  if (!Number.isFinite(theirs) || (Number.isFinite(ours) && theirs <= ours)) return false;
+  try { await loadSession(active.sessionId); } catch { return false; }
+  showSessionToast('A fresh conversation started (from Discord or another window), so this page switched to it.');
+  return true;
+}
+
 async function pollSessionDelta() {
   // Guards: a session must be open, the tab visible, and NOT mid-send/stream
   // (the typing indicator is the in-flight signal). id-dedupe below is the belt.
   if (!state.sessionId) return;
   if (document.hidden) return;
+  if (++_pointerPollCount % 5 === 0 && await followMovedPointer()) return;
   // The server records a turn as it runs (turn-record.js), so mid-turn its log
   // holds rounds this page commits itself when the turn lands. The typing
   // indicator hides once the reply starts streaming, so it can't be the guard.
@@ -3289,6 +3313,9 @@ function appNoteDisplayText(msg) {
   if (msg.noteType === 'claim-check') {
     return 'No tool ran for the reply above, so the app asked once more.';
   }
+  if (msg.noteType === 'handoff') {
+    return String(msg.content ?? '').replace(/^\[/, '').replace(/\]$/, '');
+  }
   if (msg.noteType === 'unbacked-claim') {
     const said = Array.isArray(msg.phrases) && msg.phrases.length ? ` ("${msg.phrases.join('", "')}")` : '';
     return `The reply above says something was done${said}, but no tool ran this turn, so it didn't happen.`;
@@ -4420,109 +4447,6 @@ function recordTopicEngagement() {
       body: JSON.stringify({ topics, responseChars }),
     }).catch(() => { /* best-effort — interest accrual is non-critical */ });
   } catch { /* never let bookkeeping break the turn */ }
-}
-
-/**
- * Parse the handoff JSON the summariser LLM returns. Models wrap JSON
- * in prose or ```json fences despite instructions, so be liberal:
- * strip fences, grab the first {...}, validate the shape. Returns
- * { active_intent, open_threads } or null if nothing usable.
- */
-function parseHandoffJSON(text) {
-  if (typeof text !== 'string' || !text.trim()) return null;
-  let s = text.trim();
-  const fence = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence) s = fence[1].trim();
-  const brace = s.match(/\{[\s\S]*\}/);
-  if (brace) s = brace[0];
-  try {
-    const o = JSON.parse(s);
-    const intent = typeof o.active_intent === 'string' ? o.active_intent.trim() : '';
-    const threads = Array.isArray(o.open_threads)
-      ? o.open_threads.filter(t => typeof t === 'string' && t.trim()).map(t => t.trim())
-      : [];
-    if (!intent && threads.length === 0) return null;
-    return { active_intent: intent, open_threads: threads };
-  } catch { return null; }
-}
-
-/**
- * M6 session handoff. On session end, summarise the just-ended
- * conversation into { active_intent, open_threads } via the cheapest
- * available connection and store it in Unruh, so the next session's
- * first [Temporal Context] resumes mid-thought.
- *
- * Fully best-effort and fire-and-forget: it captures the messages by
- * value (caller passes a copy taken before startNewSession clears
- * state), never blocks the session-end flow, and swallows every error.
- * Gated on state.handoffEnabled so cost-conscious users can opt out.
- */
-async function generateAndStoreHandoff(messages, sessionId) {
-  try {
-    if (!state.handoffEnabled) return;
-    if (!Array.isArray(messages) || messages.length < 2) return; // nothing worth summarising
-
-    const seq = getConnectionSequence();
-    if (seq.length === 0) return;
-    const conn = seq[0];
-
-    // Compact transcript of the last few user/assistant turns. Tool
-    // and system messages are dropped — they're noise for an intent
-    // summary.
-    const recent = messages
-      .filter(m => (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
-      .slice(-12)
-      .map(m => `${m.role}: ${m.content.trim()}`)
-      .join('\n');
-    if (!recent.trim()) return;
-
-    // The server prepends the Familiar's identity/persona (static
-    // enrichment), so the prompt below is in their voice — a private
-    // memory-to-self the next session will read as "what I was doing last."
-    const sysPrompt =
-      'The text above is who I am. I\'m writing a short private handoff note to my ' +
-      'future self for the next time I talk with my human, capturing what I was doing ' +
-      'and what\'s still open. I respond with ONLY minified JSON, no prose, no code fence: ' +
-      '{"active_intent": string, "open_threads": string[]}. ' +
-      'active_intent: one short sentence, in my own first-person voice, on the through-line ' +
-      'of the session (I address my human as "you" or "{{user}}" in second person). ' +
-      'open_threads: specific unfinished questions or tasks, each a short phrase (empty array if none).';
-
-    const resp = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-        messages: [
-          { role: 'system', content: sysPrompt },
-          { role: 'user', content: recent },
-        ],
-        stream: false,
-        temperature: 0.3,
-        max_tokens: 400,
-        // 'static' enrichment: include the Familiar's persona/identity
-        // so the handoff note is in character, but skip memory + graph
-        // + temporal — those would bloat the summary and the temporal
-        // fetch would consume the very handoff we're about to write.
-        enrich: 'static',
-      }),
-    });
-    if (!resp.ok) return;
-    const data = await resp.json();
-    const content = data?.choices?.[0]?.message?.content ?? '';
-    const parsed = parseHandoffJSON(content);
-    if (!parsed) return;
-
-    await fetch('/api/session/handoff', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        intent:  parsed.active_intent,
-        threads: parsed.open_threads,
-        sessionId,
-      }),
-    });
-  } catch { /* best-effort — a missed handoff just means the next session starts cold */ }
 }
 
 /**
@@ -5797,44 +5721,82 @@ function startNewSession() {
 }
 
 /**
- * Called when SESSION_IDLE_MS elapses since lastMessage.
- * Stamps the current session with endedAt, saves it, then starts a new session.
+ * End this conversation on the server and open the next one (cache-stable
+ * prompts, pass 3). The server stamps the end, hands it to memory, writes the
+ * Familiar's handoff note and puts it first in the new conversation, and moves
+ * the shared pointer (so a Discord DM continues the new one too). If the
+ * server can't do it, a fresh conversation starts here and the old one still
+ * goes to memory, and my human is told the note didn't get written.
  */
-async function autoEndSession() {
-  _sessionTimeoutId = null;
-  if (state.messages.length) {
-    const sessionMessages = [...state.messages];
-    const sessionId       = state.sessionId;
-    state.sessionEndedAt  = new Date().toISOString();
-    // Remember when this session ended so {{timeSinceLastSession}} reads
-    // correctly from the new session that's about to start.
-    state.previousSessionEndedAt = state.sessionEndedAt;
-    saveSettings();
-    await saveToServer();
-    memorizeViaBeacon(sessionMessages, sessionId, { scope: 'session' });
-    state._beaconedSessionId = sessionId;
-    // M6: summarise this session into a handoff for the next one.
-    // Fire-and-forget on the captured copy — never blocks the
-    // session-end flow, surfaces at the next session's first message.
-    generateAndStoreHandoff(sessionMessages, sessionId);
+async function startFreshConversation(reason) {
+  const oldId = state.sessionId;
+  const oldMessages = [...state.messages];
+  state.sessionEndedAt = new Date().toISOString();
+  // Remember when this session ended so {{timeSinceLastSession}} reads
+  // correctly from the new session that's about to start.
+  state.previousSessionEndedAt = state.sessionEndedAt;
+  saveSettings();
+  await saveToServer();
+  state._beaconedSessionId = oldId;   // the server memorizes it; no unload beacon
+  setStatus('busy');
+  try {
+    const r = await fetch('/api/session/new', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: oldId, reason }),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok || !data?.ok || !data.sessionId) throw new Error(data?.error || `HTTP ${r.status}`);
+    adoptServerConversation(data);
+    setStatus('');
+    if (data.handoff === 'pending') showSessionToast("Started a fresh conversation. Your Familiar's note about the last one will appear here in a moment.");
+    return true;
+  } catch (err) {
+    memorizeViaBeacon(oldMessages, oldId, { scope: 'session' });
     startNewSession();
-    showSessionEndedNotice();
-  } else {
-    startNewSession();
-    showSessionEndedNotice();
+    setStatus('');
+    showSessionToast(`Started fresh here, but the server couldn't end the last conversation properly (${err.message}), so there's no note about it.`, 8000);
+    return false;
   }
 }
 
-function showSessionEndedNotice() {
+/** Switch the page to a conversation the server just started. */
+function adoptServerConversation({ sessionId, startedAt, messages }) {
+  startNewSession();
+  state.sessionId        = sessionId;
+  state.sessionStartedAt = startedAt || state.sessionStartedAt;
+  state.messages         = Array.isArray(messages) ? messages : [];
+  saveSettings();
+  try { localStorage.setItem('pf_history', JSON.stringify(state.messages)); } catch { /* ignore */ }
+  renderAllMessages();
+}
+
+/**
+ * Called when SESSION_IDLE_MS elapses since lastMessage: the conversation
+ * ends (on the server, with the handoff note) and a fresh one starts.
+ */
+async function autoEndSession() {
+  _sessionTimeoutId = null;
+  if (state.messages.length) await startFreshConversation('idle');
+  else startNewSession();
+  showSessionEndedNotice();
+}
+
+/** A short notice at the bottom of the page that fades out. */
+function showSessionToast(text, ms = 4500) {
   const toast = document.createElement('div');
   toast.className = 'session-toast';
-  toast.textContent = 'Session ended after 3 hours of inactivity. A new session has started.';
+  toast.setAttribute('role', 'status');
+  toast.textContent = text;
   document.body.appendChild(toast);
   requestAnimationFrame(() => toast.classList.add('session-toast-show'));
   setTimeout(() => {
     toast.classList.remove('session-toast-show');
     setTimeout(() => toast.remove(), 400);
-  }, 4500);
+  }, ms);
+}
+
+function showSessionEndedNotice() {
+  showSessionToast('Session ended after 3 hours of inactivity. A new session has started.');
 }
 
 function showMemorizationNotice(count) {
@@ -7338,26 +7300,12 @@ function init() {
   $('notif-sound-test')?.addEventListener('click', () => playNotificationSound());
 
   // ── Clear history ────────────────────────────────────────────
-  $('clear-chat-btn').addEventListener('click', () => {
+  $('clear-chat-btn').addEventListener('click', async () => {
     if (!state.messages.length || confirm('Clear all chat history? The current session log will be kept.')) {
-      if (state.messages.length) {
-        const sessionMessages = [...state.messages];
-        const sessionId       = state.sessionId;
-        state.sessionEndedAt  = new Date().toISOString();
-        // Hand the just-ended session's endedAt to {{timeSinceLastSession}}
-        // before startNewSession() resets sessionEndedAt to null.
-        state.previousSessionEndedAt = state.sessionEndedAt;
-        saveSettings();
-        saveToServer(); // fire-and-forget — stamps the log with endedAt
-        memorizeViaBeacon(sessionMessages, sessionId, { scope: 'session' });
-        state._beaconedSessionId = sessionId;
-        // M6: summarise the cleared session into a handoff for the next.
-        generateAndStoreHandoff(sessionMessages, sessionId);
-        startNewSession();
-      } else {
-        startNewSession();
-      }
-      setStatus('');
+      // The server ends it (memory + the Familiar's handoff note, which opens
+      // the new conversation) — the same function as `!new` on Discord.
+      if (state.messages.length) await startFreshConversation('clear');
+      else { startNewSession(); setStatus(''); }
     }
   });
 

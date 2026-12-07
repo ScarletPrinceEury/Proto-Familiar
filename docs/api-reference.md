@@ -26,7 +26,8 @@ index names what each does and the architecture doc section that owns it.
 | `GET/POST /api/tailscale` | Non-loopback access gate state / toggle |
 | `POST /api/log` · `GET /api/logs` · `GET/DELETE /api/logs/:id` | Session logs (write, list, read, delete) |
 | `GET /api/active-session` | The session id chat turns are currently writing to |
-| `POST /api/session/handoff` | Summarise the ending session into a handoff note |
+| `POST /api/session/new` | End my human's conversation and start the next (memory + the handoff note) |
+| `POST /api/session/handoff` | Store a handoff in Unruh directly |
 | `POST /api/debug-prompt` | Rebuild the last prompt with source attribution (Prompt inspector) |
 | `POST /api/diagnostics/session-trace` | Keyword/regex scan across session logs (Diagnostics modal) |
 
@@ -1062,9 +1063,17 @@ Records a turn's engagement into Unruh's interest layer (Milestone 5). The front
 
 ## Session handoff
 
+### `POST /api/session/new`
+
+Ends my human's conversation and starts the next one, server-side (0.14.148). The old conversation gets its end stamp and goes to memory; the shared ward pointer moves to a fresh session at once; the Familiar writes a handoff note from the whole conversation and it becomes the new conversation's first message (an app note, `noteType: "handoff"`; `"handoff-failed"` with the reason if it couldn't be written). The web's Clear chat and idle end use this; Discord's `!new` runs the same function.
+
+**Request body:** `{ "sessionId": "s-20261207-ab12", "reason": "clear" }`. `sessionId` defaults to the shared pointer; `reason` is `clear`, `idle` or omitted.
+
+**Response:** `{ "ok": true, "sessionId": "s-…", "startedAt": "…", "messages": [ …the note, if it landed in time… ], "handoff": "placed" | "pending" | "failed" | "none" | "off" }`. `pending` means the note is still being written and will be appended to the new conversation when it is.
+
 ### `POST /api/session/handoff`
 
-Stores a session-end handoff in Unruh (Milestone 6) so the next session resumes mid-thought. The frontend calls this fire-and-forget when a session ends, after summarising the conversation into an intent + open threads via the chat LLM (using `enrich: "static"` so the summary is in the Familiar's voice). Degrades silently when Unruh is unavailable.
+Stores a handoff in Unruh directly (Milestone 6). The browser no longer calls it (the server writes the note at every conversation ending, above); it's kept for external callers. Degrades silently when Unruh is unavailable.
 
 **Request body:**
 
