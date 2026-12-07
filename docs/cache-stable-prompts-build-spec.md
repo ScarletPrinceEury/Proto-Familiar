@@ -16,7 +16,11 @@
 >   `!new`). Villager DMs end without a note (the spec names my human's
 >   conversation and group rooms); a room's note is written without the identity
 >   block.
-> - **Next:** pass 3b, Part D (rollover).
+> - **Pass 3b shipped (0.14.149):** Part D (`src/sessions/rollover.js`). Web
+>   (all four `/api/chat` paths) and Discord roll over; the bridge follows. The
+>   Discord path has unit and pipeline coverage of the shared rollover, not a
+>   route-level test (no Discord harness); the web paths passed a one-off run
+>   against the real server.
 > - `!new` stays in as an optional manual command alongside rollover (ward,
 >   2026-12-05) and is built in pass 3 with the handoff. The rule this implements is `CLAUDE.md` → "Cache-stable
 > prompts"; the layout and the known gaps are in `docs/architecture.md` →

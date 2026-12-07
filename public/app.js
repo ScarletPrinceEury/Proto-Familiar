@@ -2187,6 +2187,9 @@ let _excludeHistoryId = null;
 let _roundCapHitThisTurn = false;
 // The app note for a reply that claimed an action no tool backed (claimed-actions.js).
 let _unbackedClaimNoteThisTurn = null;
+// Set when the conversation got too big for the model and rolled over to a
+// fresh one (pass 3b): { sessionId, startedAt, messages, resend, failed }.
+let _rolloverThisTurn = null;
 // Who is speaking this turn: null = my human, else a listed other speaker
 // (web-speakers, 0.14.87). Set when a message is sent, from the picker.
 let _turnSpeaker = null;
@@ -4337,6 +4340,7 @@ async function runTurn(apiMessages, turn, { prevUserMessageAt = null, moodTag = 
   try {
     _roundCapHitThisTurn = false;
     _unbackedClaimNoteThisTurn = null;
+    _rolloverThisTurn = null;
     // Counted before the turn so read-aloud-by-default can tell a NEW reply
     // from the last one; see speakLatestReply.
     _speakButtonsBeforeTurn = document.querySelectorAll('.msg-speak-btn').length;
@@ -4350,6 +4354,9 @@ async function runTurn(apiMessages, turn, { prevUserMessageAt = null, moodTag = 
       await doNonStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag);
     }
     if (_roundCapHitThisTurn) offerContinueRounds();
+    // After this turn has fully finished (input unlocked), not inside it: the
+    // message is sent again as a turn of its own in the new conversation.
+    if (_rolloverThisTurn) { const ro = _rolloverThisTurn; _rolloverThisTurn = null; setTimeout(() => { followRollover(ro, userInput); }, 0); }
     if (_unbackedClaimNoteThisTurn) {
       // Stored server-side under the same id, so a later reload never doubles it.
       if (commitTurnMessages([_unbackedClaimNoteThisTurn])) { appendAppNoteEl(_unbackedClaimNoteThisTurn); saveHistory(); }
@@ -4556,6 +4563,12 @@ async function attemptStreamingOnce(conn, apiMessages, domArtifacts, userInput, 
       // after the reply lands (a fresh turn carries a fresh budget).
       if (parsed._roundCapHit) {
         _roundCapHitThisTurn = true;
+        continue;
+      }
+      // The conversation got too big for the model and rolled over (pass 3b):
+      // after this reply lands, the page moves to the fresh conversation.
+      if (parsed._rolledOver || parsed._rolloverFailed) {
+        _rolloverThisTurn = { ...(parsed._rolledOver ?? {}), failed: parsed._rolloverFailed ?? null };
         continue;
       }
       // The reply says something was done and no tool ran (claimed-actions.js):
@@ -4808,6 +4821,7 @@ async function attemptNonStreamingOnce(conn, apiMessages, domArtifacts, userInpu
   }
   if (data._thalamus) lastThalamus = data._thalamus;
   if (data._roundCapHit) _roundCapHitThisTurn = true;
+  if (data._rolledOver || data._rolloverFailed) _rolloverThisTurn = { ...(data._rolledOver ?? {}), failed: data._rolloverFailed ?? null };
   if (data._unbackedClaimNote) _unbackedClaimNoteThisTurn = data._unbackedClaimNote;
   if (data._priorTurnRecord && spliceTurnMessages(data._priorTurnRecord.turnId, data._priorTurnRecord.messages)) _rerenderAfterTurn = true;
 
@@ -5756,6 +5770,31 @@ async function startFreshConversation(reason) {
     setStatus('');
     showSessionToast(`Started fresh here, but the server couldn't end the last conversation properly (${err.message}), so there's no note about it.`, 8000);
     return false;
+  }
+}
+
+/**
+ * The conversation got too big for the model and the server rolled it over
+ * (pass 3b, Part D). The page moves to the fresh conversation (it opens with
+ * the Familiar's handoff note) and sends my human's message again there, so
+ * nobody has to retype it. When tools had already run this turn, it offers
+ * "Go on" instead of re-sending. If the server couldn't start the fresh one,
+ * my human sees the plain reason and how to start fresh by hand.
+ */
+async function followRollover(ro, userText) {
+  _rolloverThisTurn = null;
+  if (ro.failed || !ro.sessionId) {
+    showSessionToast(ro.failed?.text || "This conversation has gotten too big for the model, and a fresh one couldn't be started automatically. Clear chat starts one by hand.", 12000);
+    return;
+  }
+  const oldId = state.sessionId;
+  state._beaconedSessionId = oldId;   // the server already handed it to memory
+  adoptServerConversation(ro);
+  showSessionToast("This conversation got too big for the model, so it carries on in a fresh one, with your Familiar's note about where you were.", 7000);
+  if (ro.resend && typeof userText === 'string' && userText.trim()) {
+    await sendMessage(userText);
+  } else if (!ro.resend) {
+    offerContinueRounds();
   }
 }
 

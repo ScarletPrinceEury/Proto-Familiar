@@ -339,6 +339,24 @@ lifecycle of the autonomous loops:
   page follows a moved pointer through its poll (`followMovedPointer`).
 - `POST /api/session/handoff` — store a handoff in Unruh directly (the browser
   no longer writes one; kept for external callers).
+- **Rollover (0.14.149, `src/sessions/rollover.js`, pass 3b):** a provider
+  rejection for context length (`isContextOverflow`: a 400/413 whose body says
+  so) never ends a turn empty. `/api/chat` (both loop paths and both non-loop
+  paths) and the Discord turn path call `rollOverConversation`
+  (`conversation-endings.js`): my line (one small call with my identity and a
+  10 s budget, or the plain default; a shared room always gets the default),
+  stored as the turn's reply (or, when tools already ran, as the words of a
+  cut-off turn so my handoff says what ran), then the `rollover` app note, then
+  the fresh conversation through the same ending as Clear chat, opening with
+  my handoff. The web gets `_rolledOver {sessionId, messages, resend}`: the
+  page moves to the new conversation and sends my human's message again there
+  (or offers "Go on" when tools had run); Discord re-runs the turn in the
+  room's new conversation, once per message. A rollover that can't start the
+  fresh conversation leaves a `rollover-failed` note and tells my human how to
+  start one by hand (`_rolloverFailed`). The Claude Code bridge follows a
+  rollover to the new conversation; a voice call keeps its own short history,
+  so its rollover is just the spoken line. `newWardConversation` only moves the
+  shared pointer when the conversation ending is the one it points at.
 
 **Logs / Tomes:** familiar endpoints for session JSON and Tome CRUD.
 
