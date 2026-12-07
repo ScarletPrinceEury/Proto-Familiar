@@ -7,7 +7,11 @@
 >   assembly, E.3.
 > - **Found during pass 1:** the page's sticky timers never expired, and
 >   Discord had no timers at all (fixed in B.1 via `lore-timers.js`).
-> - **Next:** pass 2 (tools).
+> - **Pass 2 shipped (0.14.147):** Part A + E.2 (`src/tools/tools-at-depth.js`,
+>   `src/util/effective-call.js`). The web streaming loop's `use_tool` path gets
+>   its route-level test with the `/api/chat` boot harness; the behavioural check
+>   on my human's live model runs after the restart.
+> - **Next:** pass 3 (handoff, `!new`, rollover).
 > - `!new` stays in as an optional manual command alongside rollover (ward,
 >   2026-12-05) and is built in pass 3 with the handoff. The rule this implements is `CLAUDE.md` → "Cache-stable
 > prompts"; the layout and the known gaps are in `docs/architecture.md` →

@@ -389,10 +389,11 @@ export function resetSticky() { _sticky.clear(); }
  * the groups I could still pull in, plus the one rule that stops narrated calls.
  * '' when there are no tools (a closing text round) or the roster is off.
  */
-export function formatToolRoster(tools) {
+export function formatToolRoster(tools, depthTools = []) {
   if (process.env.PROTO_FAMILIAR_TOOL_ROSTER_DISABLED === '1') return '';
-  const names = (Array.isArray(tools) ? tools : []).map(t => t?.function?.name).filter(Boolean);
+  const names = (Array.isArray(tools) ? tools : []).map(t => t?.function?.name).filter(n => n && n !== 'use_tool');
   if (!names.length) return '';
+  const viaUse = (Array.isArray(depthTools) ? depthTools : []).map(t => t?.function?.name).filter(Boolean);
   const byModule = new Map();
   for (const n of names) {
     const m = TOOL_MODULES[n] ?? 'my own';
@@ -400,17 +401,20 @@ export function formatToolRoster(tools) {
     byModule.get(m).push(n);
   }
   const groups = [...byModule].map(([m, ns]) => `${m}: ${ns.join(', ')}`).join('; ');
-  const more = ALL_MODULES.filter(m => m !== CORE && !byModule.has(m));
+  const depthModules = new Set(viaUse.map(n => TOOL_MODULES[n]).filter(Boolean));
+  const more = ALL_MODULES.filter(m => m !== CORE && !byModule.has(m) && !depthModules.has(m));
   return `[Tools I can call right now (${groups}).`
+    + (viaUse.length ? ` Through use_tool this turn: ${viaUse.join(', ')}.` : '')
     + (more.length ? ` More I can pull in with request_tools: ${more.join(', ')}.` : '')
     + " A tool only runs when I actually call it. If I don't see its result in this turn, it didn't run."
     // Ward-asked, Familiar-agreed (0.14.83): "can I?" gets a cheap, honest answer.
     + " If something I'd need isn't here, I just say I can't do that from here, in my own voice, and move on. A missing tool is a gap in my kit, nothing I did wrong.]";
 }
 
-/** The time anchor with this round's tool roster under it (either may be empty). */
-export function anchorWithToolRoster(timeAnchor, tools) {
-  return [timeAnchor, formatToolRoster(tools)].filter(Boolean).join('\n\n');
+/** The time anchor with this round's tool roster under it (either may be empty).
+ *  `depthTools`: this turn's tools reached through use_tool (pass 2). */
+export function anchorWithToolRoster(timeAnchor, tools, depthTools = []) {
+  return [timeAnchor, formatToolRoster(tools, depthTools)].filter(Boolean).join('\n\n');
 }
 
 /** Validate request_tools input → known module names ('all' → every one). */

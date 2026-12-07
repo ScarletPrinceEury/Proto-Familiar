@@ -44,6 +44,8 @@ import { buildVillagePresenceBlock, villagePresenceOn } from '../village/village
 import { buildVillagerContextBlock } from '../warmth/villager-context.js';
 import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCallLoop, executeToolCall, VILLAGER_WRITE_TOOLS, toolRoundsPerTurn } from '../../cerebellum.js';
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
+import { planTurnTools, useToolContext } from '../tools/tools-at-depth.js';
+import { effectiveName } from '../util/effective-call.js';
 import { logTurn, toolNames, turnLogEnabled } from '../diagnostics/turn-log.js';
 import { catchPromisesAfterTurn } from '../schedule/promise-catch.js';
 import { saveAsset, MEDIA_MAX_BYTES, IMAGE_MIME_EXT, VIDEO_MIME_EXT, VIDEO_MAX_BYTES, MAX_IMAGES_PER_MESSAGE } from '../vision/media.js';
@@ -1394,10 +1396,10 @@ async function activeDiscordLore({ content, session, settings, locationKey, topi
  * system message and the history above it stay identical from turn to turn
  * and the provider can cache them. Shared by the live and revisit paths. Pure.
  */
-export function discordPromptParts({ staticBlock = '', coreSeg = '', lore = {}, presence = '', availability = '', dynamic = '' } = {}) {
+export function discordPromptParts({ staticBlock = '', coreSeg = '', lore = {}, presence = '', availability = '', dynamic = '', depthTools = '' } = {}) {
   return {
     systemContent: [lore.lead, staticBlock, coreSeg, lore.tail].filter(Boolean).join('\n\n---\n\n'),
-    dynamic: [dynamic, presence, availability, lore.perTurn].filter(Boolean).join('\n\n'),
+    dynamic: [dynamic, presence, availability, lore.perTurn, depthTools].filter(Boolean).join('\n\n'),
   };
 }
 
@@ -2721,11 +2723,11 @@ async function handleTurn(gw, msg, decision, turn = null) {
 // gets the shared images described first, bounded and timed, so their stand-ins
 // say what I saw on THIS turn; `pending` lists the ones still being looked at.
 // Never throws into the reply path.
-async function discordTurnVision(apiMessages, { conn, settings, audienceTag, audienceVisible }) {
+async function discordTurnVision(apiMessages, { conn, settings, audienceTag, audienceVisible, visionCapable = null }) {
   const out = { messages: apiMessages, visionCapable: false, pending: [] };
   if (discordVisionOff()) return out;
   try {
-    out.visionCapable = await resolveVisionCapable(conn, settings);
+    out.visionCapable = typeof visionCapable === 'boolean' ? visionCapable : await resolveVisionCapable(conn, settings);
     if (!out.visionCapable) {
       const d = await ensureDescribed(apiMessages, settings);
       if (d.described) console.log(`[discord] described ${d.described} image(s) before the turn`);
@@ -2745,6 +2747,14 @@ async function discordTurnVision(apiMessages, { conn, settings, audienceTag, aud
     console.error('[discord] vision materialize failed (passing through):', err?.message ?? err);
   }
   return out;
+}
+
+// Whether this turn's connection sees, worked out before the prompt is
+// assembled (the tool plan needs it: view_image). Never throws.
+async function discordVisionCapable(conn, settings) {
+  if (discordVisionOff()) return false;
+  try { return await resolveVisionCapable(conn, settings); }
+  catch (err) { console.warn('[discord] vision capability check failed (treating this turn as blind):', err?.message ?? err); return false; }
 }
 
 // When I last started answering in each room — a late look is only worth it
@@ -3030,10 +3040,56 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     topicGrants: audienceTag === 'ward-private' ? null : (audienceTopics ?? {}),
     audiences: audienceVisible ?? [],
   });
+  // ── This turn's tools, planned before the prompt is assembled ──────────
+  // Discord clearance-gated tools (discord-tools-build-spec). The Familiar's
+  // tools this turn follow the SPEAKER: ward alone → full web-chat parity; a
+  // villager → the universal relay + their grant-authorised subset; a stranger →
+  // none. Off via PROTO_FAMILIAR_DISCORD_TOOLS_DISABLED=1 or the Settings toggle;
+  // default on. No tools → the plain single call, exactly as before.
+  // Context-sensitive surfacing + the provider-safe tool ceiling apply to a
+  // WARD turn exactly like the web turn; villager turns carry a small
+  // allowlisted set and only get the ceiling guard. With tools at depth (cache-
+  // stable prompts, pass 2) a ward turn's `tools` is a fixed list and what it
+  // surfaces rides the per-turn section, called through use_tool. Whether this
+  // turn's connection sees (gates view_image) is worked out here and handed to
+  // the vision step below.
+  const visionCapableTurn = await discordVisionCapable(conn, settings);
+  const toolsOn = process.env.PROTO_FAMILIAR_DISCORD_TOOLS_DISABLED !== '1'
+    && settings.discordToolsEnabled !== false;
+  const isVillager = !decision.isWard && !!decision.villager;
+  let surfacedModules = null;   // Set when a ward turn narrowed; drives request_tools recovery
+  let toolPlan = { mode: 'direct', tools: [], depth: [], depthBlock: '', allowed: null, fixedNames: null };
+  if (toolsOn) {
+    const fullDiscord = composeDiscordTools({ isWard: !!decision.isWard, isVillager, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn });
+    let surfacedTools = null;
+    let freshTriggers = null;
+    if (decision.isWard && shouldSurface({ settings, fullCount: fullDiscord.length })) {
+      const prevAssistant = [...(session.messages ?? [])].reverse()
+        .find(m => m?.role === 'assistant' && typeof m.content === 'string')?.content ?? '';
+      const turnText = `${content ?? ''}\n${prevAssistant}`;
+      const villagerNames = (registry.villagers ?? []).map(v => v?.name).filter(Boolean);
+      const selArgs = { turnText, dynamicBlock: enriched.dynamic ?? '', villagerNames };
+      surfacedModules = selectModules({ ...selArgs, sticky: stickyModulesFor(session.sessionId) });
+      // This turn's fresh triggers win over stale sticky if the union overflows
+      // the ceiling (web parity) — a browse-y message keeps the browser module.
+      freshTriggers = selectModules(selArgs);
+      surfacedTools = composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, modules: surfacedModules });
+      tickSticky(session.sessionId, surfacedModules, Number(settings?.toolStickyTurns ?? 2));
+    }
+    toolPlan = planTurnTools({ full: fullDiscord, surfaced: surfacedTools, priority: freshTriggers, settings });
+    if (surfacedModules) {
+      console.log(`[discord tools] surfacing: ${surfacedModules.size ? [...surfacedModules].join(', ') : '(core only)'} — ${toolPlan.tools.length} in the list${toolPlan.mode === 'depth' ? `, ${toolPlan.depth.length} at depth` : ''} (of ${fullDiscord.length})`);
+    }
+  }
+  const discordTools = toolPlan.tools;
+  const ceiling = toolCeiling(settings);
+
   // Only what's the same every turn goes in the system message; presence,
-  // availability and this turn's lore ride in the per-turn section.
+  // availability, this turn's lore and the tools I reach through use_tool ride
+  // in the per-turn section.
   const { systemContent, dynamic: turnDynamic } = discordPromptParts({
     staticBlock: enriched.static, coreSeg, lore, presence: preamble, availability, dynamic: enriched.dynamic,
+    depthTools: toolPlan.depthBlock,
   });
   const history = buildHistoryForPrompt(session, registry);
 
@@ -3162,9 +3218,8 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // `ensureDescribed` missed when vision shipped.
   await hearVoiceNotes(apiMessages, { rootDir: __dirname, label: 'discord' });
 
-  const vision = await discordTurnVision(apiMessages, { conn, settings, audienceTag, audienceVisible });
+  const vision = await discordTurnVision(apiMessages, { conn, settings, audienceTag, audienceVisible, visionCapable: visionCapableTurn });
   apiMessages = vision.messages;
-  const visionCapableTurn = vision.visionCapable;
   // Pictures still being looked at when the wait ran out: in a room I can come
   // back to (a registered location), the room gets one more turn once they land.
   if (vision.pending.length && decision.kind === 'guild' && regLoc) {
@@ -3176,44 +3231,6 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // that had no browser to verify itself — now it can be inspected like the web.
   recordOutgoingPrompt('discord', { messages: apiMessages, model: conn?.model, provider: conn?.provider });
 
-  // Discord clearance-gated tools (discord-tools-build-spec). The Familiar's
-  // tools this turn follow the SPEAKER: ward alone → full web-chat parity; a
-  // villager → the universal relay + their grant-authorised subset; a stranger →
-  // none. Off via PROTO_FAMILIAR_DISCORD_TOOLS_DISABLED=1 or the Settings toggle;
-  // default on. No tools → the plain single call, exactly as before.
-  const toolsOn = process.env.PROTO_FAMILIAR_DISCORD_TOOLS_DISABLED !== '1'
-    && settings.discordToolsEnabled !== false;
-  const isVillager = !decision.isWard && !!decision.villager;
-  // Context-sensitive surfacing + the provider-safe tool ceiling, applied to a
-  // WARD Discord turn exactly like the web turn — otherwise the ward saw the full
-  // ~110-tool registry here (which breaks tool-calling on z.ai). Villager turns
-  // already carry a small allowlisted set, so they only get the ceiling guard.
-  const ceiling = toolCeiling(settings);
-  let surfacedModules = null;   // Set when a ward turn narrowed; drives request_tools recovery
-  let discordTools = [];
-  if (toolsOn) {
-    const fullDiscord = composeDiscordTools({ isWard: !!decision.isWard, isVillager, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn });
-    if (decision.isWard && shouldSurface({ settings, fullCount: fullDiscord.length })) {
-      const prevAssistant = [...(session.messages ?? [])].reverse()
-        .find(m => m?.role === 'assistant' && typeof m.content === 'string')?.content ?? '';
-      const turnText = `${content ?? ''}\n${prevAssistant}`;
-      const villagerNames = (registry.villagers ?? []).map(v => v?.name).filter(Boolean);
-      const selArgs = { turnText, dynamicBlock: enriched.dynamic ?? '', villagerNames };
-      surfacedModules = selectModules({ ...selArgs, sticky: stickyModulesFor(session.sessionId) });
-      // This turn's fresh triggers win over stale sticky if the union overflows
-      // the ceiling (web parity) — a browse-y message keeps the browser module.
-      const freshTriggers = selectModules(selArgs);
-      discordTools = enforceToolCeiling(
-        composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, modules: surfacedModules }),
-        ceiling,
-        { priorityModules: freshTriggers },
-      );
-      tickSticky(session.sessionId, surfacedModules, Number(settings?.toolStickyTurns ?? 2));
-      console.log(`[discord tools] surfacing: ${surfacedModules.size ? [...surfacedModules].join(', ') : '(core only)'} — ${discordTools.length} of ${fullDiscord.length}`);
-    } else {
-      discordTools = enforceToolCeiling(fullDiscord, ceiling);
-    }
-  }
 
   // If this turn hangs past even its deadline (stuck in work no signal can
   // cancel) and enqueueTurn abandons it, my human still hears why instead of
@@ -3289,8 +3306,12 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // the tool list each round from it (never below the surfaced set, never above
     // the ceiling). Nothing is stranded — a missed tool costs one request_tools round.
     if (surfacedModules) toolCtx._requestedModules = new Set();
+    // use_tool's reach (tools at depth): what this turn may run, and the fixed
+    // list. The list then never grows: request_tools hands back the schemas.
+    const useTool = useToolContext(toolPlan);
+    if (useTool) toolCtx._useTool = useTool;
     const recomposeDiscordTools = () => {
-      if (!surfacedModules || !toolCtx._requestedModules?.size) return discordTools;
+      if (useTool || !surfacedModules || !toolCtx._requestedModules?.size) return discordTools;
       const union = new Set([...surfacedModules, ...toolCtx._requestedModules]);
       return enforceToolCeiling(
         composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, modules: union }),
@@ -3319,7 +3340,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       surface: 'discord', sessionId: session.sessionId ?? null, model: conn?.model ?? null,
       speaker: decision.isWard ? 'ward' : (isVillager ? 'villager' : 'other'),
       surfaced: surfacedModules ? [...surfacedModules] : null,
-      offered: toolNames(discordTools), rounds: [],
+      offered: toolNames(discordTools), toolMode: toolPlan.mode, depth: toolNames(toolPlan.depth), rounds: [],
     } : null;
     const turnDiagStart = Date.now();
     try {
@@ -3335,6 +3356,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         timeAnchor:   discordTimeAnchor,   // re-appended last every round (web parity)
         getTools:     recomposeDiscordTools,
         rosterTools:  discordTools,         // the end-of-context tool roster (web parity)
+        depthTools:   toolPlan.depth,       // and this turn's use_tool tools
         onRound:      (r) => { turnDiag?.rounds.push(r); },
         // Stored as it finishes (turn-record.js), and anything I wrote with
         // the calls goes out now, the way the web chat streams it.
@@ -3381,7 +3403,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         rawReply = await callChat({ conn, messages: withAnchor(apiMessages), settings, signal: turnSignal }).catch(e => { closingErr = e; return ''; });
       }
     }
-    ranToolNames = turnRounds.flatMap(r => (r.toolCalls ?? []).map(tc => tc.function?.name));
+    ranToolNames = turnRounds.flatMap(r => (r.toolCalls ?? []).map(effectiveName));
     if (turnDiag) {
       logTurn({
         ...turnDiag,
@@ -3398,7 +3420,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // grant vanished the moment the ward's turn ended (web parity).
     if (surfacedModules) {
       const rounds = Array.isArray(turnRounds) ? turnRounds : [];
-      const used = rounds.flatMap(r => (r.toolCalls ?? []).map(tc => TOOL_MODULES[tc.function?.name]))
+      const used = rounds.flatMap(r => (r.toolCalls ?? []).map(tc => TOOL_MODULES[effectiveName(tc)]))
         .filter(m => m && m !== 'core');
       tickSticky(
         session.sessionId,

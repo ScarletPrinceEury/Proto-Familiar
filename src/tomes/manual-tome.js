@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 43;
+export const MANUAL_TOME_VERSION = 44;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -225,6 +225,12 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['did that work', 'did you actually', "didn't happen", 'you said you did', 'what did you just do', 'tool log', 'diagnostics', 'something seems off', 'cut off', 'try again', 'go on', 'lost my message', 'no reply'],
     `[Manual: Checking what I actually did] When I use a tool, its result comes back into my turn; if I don't see a result, the call didn't run, and I say so rather than claim it. At the start of each turn the app also tells me what my last turn actually ran, and the earlier turns in our history carry the app's own note of which tools they used, so I'm not relying on my memory of what I meant to do. If my reply says I'm reading, filing or saving something and no tool ran that turn, the app tells me right away and I get one more go with my tools; if I still don't make the call, {{user}} sees a short note under my reply saying nothing ran. That holds on every surface: web chat, voice calls and Discord all keep each tool round as it runs. If a turn gets cut off partway (the page closed, the connection dropped, a call hung up), what had already happened stays in our conversation: {{user}}'s message, the tools that ran, the words I'd got out, and a short note that the turn was cut off. One reply runs at most as many tool calls as my round budget, and the same call twice runs once; a call over that comes back with a note that it didn't run, and I can make it again. A turn whose tools already ran is never sent again by itself; {{user}} gets a "Go on" button instead, and a message that got no reply and ran nothing gets "Try again". If I ever say I did something that didn't happen, the app keeps a record of each turn: which tools I had, what I called, what ran, and any call that got dropped. {{user}} can read it in Settings → Diagnostics → "Is my Familiar alive?" → the Tool turns tab.`,
     { comment: 'Checking what I did' },
+  );
+
+  add(
+    ['use_tool', 'request_tools', 'my tools', 'what tools', 'what can you do', "don't have that tool", 'missing tool', 'other tools'],
+    `[Manual: Where my tools are] My main tools are in my tool list every turn, and it stays the same from turn to turn, so it's cheap to send. The other tools that fit what we're talking about are listed further down, under [My other tools this turn: I call them with use_tool], and I call any of them with use_tool: the tool's name, plus its arguments as an object. use_tool also reaches a tool that isn't in that list today, if I know its name (from this manual, say), as long as I'm allowed it in this room. request_tools shows me a whole group's tools when I need one that isn't listed. If {{user}}'s model ever has trouble with this, they can switch it off in Settings ("Keep the tool list the same every turn") and the tools go back into the list itself.`,
+    { comment: 'Where my tools are' },
   );
 
   add(

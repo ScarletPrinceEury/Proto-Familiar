@@ -589,6 +589,7 @@ is not an off-switch.
 | `PROTO_FAMILIAR_WEBSEARCH_DISABLED` | web search |
 | `PROTO_FAMILIAR_PAGE_WATCH_DISABLED` | watching web pages for changes |
 | `PROTO_FAMILIAR_TOOL_SURFACING_DISABLED` | surfacing relevant tools per turn |
+| `PROTO_FAMILIAR_TOOLS_AT_DEPTH_DISABLED` | the fixed tool list (surfaced tools go back in the provider's tool list instead of the per-turn section and `use_tool`) |
 | `PROTO_FAMILIAR_GUIDE_CHAT_DISABLED` | the setup guide chat |
 | `PROTO_FAMILIAR_UPDATE_DISABLED` | checking for updates |
 

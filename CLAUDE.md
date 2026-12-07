@@ -418,7 +418,7 @@ Rules:
 
 - Anything that can differ between two turns goes in the per-turn section. That covers time, recall, keyword-activated lore, presence and room state, care and threat framing, notices, and tools that come and go. Being small is no exception, because the cost is everything after it.
 - No sliding windows and no caps that move the start of the history. When a conversation must shrink, it shrinks in one step (a new session or compaction), not a little every turn.
-- Tools that come and go are described in the per-turn section and called through the fixed list.
+- Tools that come and go are described in the per-turn section and called through the fixed list (`use_tool`, `src/tools/tools-at-depth.js`, 0.14.147). A new tool loop runs its calls through `executeCall`, and anything that reads which tool ran uses `effectiveCall`/`effectiveName` (`src/util/effective-call.js`), never the raw call name.
 - Same input renders the same bytes: stable key order, no clock values or random ids outside the per-turn section.
 - Every surface uses the same layout and the same depth setting: web, Discord, voice, the bridge.
 - Trimming tokens by changing the front of the request is almost always a loss. More stable tokens beat fewer changing ones. The exception is a request that outgrows the model's context, which is handled by a step (a new session), never a slide.

@@ -31,6 +31,7 @@ import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { writeSessionLog } from '../sessions/session-log.js';
 import { unansweredTurnId, toApiHistory } from '../sessions/turn-record.js';
 import { randomUUID } from 'node:crypto';
+import { effectiveName } from '../util/effective-call.js';
 import {
   BRIDGE_SPEAKER, BRIDGE_LOCATION, BRIDGE_OFF_MESSAGE, bridgeEnabled, createClaudeCodeMailbox, DEFAULT_STATE_FILE,
 } from './claude-code-mailbox.js';
@@ -106,7 +107,7 @@ export function createClaudeCodeBridge({
       if (!res.ok) return { ok: false, error: `the chat turn failed (HTTP ${res.status}): ${JSON.stringify(data)?.slice(0, 200)}` };
       const reply = stripLlmTimestamps(extractTurnReply(data?.choices?.[0] ?? {})).trim();
       const toolsUsed = (Array.isArray(data?._toolRounds) ? data._toolRounds : [])
-        .flatMap(r => (Array.isArray(r.toolCalls) ? r.toolCalls : []).map(tc => tc?.function?.name).filter(Boolean));
+        .flatMap(r => (Array.isArray(r.toolCalls) ? r.toolCalls : []).map(effectiveName).filter(Boolean));
       const recorded = Array.isArray(data?._turnRecord?.messages) ? data._turnRecord.messages : [];
       if (!recorded.length) log('the server sent back no record of this turn; only the log it wrote has it');
       const saved = await writeSessionLog({

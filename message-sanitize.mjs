@@ -11,6 +11,7 @@
 // separate because the browser can't import server ESM modules.
 
 import { stripDsmlToolCalls, dsmlInvokeNames } from './src/util/text-tool-calls.js';
+import { effectiveName } from './src/util/effective-call.js';
 
 const _TS_CHEVRON = /⫸\d{1,2}:\d{2}⫷\s*/g;   // web-chat format
 const _TS_BRACKET = /\[\d{1,2}:\d{2}\]\s*/g;    // Discord / legacy web format
@@ -107,7 +108,8 @@ export function collapseToolTurns(messages = [], { records = false, recordResult
     }
     if (m.role === 'assistant') {
       const isCarrier = Array.isArray(m.tool_calls) && m.tool_calls.length > 0;
-      const calls = isCarrier ? m.tool_calls.map(tc => ({ id: tc?.id, name: tc?.function?.name })) : [];
+      // A use_tool call is recorded as the tool it ran (tools at depth, pass 2).
+      const calls = isCarrier ? m.tool_calls.map(tc => ({ id: tc?.id, name: effectiveName(tc) })) : [];
       // A call written out as DSML markup (text-tool-calls.js) never re-enters
       // history: a stored one would teach me that writing it is calling it.
       const text = stripDsmlToolCalls(textOf(m));
@@ -195,7 +197,7 @@ export function lastTurnRecord(messages = [], { results: withResults = true } = 
   const cutOff = turn.some(m => m?.role === 'system' && typeof m.content === 'string' && CUT_OFF_NOTE_RE.test(m.content));
   for (const m of turn) {
     if (m?.role === 'assistant' && Array.isArray(m.tool_calls)) {
-      for (const tc of m.tool_calls) calls.push({ id: tc?.id, name: tc?.function?.name });
+      for (const tc of m.tool_calls) calls.push({ id: tc?.id, name: effectiveName(tc) });
     }
     if (m?.role === 'assistant' && typeof m.content === 'string') {
       for (const n of findTextToolCalls(m.content)) if (!written.includes(n)) written.push(n);

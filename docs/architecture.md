@@ -211,6 +211,7 @@ ponderings injection, care-check framing) and as background loops
 ├── stewardship.js           The executive layer over the temporal world model (0.8.18, Pass 1 of docs/stewardship-build-spec.md; default-ON, injection-only). The temporal window / consequence graph / needs ledger are truthful but, injected every turn, habituate into scenery — this picks a TINY conditional agenda instead (hard cap 3 items, block ABSENT when nothing qualifies; the salience lives in the absence). buildStewardshipBlock() is orchestration over pure selectors (selectDocket, buildOpeningBrief, medianHHMM, tierAtLeastModerate): (1) opening brief on the first REAL contact of the ward-local day — two conditions, past the dayStartAnchor AND after a dayStartGapHours inactivity gap (lastUserMessageAt); (2) docket — aging floating tasks (type='task', no when, unresolved) past docketMinAgeDays, oldest-first with a 3-day re-offer cooldown, at most once/ward-day; (3) anchor learning — after ≥14 first-contact samples it surfaces a >90-min drift so the Familiar adopts the observed rhythm via set_day_start_anchor. Code selects WHAT; the Familiar owns HOW it raises each item. Stands down at moderate+ threat (tierAtLeastModerate — deferral to triage, same posture as warm reach-out/needs-tracking). All facts code-computed (days-floating, the gap, the median) so the Familiar can't soften a record it didn't author. State (brief-fired flag, rotation cursors, first-contact samples) in tomes/.stewardship-state.json, mutated ONLY on liveTurn (a debug preview never fires a false opening); every path degrades to "" and never throws into the chat path. Assembled in thalamus.enrich() between careBlock and temporalLines. Off-switch: stewardshipEnabled + PROTO_FAMILIAR_STEWARDSHIP_DISABLED=1. **Pass 2a (0.8.19):** adds selectReadiness — for an event/task inside its readinessLeadHours window, walks the schedule EDGES (temporalPayload.schedule.edges, threaded in as scheduleEdges) for `requires`/`depends_on` prerequisites (direction: edge reads "src requires dst", so prereqs are the dst of edges whose src is the item) and surfaces any still-unresolved one it can see in the window (~6h per-event cooldown, never invents a blocker). Reads `payload.obstacle_tags` (a barrier vocabulary like "outside") to annotate readiness items
 ├── (regex/trigger tracer)   Ward-facing diagnostic (0.8.25) for tuning the keyword/regex surfaces. tool-surfacing.js exports explainSelection({turnText,dynamicBlock,villagerNames}) → per-module which regex matched which substrings / which block markers / villager names. POST /api/diagnostics/session-trace runs the REAL server modules per turn — explainSelection (surfacing) + scoreMessage (crisis-signals threat, with the matched text). The tome-keyword analyzer runs client-side in public/app.js (runSessionTrace) via the real matchKeyword over state.tomeCache entries, since tome/world-info lives client-side. Two Debug-section buttons (surfacing-only quick + a configurable modal: signal checkboxes + last-N-turns), plaintext output, copy/download. Localhost-gated like all endpoints; nothing stored
 ├── tool-surfacing.js        Context-sensitive tool surfacing (0.8.15, opt-in/default-OFF) — decides WHICH tool modules travel on a chat turn, all in cheap code (no LLM picks the tool set): TOOL_MODULES maps every builtin to exactly one module (a strict two-way parity test guards the map); CORE (time, recall/save/file, schedule_find, interests, both crisis tools, request_tools) is ALWAYS advertised; other modules surface via TRIGGERS (regex over user message + previous reply, marker-block presence in the injected dynamic context, villager names) + a per-session sticky TTL (toolStickyTurns, default 2). Recovery contract: the always-visible request_tools tool carries the full MODULE_INDEX in its description and pulls a module into the SAME turn (next loop round grows the tool list via runToolCallLoop's getTools hook / the streaming round's payload.tools) — a miss costs one round and logs `[tools] surfacing miss` for trigger tuning. Gated by toolSurfacingEnabled + PROTO_FAMILIAR_TOOL_SURFACING_DISABLED=1. See docs/tool-surfacing-build-spec.md
+├── src/tools/tools-at-depth.js  Tools at depth (0.14.147, cache-stable prompts pass 2): `planTurnTools` splits a turn's tools into a fixed provider list (core, web, weather, gcal write, view_image, surface/custom tools, `use_tool`) and the surfaced rest, listed as JSON at the end of the per-turn section; `executeCall`/`runUseTool` open `use_tool` before the surface's executor; `requestedToolsText` is request_tools' answer. `src/util/effective-call.js` names the tool inside a `use_tool` call for every bookkeeping reader. Off: `toolsAtDepth` / PROTO_FAMILIAR_TOOLS_AT_DEPTH_DISABLED=1
 ├── macros.js                Shared macro substitution — `substituteMacros(text, settings)` resolves `{{user}}`/`{{char}}` to configured names. Applied at three boundaries: (1) LLM prompts at each call site (triage, reachout, pondering, tome-graduation, guide-chat), (2) tool results (`executeToolCall` result boundary — all executors covered automatically), (3) tool descriptions (`composeActiveTools`). Server-injected static/dynamic context blocks (temporal-format, surface-context, CARE CHECK, presence) bypass all three, so they author the literal 'my human' — never a macro. Lowercase fallbacks ('my human', 'the Familiar') are intentional for mid-sentence inline prose.
 ├── entity-ref.js            Validate phylactery:self/file.md#section refs; accepts legacy entity-core: prefix as alias
 ├── package.json
@@ -539,6 +540,14 @@ Currently owns:
   provider never sees a missing result. A held call sets the same
   `_roundCapHit` "Go on" offer. The round budget alone counted rounds, and a
   live test on 2026-12-05 got 990 calls out of one GLM reply.
+  **`use_tool` (0.14.147, `src/tools/tools-at-depth.js`):** with tools at
+  depth, both loops run each call through `executeCall`, which opens a
+  `use_tool({name, arguments})` call (checked against what the turn may use,
+  required arguments checked) and hands the real tool to the surface's own
+  executor. A `use_tool` call counts like any other call, and `callSignature`
+  signs it as the tool inside. With tools at depth the `getTools` regrow
+  returns nothing: `request_tools` hands back schemas instead (see "The request
+  layout, front to back").
   **Calls written as DSML markup (0.14.98, `src/util/text-tool-calls.js`):**
   DeepSeek writes tool calls in its own markup (`<｜DSML｜tool_calls>` →
   `invoke name=…` → `parameter name=… string="true|false"`). When a provider
@@ -2996,10 +3005,10 @@ surface builds the same five parts in this order:
 
 | # | Part | What's in it | Changes when | Web | Discord |
 |---|---|---|---|---|---|
-| 1 | Tool list | The request's `tools` field | Never within a session | `composeActiveTools` | `composeDiscordTools` |
+| 1 | Tool list | The request's `tools` field: a fixed list (`planTurnTools`, pass 2) | Never within a session | `composeActiveTools` → `planTurnTools` | `composeDiscordTools` → `planTurnTools` |
 | 2 | System message | `static` (base instructions + identity), the four core prompts, always-on (constant) lore | My human or the Familiar edits it | browser `_buildApiMessagesInner` + server prepends `static` | `systemContent` in `handleTurn` / the revisit path |
 | 3 | History | The session's stored messages, tool runs collapsed (`collapseToolTurns`) | Only grows: new messages are appended | `state.messages`, whole session | `buildHistoryForPrompt`, whole session in every room |
-| 4 | Per-turn section | thalamus `dynamic` ([Now], recall, ponderings, notices, care, temporal) and everything else that varies per turn | Every turn | `injectDynamicAtDepth` at `resolveDynamicDepth(settings)` | `assembleTurnMessages` at the same depth |
+| 4 | Per-turn section | thalamus `dynamic` ([Now], recall, ponderings, notices, care, temporal) and everything else that varies per turn, then this turn's lore, then the tools surfaced this turn (`[My other tools this turn: I call them with use_tool]`) | Every turn | `injectDynamicAtDepth` at `resolveDynamicDepth(settings)` | `assembleTurnMessages` at the same depth |
 | 5 | Tail | The messages below the depth, the turn itself, the post-history prompt | Every turn | | |
 
 Parts 1–3 are the cacheable prefix. Part 4 sits `thalamusDynamicDepth` messages from
@@ -3014,14 +3023,40 @@ Closed by pass 1 (0.14.143):
 - Discord's presence and availability blocks in the system message;
 - the 30-line shared-room window.
 
+Closed by pass 2 (0.14.147, `src/tools/tools-at-depth.js`): the tool list. Surfacing
+still picks modules per turn, but `tools` is now a fixed list per surface: core, the
+settings-gated tools that don't change per turn (web, weather, the calendar write,
+`view_image`), the surface's own tools (Discord voice, noticing's knock and pacing),
+my human's custom tools (overflow past `toolCeiling` goes to depth, never core), and
+`use_tool`. The surfaced modules' tools are listed as plain JSON lines at the end of
+the per-turn section, and the Familiar calls them with `use_tool({name, arguments})`.
+- **What `use_tool` may run** is the surface's full composition (`planTurnTools`
+  `allowed`), not just the depth list, so a tool from the manual works on any turn
+  it's allowed; a villager turn has no `use_tool` (no surfacing). Unknown and
+  not-allowed names get the same "no tool called X here … Closest: …" answer, so a
+  gated turn can't probe.
+- **Every loop opens `use_tool` before its own executor** (`executeCall`), so a
+  surface's name-based gates (noticing's knock, the villager write audit) see the real
+  tool, and the inner call still goes through `executeToolCall`'s gates.
+- **Bookkeeping names the real tool** (`src/util/effective-call.js`): the app records
+  of past turns, the last-turn line, the turn log, the per-reply call signature
+  (`use_tool(x, a)` repeats `x(a)`), sticky surfacing, the bridge's tool list and the
+  pantry scan.
+- **`request_tools` hands back the schemas** in the depth-list shape instead of
+  growing the list mid-turn; the modules ride the next turns' depth lists (sticky).
+- **The roster** at the end of the context names the direct tools, this turn's
+  `use_tool` tools and what `request_tools` can still add.
+- **Off:** Settings → "Keep the tool list the same every turn" (`toolsAtDepth`,
+  default on) or `PROTO_FAMILIAR_TOOLS_AT_DEPTH_DISABLED=1` put surfaced tools back in
+  `tools`, as before. The turn log records `toolMode` and the `depth` list.
+- The web streaming loop's `use_tool` path has no route-level test yet (the
+  `/api/chat` boot harness is still to come); the shared loop and the executor are
+  pinned in `tests/tools-at-depth.test.mjs`.
+
 `tests/cache-stable-prompts.test.mjs` pins the two-turn property. The Tool turns
 tab shows each turn's share of input tokens from the provider's cache.
 
 Still open:
-- **Tool list (part 1, pass 2):** tool surfacing (`toolSurfacingEnabled`, default
-  on) sends a different set of modules per turn. The full registry is too long
-  for some models, so the dynamic set stays. It moves to the per-turn section,
-  called through a fixed tool.
 - **Live image budget (part 3, accepted by the ward 2026-12-05):**
   `visionMaxLiveImages` keeps the newest images live, so an older picture turns
   into a text stand-in when a new one arrives. That rewrites an old message, but
