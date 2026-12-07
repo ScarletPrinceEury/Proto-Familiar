@@ -83,7 +83,7 @@ async function runAlertStream({ getDue, mark, outboxKind, originPrefix, markKind
 
 export async function runOneReminderTick({
   getDueReminders,
-  fireReminder,           // async ({id, label}) => marks resolved=fired
+  fireReminder,           // async ({id, label, occurrenceDate}) => marks fired (that date only, when given)
   getDueEventAlerts,      // optional: async () => [{id,label,occurrenceDate,title,body}]
   markEventAlerted,       // optional: async ({id, occurrenceDate, kind}) => durable "already pinged"
   getDueWeatherAlerts,    // optional (W-B): severe-weather heads-up for outside-tagged items
@@ -98,18 +98,20 @@ export async function runOneReminderTick({
   const skipped = [];
   for (const r of (due || [])) {
     try {
-      // 1. Enqueue (idempotent on originId — safe to retry).
+      // 1. Enqueue (idempotent on originId — safe to retry). A repeating
+      // reminder's date is part of the id, so each date is its own item
+      // and tomorrow's isn't swallowed as a repeat of today's.
       const body = (r.payload && (r.payload.message || r.payload.body)) || '';
       await enqueueOutboxFn({
         kind:     'reminder',
-        originId: r.id,
+        originId: r.occurrenceDate ? `${r.id}:${r.occurrenceDate}` : r.id,
         title:    r.label,
         body,
         ts:       new Date(now()).toISOString(),
       });
-      // 2. Mark fired. If THIS fails, we'll retry the whole
-      // reminder next tick — the outbox dedups so no double-banner.
-      await fireReminder({ id: r.id, label: r.label });
+      // 2. Mark fired (that date only, for a repeating one). If THIS
+      // fails, we'll retry next tick — the outbox dedups so no double-banner.
+      await fireReminder({ id: r.id, label: r.label, occurrenceDate: r.occurrenceDate ?? null });
       fired.push(r);
     } catch (err) {
       skipped.push({ id: r.id, label: r.label, error: err?.message ?? String(err) });
@@ -134,8 +136,10 @@ export async function runOneReminderTick({
 /**
  * Start the reminders loop. Mirrors pondering-loop's lifecycle.
  *
- *   getDueReminders     async () => array of reminder nodes
- *   fireReminder        async ({id}) => mark schedule node resolved=fired
+ *   getDueReminders     async () => array of due reminders; a repeating
+ *                        reminder's date carries `occurrenceDate`
+ *                        (recurring-reminders.js builds this pair)
+ *   fireReminder        async ({id, occurrenceDate}) => mark it fired
  *   getHealth           async () => reminders_health payload (optional;
  *                        when provided, the loop watches `overdue` and
  *                        logs a warning if it grows monotonically).

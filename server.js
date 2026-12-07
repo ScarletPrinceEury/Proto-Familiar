@@ -96,6 +96,7 @@ import {
 } from './src/pondering/surface-events.js';
 import { getRecentPonderings, deletePondering, markIntentActedOn, getUnactedIntents, moveTellsToIntentions } from './src/memory/recent-ponderings.js';
 import { startRemindersLoop, stopRemindersLoop } from './src/schedule/reminders-loop.js';
+import { reminderSource } from './src/schedule/recurring-reminders.js';
 import {
   selectDueEventAlerts, formatEventAlert, alertWindowBounds,
   selectDueWeatherAlerts, formatWeatherAlert,
@@ -7290,23 +7291,20 @@ function startRemindersScheduler() {
     // own push channel (when configured), so a closed tab no longer
     // means a silently missed reminder.
     enqueueOutboxFn: enqueueAndDispatch,
-    getDueReminders: async () => {
-      // Compare against the WARD's local now, not the server's clock — a
-      // reminder's when_ts is the ward's wall-clock, and the server may run in
-      // a different zone (a UTC container while the ward is in PDT). Passing a
-      // ward-local now here is what stops afternoon reminders firing in the
-      // morning. Falls back to server-local when no ward zone is known yet.
-      const now = wardLocalNowISO(readSettingsSync()?.wardTimeZone);
-      const r = await getDueReminders({ now, limit: 50 });
-      return Array.isArray(r.reminders) ? r.reminders : [];
-    },
-    fireReminder: async ({ id }) => {
-      // series:true keeps the historical whole-node fire semantics — the
-      // recurring-series guard on resolve() is for the ambiguous LLM/UI
-      // cancel, not for the scheduler marking a due reminder fired.
-      const r = await resolveScheduleNode({ id, resolution: 'fired', series: true });
-      if (!r.ok) throw new Error(r.error || 'resolve failed');
-    },
+    // One-time reminders come from Unruh's due query; a repeating one fires
+    // on each of its dates and is marked fired for that date only, so the
+    // series carries on (recurring-reminders.js). "Now" is the WARD's local
+    // now, not the server's clock — a reminder's when_ts is the ward's
+    // wall-clock, and the server may run in a different zone (a UTC container
+    // while the ward is in PDT). Falls back to server-local when no ward zone
+    // is known yet.
+    ...reminderSource({
+      getDueOneTime: getDueReminders,
+      listRecurring,
+      resolveNode: resolveScheduleNode,
+      resolveOccurrence: resolveScheduleOccurrence,
+      nowIso: () => wardLocalNowISO(readSettingsSync()?.wardTimeZone),
+    }),
     // Event lead-time alerts (the timeblindness surface): unresolved
     // type='event' nodes — synced from Google or added by hand — get a
     // "coming up" ping a configurable lead before they start. Same tick,
@@ -7344,7 +7342,7 @@ function startRemindersScheduler() {
     },
     getHealth: getRemindersHealth,
     onTick: (r) => {
-      for (const f of r.fired || []) console.log(`[reminders] fired "${f.label}" (id ${f.id.slice(0, 8)})`);
+      for (const f of r.fired || []) console.log(`[reminders] fired "${f.label}" (id ${f.id.slice(0, 8)}${f.occurrenceDate ? `, ${f.occurrenceDate}` : ''})`);
       for (const a of r.alerted || []) console.log(`[reminders] event alert "${a.label}" (${a.whenIso ?? ''})`);
       for (const a of r.weatherAlerted || []) console.log(`[reminders] weather alert "${a.label}" (${a.whenIso ?? ''})`);
       for (const s of r.skipped || []) console.warn(`[reminders] skipped "${s.label ?? s.id}": ${s.error}`);

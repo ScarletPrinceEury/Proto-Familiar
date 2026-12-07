@@ -10,7 +10,8 @@
 //
 //   freq: 'daily' | 'weekly' | 'monthly' | 'yearly'
 //   interval: number   (default 1; every N freq units — e.g. interval:2 + freq:'weekly' = biweekly)
-//   until:   ISO date  (no occurrences strictly after this date)
+//   until:   ISO date  (the last day that can hold an occurrence, whole
+//            day included; a full timestamp cuts at that moment instead)
 //   bysetpos:  integer in {-1, 1, 2, 3, 4}   (monthly only — 1=first, -1=last)
 //   byweekday: integer in 0..6 (0=Sunday)    (pairs with bysetpos for "last Friday of month")
 //
@@ -128,7 +129,37 @@ export function localDateKey(ms) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-export function expandOccurrences(node, fromMs, toMs) {
+/** A millisecond timestamp back as a local-naive ISO string (the stored
+ *  `when` shape): local getters, never toISOString(). */
+export function localNaiveIso(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+/**
+ * When a series stops, in ms. A bare date ("2026-12-09", how the tools and
+ * the iCal sync write it) means through the end of that day on the ward's
+ * clock. `new Date()` reads a bare date as UTC midnight, which used to drop
+ * that day's later occurrences (east of UTC, often all of them). A full
+ * timestamp is read as written (local-naive, like every stored time). An
+ * unreadable value doesn't end the series: a typo must not mute it.
+ */
+export function untilMsOf(until) {
+  if (until == null || until === '') return Infinity;
+  const s = String(until).trim();
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999).getTime();
+  const t = new Date(s).getTime();
+  return Number.isFinite(t) ? t : Infinity;
+}
+
+/**
+ * `opts.includeResolved` keeps occurrences whose date already has a
+ * per-occurrence resolution (the reminder scheduler needs the raw series to
+ * find the latest date, then checks that date's resolution itself).
+ */
+export function expandOccurrences(node, fromMs, toMs, { includeResolved = false } = {}) {
   const rec = node?.payload?.recurrence;
   if (!rec || typeof rec !== 'object') return [];
   const anchor = new Date(node.when ?? '');
@@ -138,7 +169,7 @@ export function expandOccurrences(node, fromMs, toMs) {
   const toT = Number(toMs);
   if (!Number.isFinite(fromT) || !Number.isFinite(toT) || fromT > toT) return [];
 
-  const untilMs = rec.until ? new Date(rec.until).getTime() : Infinity;
+  const untilMs = untilMsOf(rec.until);
   const interval = Math.max(1, Math.floor(Number(rec.interval) || 1));
   const out = [];
 
@@ -155,7 +186,7 @@ export function expandOccurrences(node, fromMs, toMs) {
   // expanding. Map keys are local-TZ YYYY-MM-DD; values are the
   // resolution status ('done' | 'cancelled' | 'carried_forward').
   const resolutions = (node.payload && node.payload.resolutions) || {};
-  const isResolved = (ms) => Object.prototype.hasOwnProperty.call(resolutions, localDateKey(ms));
+  const isResolved = (ms) => !includeResolved && Object.prototype.hasOwnProperty.call(resolutions, localDateKey(ms));
 
   const freq = String(rec.freq || '').toLowerCase();
 

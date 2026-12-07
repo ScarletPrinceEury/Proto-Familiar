@@ -110,3 +110,22 @@ test('runOneReminderTick: partial failures don\'t block the rest', async () => {
   assert.deepEqual(r.fired.map(f => f.id),   ['r1', 'r3']);
   assert.equal(r.skipped[0].id, 'r2');
 });
+
+test('runOneReminderTick: a repeating reminder\'s date is its own outbox item and is marked for that date', async () => {
+  const fired = [];
+  const enq = makeFakeEnqueue();
+  const due = [
+    { id: 'stretch-x1', label: 'evening stretch', payload: { recurrence: { freq: 'daily' } }, occurrenceDate: '2026-12-08' },
+    { id: 'once-y2', label: 'one-off', payload: {} },
+  ];
+  const r = await runOneReminderTick({
+    getDueReminders: async () => due,
+    fireReminder: async (args) => { fired.push(args); },
+    enqueueOutboxFn: enq.fn,
+  });
+  assert.equal(r.fired.length, 2);
+  // Tomorrow's date gets a different id from today's, so the outbox's
+  // dedup can't swallow it as a repeat.
+  assert.deepEqual(enq.enqueued.map((e) => e.originId), ['stretch-x1:2026-12-08', 'once-y2']);
+  assert.deepEqual(fired.map((f) => f.occurrenceDate), ['2026-12-08', null]);
+});

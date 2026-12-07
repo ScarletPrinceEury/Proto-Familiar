@@ -479,8 +479,54 @@ class TestReminders:
         assert h["total"]   == 4
         assert h["pending"] == 3
         assert h["overdue"] == 2
+        assert h["recurring"] == 0
         assert h["next_fires_at"] is not None
         assert h["last_fired"]    is not None
+
+    def test_due_leaves_repeating_reminders_out(self, conn):
+        # A repeating reminder's when_ts is only its first date; its dates are
+        # fired Node-side, each marked with resolve_occurrence. Returning the
+        # anchor here used to fire it once and end the series.
+        past = _iso(datetime.now(timezone.utc) - timedelta(minutes=5))
+        once = sched.add_node(conn, type="reminder", label="once", when=past)
+        daily = sched.add_node(
+            conn, type="reminder", label="daily", when=past,
+            payload={"recurrence": {"freq": "daily"}},
+        )
+        due_ids = [r["id"] for r in sched.get_due_reminders(conn)]
+        assert once in due_ids
+        assert daily not in due_ids
+
+    def test_health_counts_repeating_reminders_apart(self, conn):
+        # A running series would otherwise sit in `overdue` forever.
+        past = _iso(datetime.now(timezone.utc) - timedelta(days=3))
+        sched.add_node(conn, type="reminder", label="once", when=past)
+        sched.add_node(
+            conn, type="reminder", label="daily", when=past,
+            payload={"recurrence": {"freq": "daily"}},
+        )
+        ended = sched.add_node(
+            conn, type="reminder", label="ended", when=past,
+            payload={"recurrence": {"freq": "weekly"}},
+        )
+        sched.resolve(conn, id=ended, resolution="cancelled", series=True)
+        h = sched.reminders_health(conn)
+        assert h["total"] == 3
+        assert h["pending"] == 1
+        assert h["overdue"] == 1
+        assert h["recurring"] == 1
+
+    def test_a_fired_date_keeps_the_series_running(self, conn):
+        past = _iso(datetime.now(timezone.utc) - timedelta(minutes=5))
+        daily = sched.add_node(
+            conn, type="reminder", label="daily", when=past,
+            payload={"recurrence": {"freq": "daily"}},
+        )
+        assert sched.resolve_occurrence(conn, id=daily, occurrence_date=past[:10], resolution="fired")
+        node = sched.get_node(conn, id=daily)
+        assert "resolution" not in node
+        assert node["payload"]["resolutions"] == {past[:10]: "fired"}
+        assert [n["id"] for n in sched.list_recurring(conn)] == [daily]
 
 
 class TestListPhases:

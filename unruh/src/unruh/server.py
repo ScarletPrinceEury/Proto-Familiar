@@ -606,10 +606,12 @@ def schedule_export(id: str) -> dict[str, Any]:
 
 @mcp.tool()
 def reminders_due(now: str | None = None, limit: int = 50) -> dict[str, Any]:
-    """I use this to check which reminders are due and unresolved. I reach for it
-    when the reminder scheduler ticks and needs to know what to fire. Pure read —
-    does NOT mark anything fired; the Node-side scheduler marks them via
-    schedule_resolve(id, 'fired') after delivery succeeds.
+    """I use this to check which one-time reminders are due and unresolved. I reach
+    for it when the reminder scheduler ticks and needs to know what to fire.
+    Repeating reminders aren't in it: their dates are worked out Node-side and each
+    is marked with schedule_resolve_occurrence. Pure read — does NOT mark anything
+    fired; the Node-side scheduler marks them via schedule_resolve(id, 'fired')
+    after delivery succeeds.
 
     Args:
         now: ISO-8601 local-naive timestamp. Default = current local wall clock.
