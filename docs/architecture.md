@@ -336,7 +336,10 @@ lifecycle of the autonomous loops:
   (`handoff-failed`). Unruh keeps a copy for the Temporal editor's Handoff tab,
   marked consumed once placed. A shared room's note is written from that room's
   transcript alone, without the identity block; villager DMs get none. An open
-  page follows a moved pointer through its poll (`followMovedPointer`).
+  page follows a moved pointer through its poll (`followMovedPointer`), and
+  before it records an incoming outbox item (0.14.153): the server already keeps
+  that item in the current conversation, and a page left on an older one (an
+  idle background tab, which doesn't poll) used to write a second copy into it.
 - `POST /api/session/handoff` — store a handoff in Unruh directly (the browser
   no longer writes one; kept for external callers).
 - **Rollover (0.14.149, `src/sessions/rollover.js`, pass 3b):** a provider
