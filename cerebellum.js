@@ -3162,6 +3162,9 @@ export const BUILTIN_TOOLS = [
         type: 'object',
         properties: {
           dir: { type: 'string', description: 'Folder to list, relative to my root (e.g. "tomes", "logs", "docs"). Omit for the top level.' },
+          newest_first: { type: 'boolean', description: 'Files by last change, newest first. Handy in logs/ for the latest session files.' },
+          match: { type: 'string', description: 'Only names containing this, e.g. "s-20261214" for one day\'s session logs.' },
+          page: { type: 'integer', description: 'Which page of a long folder (500 entries each). The result says how many pages there are.' },
         },
         required: [],
       },
@@ -5549,15 +5552,19 @@ export const TOOL_EXECUTORS = {
   // shared history, so I don't read them into a room where others are
   // present (same audience reasoning as the Village private bucket). The
   // sandbox + secret denylist live in own-files.js.
-  list_files: async ({ dir } = {}, ctx = {}) => {
+  list_files: async ({ dir, newest_first, match, page } = {}, ctx = {}) => {
     if (ctx.wardPrivate === false) {
       return 'Someone else is here, so I\'ll hold off going through my own files — they hold {{user}}\'s and my history. I can look once it\'s just us.';
     }
-    const r = await listOwnFiles(dir ?? '.');
+    const r = await listOwnFiles(dir ?? '.', { newestFirst: newest_first === true, match, page });
     if (!r.ok) return `I couldn't list that: ${r.error}.`;
-    if (r.entries.length === 0) return `Nothing in ${r.dir}.`;
+    if (r.entries.length === 0) return match ? `Nothing in ${r.dir} matches "${match}".` : `Nothing in ${r.dir}.`;
     const lines = r.entries.map(e => e.type === 'dir' ? `  ${e.name}/` : `  ${e.name}${e.size != null ? ` (${e.size}b)` : ''}`);
-    return `${r.dir}:\n${lines.join('\n')}`;
+    // A long folder says it's cut, and how to see the rest.
+    const more = r.pages > 1
+      ? `\n(Page ${r.page} of ${r.pages}, ${r.total} entries in all. ${r.page < r.pages ? `page: ${r.page + 1} shows the next.` : 'That was the last page.'} newest_first or match narrows it.)`
+      : '';
+    return `${r.dir}:\n${lines.join('\n')}${more}`;
   },
 
   // A session log comes back as a compact transcript, not raw JSON. A long file
@@ -5864,7 +5871,7 @@ export const TOOL_EXECUTORS = {
       }
     } catch { /* fail open — a gate error never blocks a benign relay */ }
 
-    const result = await _toolDeps.relayToDiscord({ ...delivery, message: message.trim() });
+    const result = await _toolDeps.relayToDiscord({ ...delivery, message: message.trim(), record: { label: targetName } });
     if (!result?.ok) return `I couldn't get that to ${targetName}: ${result?.error ?? 'unknown error'}.`;
 
     // No covert contact: mirror every relay back to my human so they always
@@ -5876,7 +5883,9 @@ export const TOOL_EXECUTORS = {
       body:     `To ${targetName}: "${message.trim()}"`,
     }).catch(() => { /* the send already happened; a mirror hiccup must not fail the tool */ });
 
-    return `Sent to ${targetName}: "${message.trim()}"`;
+    // Where it landed: their conversation with me, and the relay log.
+    const kept = result.recorded ? ` It's in my conversation with ${targetName} too, and in logs/relays.jsonl.` : '';
+    return `Sent to ${targetName}: "${message.trim()}"${kept}`;
   },
 
   // ── Web access ────────────────────────────────────────────────────

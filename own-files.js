@@ -64,10 +64,17 @@ function relFromRoot(root, abs) {
 }
 
 /**
- * List the entries directly under a repo-relative directory.
- * @returns {Promise<{ok:true, dir, entries:Array}|{ok:false,error}>}
+ * List the entries directly under a repo-relative directory, one page at a
+ * time. Every entry is read before sorting and paging: the list used to stop
+ * at MAX_LIST_ENTRIES in the order the disk returned them, before sorting and
+ * without saying so, so a big folder (logs/) never showed its newest files
+ * (0.14.160).
+ *   newestFirst — files by last change, newest first (folders still lead).
+ *   match       — only names containing this text (case-insensitive).
+ *   page        — 1-based; MAX_LIST_ENTRIES per page.
+ * @returns {Promise<{ok:true, dir, entries:Array, total, page, pages}|{ok:false,error}>}
  */
-export async function listOwnFiles(relDir = '.', { root = REPO_ROOT } = {}) {
+export async function listOwnFiles(relDir = '.', { root = REPO_ROOT, newestFirst = false, match = '', page = 1 } = {}) {
   const abs = safeResolve(root, relDir);
   if (abs == null) return { ok: false, error: 'that path is outside my own folder' };
   const rel = relFromRoot(root, abs);
@@ -83,20 +90,31 @@ export async function listOwnFiles(relDir = '.', { root = REPO_ROOT } = {}) {
     return { ok: false, error: err.message };
   }
 
-  const entries = [];
+  const needle = String(match ?? '').trim().toLowerCase();
+  const all = [];
   for (const d of dirents) {
+    if (needle && !d.name.toLowerCase().includes(needle)) continue;
     const childRel = rel === '.' ? d.name : `${rel}/${d.name}`;
     if (denied(childRel)) continue;
     const isDir = d.isDirectory();
     let size = null;
-    if (!isDir) {
-      try { size = (await fs.stat(path.join(abs, d.name))).size; } catch { /* ignore */ }
-    }
-    entries.push({ name: d.name, path: childRel, type: isDir ? 'dir' : 'file', ...(size != null ? { size } : {}) });
-    if (entries.length >= MAX_LIST_ENTRIES) break;
+    let mtimeMs = 0;
+    try {
+      const st = await fs.stat(path.join(abs, d.name));
+      mtimeMs = st.mtimeMs;
+      if (!isDir) size = st.size;
+    } catch { /* ignore */ }
+    all.push({ name: d.name, path: childRel, type: isDir ? 'dir' : 'file', ...(size != null ? { size } : {}), mtimeMs });
   }
-  entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
-  return { ok: true, dir: rel, entries };
+  all.sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+    if (newestFirst && a.type === 'file') return b.mtimeMs - a.mtimeMs || a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name);
+  });
+  const pages = Math.max(1, Math.ceil(all.length / MAX_LIST_ENTRIES));
+  const p = Math.min(pages, Math.max(1, Math.floor(Number(page)) || 1));
+  const entries = all.slice((p - 1) * MAX_LIST_ENTRIES, p * MAX_LIST_ENTRIES).map(({ mtimeMs, ...e }) => e);
+  return { ok: true, dir: rel, entries, total: all.length, page: p, pages };
 }
 
 /**

@@ -239,3 +239,32 @@ test('searchSessions: each hit names its file, each snippet its message index', 
   assert.equal(old.file, 's-old.json');
   assert.equal(old.snippets[0].msg, 0);
 });
+
+// A big folder (logs/) used to stop at 500 entries in disk order, before
+// sorting and without saying so: the newest session files never showed.
+test('listOwnFiles: a long folder pages, says how many there are, and can go newest first or filter', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pf-ownfiles-many-'));
+  try {
+    await fs.mkdir(path.join(root, 'logs'));
+    const base = Date.now() - 1000 * 1000;
+    for (let i = 0; i < 520; i++) {
+      const f = path.join(root, 'logs', `s-2030${String(i).padStart(4, '0')}.json`);
+      await fs.writeFile(f, '{}');
+      const t = new Date(base + i * 1000);
+      await fs.utimes(f, t, t);
+    }
+    const p1 = await listOwnFiles('logs', { root });
+    assert.equal(p1.total, 520);
+    assert.equal(p1.pages, 2);
+    assert.equal(p1.entries.length, 500);
+    assert.equal(p1.entries[0].name, 's-20300000.json', 'alphabetical by default');
+    const p2 = await listOwnFiles('logs', { root, page: 2 });
+    assert.equal(p2.entries.length, 20);
+    assert.equal(p2.entries.at(-1).name, 's-20300519.json', 'the last file is reachable');
+    const newest = await listOwnFiles('logs', { root, newestFirst: true });
+    assert.equal(newest.entries[0].name, 's-20300519.json');
+    const one = await listOwnFiles('logs', { root, match: 'S-20300042' });
+    assert.deepEqual(one.entries.map(e => e.name), ['s-20300042.json']);
+    assert.equal(one.pages, 1);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
