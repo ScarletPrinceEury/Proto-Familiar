@@ -1455,13 +1455,13 @@ export async function convertMemoryIds() {
 
 /** Search the whole schedule layer by label substring — any horizon. The
  *  id-discovery grep behind the Familiar's schedule_find tool. */
-export async function findScheduleNodes({ query, includeResolved = false, limit = 20 }) {
+export async function findScheduleNodes({ query, includeResolved = false, limit = 20, searchDetails = false }) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected', matches: [] };
   try {
     const r = await unruhClient.callTool({
       name: 'schedule_find',
-      arguments: { query, include_resolved: includeResolved, limit },
+      arguments: { query, include_resolved: includeResolved, limit, ...(searchDetails ? { search_details: true } : {}) },
     });
     return parseToolText(r, { ok: false, matches: [] });
   } catch (err) { return { ok: false, error: err?.message ?? String(err), matches: [] }; }
