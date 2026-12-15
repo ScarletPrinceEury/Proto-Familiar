@@ -579,9 +579,9 @@ Currently owns:
   `use_tool({name, arguments})` call (checked against what the turn may use,
   required arguments checked) and hands the real tool to the surface's own
   executor. A `use_tool` call counts like any other call, and `callSignature`
-  signs it as the tool inside. With tools at depth the `getTools` regrow
-  returns nothing: `request_tools` hands back schemas instead (see "The request
-  layout, front to back").
+  signs it as the tool inside. With tools at depth the `getTools` regrow adds
+  only what `request_tools` pulled in, for the rest of that turn (see "The
+  request layout, front to back").
   **Calls written as DSML markup (0.14.98, `src/util/text-tool-calls.js`):**
   DeepSeek writes tool calls in its own markup (`<｜DSML｜tool_calls>` →
   `invoke name=…` → `parameter name=… string="true|false"`). When a provider
@@ -3076,8 +3076,16 @@ the per-turn section, and the Familiar calls them with `use_tool({name, argument
   of past turns, the last-turn line, the turn log, the per-reply call signature
   (`use_tool(x, a)` repeats `x(a)`), sticky surfacing, the bridge's tool list and the
   pantry scan.
-- **`request_tools` hands back the schemas** in the depth-list shape instead of
-  growing the list mid-turn; the modules ride the next turns' depth lists (sticky).
+- **What `request_tools` pulls in joins the list for the rest of that turn**
+  (`toolsWithRequested`, 0.14.152), as far as the ceiling leaves room; anything
+  past that comes back as schemas for `use_tool`. The modules ride the next
+  turns' depth lists (sticky). The first version (0.14.147) only handed back
+  schemas, and a provider that only takes listed tool names bent the model's
+  direct calls onto the nearest listed tool: `list_care_facts` came back as
+  `list_tomes` five times in one turn (GLM, 2026-12-11). Only the rounds after a
+  `request_tools` miss the cache; every turn starts from the fixed list.
+- **The turn log and the noticing log say which calls went through `use_tool`**
+  (`viaUseTool` per round; noticing now logs its rounds), so a bent call shows.
 - **The roster** at the end of the context names the direct tools, this turn's
   `use_tool` tools and what `request_tools` can still add.
 - **Off:** Settings → "Keep the tool list the same every turn" (`toolsAtDepth`,

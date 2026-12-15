@@ -220,7 +220,7 @@ import { substituteMacros } from './macros.js';
 import { withCorePrompts } from './core-prompts.js';
 import { recordOutgoingPrompt, lastOutgoingPrompts } from './src/sessions/prompt-capture.js';
 import { stripLlmTimestamps, collapseToolTurns, injectDynamicAtDepth, resolveDynamicDepth, lastTurnRecord } from './message-sanitize.mjs';
-import { planTurnTools, useToolContext, executeCall } from './src/tools/tools-at-depth.js';
+import { planTurnTools, useToolContext, executeCall, toolsWithRequested } from './src/tools/tools-at-depth.js';
 import { newWardConversation, rollOverConversation } from './src/sessions/conversation-endings.js';
 import { isContextOverflow, approxTokens } from './src/sessions/rollover.js';
 import { HANDOFF_WAIT_MS } from './src/sessions/new-conversation.js';
@@ -1208,7 +1208,10 @@ async function chatTurn(req, res, rec, priorTurn) {
     const recomposeTools = () => {
       if (!surfacing || !toolCtx._requestedModules?.size) return undefined;
       if (turnDiag) turnDiag.requested = [...toolCtx._requestedModules];
-      if (useTool) return undefined;
+      // Tools at depth: what request_tools pulled in joins the list for the
+      // rest of this turn (a provider that only takes listed names would bend
+      // a call to it onto a listed tool).
+      if (useTool) return toolsWithRequested(toolPlan, toolCtx._requestedModules, readSettingsSync()) ?? undefined;
       const union = new Set([...surfacing.selection, ...toolCtx._requestedModules]);
       const sset2 = readSettingsSync();
       return enforceToolCeiling(
@@ -8300,7 +8303,9 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
   const messages = noticingMessages({ identity, body: [noticingBody, toolPlan.depthBlock].filter(Boolean).join('\n\n') });
   const toolCtx = { noticing: true, wardPrivate: true, apiKey: conn.apiKey, _requestedModules: new Set(), ...(useTool ? { _useTool: useTool } : {}) };
   const tools = toolPlan.tools;
-  const getTools = () => (!useTool && toolCtx._requestedModules.size
+  const getTools = () => (useTool
+    ? (toolsWithRequested(toolPlan, toolCtx._requestedModules, readSettingsSync()) ?? tools)
+    : toolCtx._requestedModules.size
     ? composeNoticingTools(readSettingsSync(), { modules: surfacedModules, requested: toolCtx._requestedModules })
     : tools);
 
@@ -8364,9 +8369,11 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
   // My human's fallback connections, when the noticing one fails in a way
   // another could get past (ward-signed 0.14.121, on unless they switch it off).
   const fallbacks = s.noticingFallbacksEnabled === false ? [] : connectionChain(s, conn).slice(1);
+  const noticingRounds = [];   // each tool round, for the noticing log
   const loop = await runNoticingToolLoop({
     runLoop: runToolCallLoop, callRaw: callChatRaw,
     conn, fallbacks, settings: s, messages, tools, executeTool, toolCtx, getTools,
+    onRound: (r) => { noticingRounds.push(r); },
     // The same round budget as my live turns (ward decision 0.14.82): a sweep
     // needs more than the old 5, and a cut-off still gets the closing note.
     maxRounds: toolRoundsPerTurn(s),
@@ -8394,7 +8401,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     }
   }
 
-  return { toolNamesCalled: effectiveNames, nextCheckInMs, calls: loop.calls, ...(loop.timedOut ? { timedOut: true, error: loop.error } : {}) };
+  return { toolNamesCalled: effectiveNames, nextCheckInMs, calls: loop.calls, rounds: noticingRounds, ...(loop.timedOut ? { timedOut: true, error: loop.error } : {}) };
 }
 
 function startNoticing() {
@@ -8448,6 +8455,8 @@ function startNoticing() {
         // ms, outcome), and what a failed look at something due does next.
         tookMs:           r.tookMs ?? null,
         calls:            Array.isArray(r.calls) ? r.calls : [],
+        // Each tool round: the calls, and which went through use_tool.
+        rounds:           Array.isArray(r.rounds) ? r.rounds.map(x => ({ round: x.round, calls: x.calls, ...(x.viaUseTool ? { viaUseTool: x.viaUseTool } : {}), ...(x.dropped ? { dropped: true } : {}) })) : [],
         usageLimited:     r.usageLimited ?? false,
         retryAt:          Number.isFinite(r.retryAt) ? new Date(r.retryAt).toISOString() : null,
         heldForChat:      r.heldForChat ?? [],

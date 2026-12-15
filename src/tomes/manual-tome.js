@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 46;
+export const MANUAL_TOME_VERSION = 47;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -235,7 +235,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
 
   add(
     ['use_tool', 'request_tools', 'my tools', 'what tools', 'what can you do', "don't have that tool", 'missing tool', 'other tools'],
-    `[Manual: Where my tools are] My main tools are in my tool list every turn, and it stays the same from turn to turn, so it's cheap to send. The other tools that fit what we're talking about are listed further down, under [My other tools this turn: I call them with use_tool], and I call any of them with use_tool: the tool's name, plus its arguments as an object. use_tool also reaches a tool that isn't in that list today, if I know its name (from this manual, say), as long as I'm allowed it in this room. request_tools shows me a whole group's tools when I need one that isn't listed. If {{user}}'s model ever has trouble with this, they can switch it off in Settings ("Keep the tool list the same every turn") and the tools go back into the list itself.`,
+    `[Manual: Where my tools are] My main tools are in my tool list every turn, and it stays the same from turn to turn, so it's cheap to send. The other tools that fit what we're talking about are listed further down, under [My other tools this turn: I call them with use_tool], and I call any of them with use_tool: the tool's name, plus its arguments as an object. use_tool also reaches a tool that isn't in that list today, if I know its name (from this manual, say), as long as I'm allowed it in this room. request_tools puts a whole group's tools in my tool list for the rest of the turn when I need one that isn't listed, so I can call them by name. If {{user}}'s model ever has trouble with this, they can switch it off in Settings ("Keep the tool list the same every turn") and the tools go back into the list itself.`,
     { comment: 'Where my tools are' },
   );
 

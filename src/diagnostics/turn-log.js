@@ -16,7 +16,7 @@ import path from 'path';
 import { mkdirSync, promises as fsp } from 'fs';
 import { REPO_ROOT } from '../../repo-root.js';
 import { findTextToolCalls } from '../../message-sanitize.mjs';
-import { effectiveName } from '../util/effective-call.js';
+import { effectiveName, effectiveCall } from '../util/effective-call.js';
 
 const LOG_DIR   = path.join(REPO_ROOT, 'logs');
 const LOG_FILE  = path.join(LOG_DIR, 'turn-tools.jsonl');
@@ -36,6 +36,10 @@ export function turnLogEnabled() {
 export function describeRound({ round, finishReason, toolCalls, ran, content, reasoning, closing = false, textCalls = null, claimed = null }) {
   // A use_tool call is logged as the tool it ran (tools at depth, pass 2).
   const calls = (Array.isArray(toolCalls) ? toolCalls : []).map(tc => effectiveName(tc) || '?');
+  // Which of those went through use_tool: a call by a tool's own name to a tool
+  // that wasn't in the list can come back bent onto a listed one, so the two
+  // ways of calling have to be told apart when reading a turn back.
+  const viaUseTool = (Array.isArray(toolCalls) ? toolCalls : []).filter(tc => effectiveCall(tc).via).map(effectiveName);
   // A call written into the reply as text instead of made (0.14.86).
   const written = typeof content === 'string' ? findTextToolCalls(content).filter(n => !calls.includes(n)) : [];
   return {
@@ -47,6 +51,7 @@ export function describeRound({ round, finishReason, toolCalls, ran, content, re
     contentChars: typeof content === 'string' ? content.length : 0,
     reasoningChars: typeof reasoning === 'string' ? reasoning.length : 0,
     ...(closing ? { closing: true } : {}),
+    ...(viaUseTool.length ? { viaUseTool } : {}),
     ...(written.length ? { textToolCalls: written } : {}),
     // DSML calls the loop turned into real calls, or stripped unrun (text-tool-calls.js).
     ...(textCalls?.recovered?.length ? { recoveredFromText: textCalls.recovered } : {}),

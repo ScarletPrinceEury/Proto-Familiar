@@ -44,7 +44,7 @@ import { buildVillagePresenceBlock, villagePresenceOn } from '../village/village
 import { buildVillagerContextBlock } from '../warmth/villager-context.js';
 import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCallLoop, executeToolCall, VILLAGER_WRITE_TOOLS, toolRoundsPerTurn } from '../../cerebellum.js';
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
-import { planTurnTools, useToolContext } from '../tools/tools-at-depth.js';
+import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tools-at-depth.js';
 import { effectiveName } from '../util/effective-call.js';
 import { logTurn, toolNames, turnLogEnabled } from '../diagnostics/turn-log.js';
 import { catchPromisesAfterTurn } from '../schedule/promise-catch.js';
@@ -3426,7 +3426,11 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     const useTool = useToolContext(toolPlan);
     if (useTool) toolCtx._useTool = useTool;
     const recomposeDiscordTools = () => {
-      if (useTool || !surfacedModules || !toolCtx._requestedModules?.size) return discordTools;
+      // Tools at depth: what request_tools pulled in joins the list for the
+      // rest of this turn (a provider that only takes listed names would bend
+      // a call to it onto a listed tool).
+      if (useTool) return toolsWithRequested(toolPlan, toolCtx._requestedModules, settings) ?? discordTools;
+      if (!surfacedModules || !toolCtx._requestedModules?.size) return discordTools;
       const union = new Set([...surfacedModules, ...toolCtx._requestedModules]);
       return enforceToolCeiling(
         composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, modules: union }),
