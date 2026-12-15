@@ -51,7 +51,8 @@ test('the "Others in this conversation" note appears only when someone else type
 
 test('buildExtractionMessages passes the label through', () => {
   const msgs = buildExtractionMessages({ instructions: 'notes', messages: SLICE, settings: SETTINGS });
-  assert.equal(msgs[1].content, '[Claude Code]: Your status summary contradicts the tome. Which is current?');
+  // The first conversation line (day markers are system lines between them).
+  assert.equal(msgs.slice(1).find(m => m.role !== 'system').content, '[Claude Code]: Your status summary contradicts the tome. Which is current?');
 });
 
 test('PIPELINE: processJob sends the labelled transcript and the note to the extractor', async () => {
