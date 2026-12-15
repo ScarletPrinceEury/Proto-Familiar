@@ -44,10 +44,10 @@ import { callProviderChat, familiarDeliberationMessages, reasoningOf, assistantT
 import { listOwnFiles, readOwnFileBytes, searchSessions } from './own-files.js';
 import { readFileInParts, partsForHits, partNote } from './src/files/read-file-parts.js';
 import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from './src/gcal/gcal-attribution.js';
-import { computeAvailability, formatAvailabilityLines } from './src/schedule/schedule-availability.js';
+import { computeAvailability, formatAvailabilityLines, availabilityNodes } from './src/schedule/schedule-availability.js';
 import { isSensitiveNode } from './src/safety/spine-states.js';
 import {
-  enrich, getScheduleWindow,
+  enrich, getScheduleWindow, listRecurring,
   // Tool-executor writes — ALWAYS through thalamus's wrappers, never a
   // second MCP connection (single enforcement point; see header).
   createMemory, appendIdentity,
@@ -4899,10 +4899,10 @@ export const TOOL_EXECUTORS = {
   schedule_availability: async ({ days } = {}) => {
     const d = Number.isFinite(Number(days)) ? Math.max(1, Math.min(30, Math.round(Number(days)))) : 7;
     try {
-      const win = await getScheduleWindow({ limit: 400 });
-      if (win?.ok === false) return `I couldn't read the schedule: ${win.error ?? 'Unruh unavailable'}.`;
-      const nodes = Array.isArray(win?.nodes) ? win.nodes : [];
-      const avail = computeAvailability(nodes, { nowMs: Date.now(), days: d });
+      const nowMs = Date.now();
+      const win = await availabilityNodes({ days: d, nowMs, getWindow: getScheduleWindow, listRecurring });
+      if (win.ok === false) return `I couldn't read the schedule: ${win.error}.`;
+      const avail = computeAvailability(win.nodes, { nowMs, days: d });
       const lines = formatAvailabilityLines(avail);
       return [`${'{{user}}'}'s coarse availability over the next ${d} days (free/busy only, no labels):`, ...lines].join('\n');
     } catch (err) { return `I couldn't read the schedule: ${err.message}`; }

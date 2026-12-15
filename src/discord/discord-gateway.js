@@ -35,8 +35,8 @@ import { promises as fsp } from 'fs';
 import { randomUUID } from 'crypto';
 import { sessionSlugId } from '../../slug-ids.js';
 
-import { enrich, withLock, getScheduleWindow, getMemoriesBySubject, listVillagerTells, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
-import { buildAvailabilityBlock } from '../schedule/schedule-availability.js';
+import { enrich, withLock, getScheduleWindow, listRecurring, getMemoriesBySubject, listVillagerTells, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
+import { buildAvailabilityBlock, availabilityNodes } from '../schedule/schedule-availability.js';
 import { getRegistry, DEFAULT_LOCATION_MODE, DEFAULT_ACTIVE_STRATEGY, DEFAULT_ACTIVE_COOLDOWN_SEC, locationCallMode, DEFAULT_CALL_MODE, upsertLocation } from '../village/village.js';
 import { roomGate, audienceTagFor } from '../village/audience.js';
 import { othersPresentLine } from '../village/outgoing-tripwire.js';
@@ -945,7 +945,7 @@ export function carriedExchange(messages, { currentSpeaker = null, lookback = 5,
 // resolved schedule grant and the block size, so the next attempt says plainly
 // whether the grant resolved and whether the coordinating block was injected.
 // `getWindow` is injectable for tests.
-export async function availabilityBlockFor(decision, audienceGrants, { getWindow = getScheduleWindow, now = Date.now } = {}) {
+export async function availabilityBlockFor(decision, audienceGrants, { getWindow = getScheduleWindow, getRecurring = listRecurring, now = Date.now } = {}) {
   try {
     if (decision?.kind !== 'villager-dm') return '';
     const who = decision.speakerName ?? decision.villager?.name ?? 'a villager';
@@ -954,9 +954,10 @@ export async function availabilityBlockFor(decision, audienceGrants, { getWindow
       console.log(`[discord] availability: ${who} has schedule grant=${grant ?? 'none'} — no coordination block (they can't arrange time)`);
       return '';
     }
-    const win = await getWindow({ limit: 400 });
-    const nodes = Array.isArray(win?.nodes) ? win.nodes : [];
-    const block = buildAvailabilityBlock(nodes, { grant, nowMs: now(), days: 7 });
+    const nowMs = now();
+    const win = await availabilityNodes({ days: 7, nowMs, getWindow, listRecurring: getRecurring });
+    const nodes = win.nodes;
+    const block = buildAvailabilityBlock(nodes, { grant, nowMs, days: 7 });
     console.log(`[discord] availability: ${who} grant=${grant} → coordination block ${block.length} chars (${nodes.length} schedule nodes)`);
     return block;
   } catch (err) {
