@@ -118,8 +118,14 @@ import { pushIcsViaCli, resolveWriteCommand } from './src/gcal/gcal-source.js';
 import {
   readToken as readGoogleToken, writeToken as writeGoogleToken,
   getFreshAccessToken as getGoogleAccessToken, buildEventResource, insertEvent as insertGoogleEvent,
-  isConnected as googleConnected,
+  deleteEvent as deleteGoogleEvent, isConnected as googleConnected,
 } from './src/gcal/gcal-google.js';
+import { pushGate, addToGoogle, removeFromGoogle } from './src/gcal/gcal-pushes.js';
+// The real Google calls behind adding and taking back (gcal-pushes.js gets them injected).
+const GOOGLE_DEPS = {
+  readToken: () => readGoogleToken(), writeToken: (st) => writeGoogleToken(st), isConnected: googleConnected,
+  getFreshAccessToken: getGoogleAccessToken, buildEventResource, insertEvent: insertGoogleEvent, deleteEvent: deleteGoogleEvent,
+};
 import { getRecentOfferInfo, rekeySurfaceEventIds } from './src/pondering/surface-events.js';
 import { appendWardProactiveTurn, isWardConversationalKind, proactiveMessageId } from './src/sessions/proactive-session.js';
 import { searchSessionLogs, sessionLogKind, isWardReadableLog } from './src/sessions/session-search.js';
@@ -2908,13 +2914,28 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'schedule_push_to_google',
-      description: 'I push one of {{user}}\'s schedule items INTO their real Google Calendar — the one path I have that actually changes their calendar, not just my own sense of it. Because it mutates their real calendar, I treat it with care: I confirm with {{user}} first that they want it added, and I only ADD a new entry (I never edit or delete their existing Google events). I pass the node `id`; the entry is generated from its stored fields in code (I never type calendar data myself) and imported through the tool {{user}} set up. This only appears when {{user}} has explicitly enabled calendar write-back, so its presence means they\'ve opted in — but I still ask before each push, since it lands in their actual calendar.',
+      description: 'I push one of {{user}}\'s schedule items INTO their real Google Calendar — the one path I have that actually changes their calendar, not just my own sense of it. Because it mutates their real calendar, I treat it with care: I confirm with {{user}} first that they want it added, and I only ADD a new entry (I never edit or delete their existing Google events). I pass the node `id`; the entry is generated from its stored fields in code (I never type calendar data myself) and imported through the tool {{user}} set up. This only appears when {{user}} has explicitly enabled calendar write-back, so its presence means they\'ve opted in — but I still ask before each push, since it lands in their actual calendar. It takes two calls: the first only tells me what would be added and gives me a one-time code; the entry goes in when I call again with confirm set to that code. To change my own item instead, I use schedule_edit.',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'The id of the schedule item to add to Google Calendar, from the [schedule ids] legend in my [Temporal Context].' },
+          confirm: { type: 'string', description: 'The one-time code the first call gave me. Without it nothing is added.' },
         },
         required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'schedule_remove_from_google',
+      description: 'I take back an entry I added to {{user}}\'s real Google Calendar with schedule_push_to_google: when it went in by mistake or isn\'t wanted any more. Only entries I added; {{user}}\'s own events I never touch. Without an id it lists what I\'ve added that\'s still there.',
+      parameters: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', description: 'The schedule item id I pushed (as the list shows it). Omit to see the list.' },
+        },
+        required: [],
       },
     },
   },
@@ -5393,7 +5414,7 @@ export const TOOL_EXECUTORS = {
     }
   },
 
-  schedule_push_to_google: async ({ id } = {}) => {
+  schedule_push_to_google: async ({ id, confirm } = {}) => {
     const sid = String(id ?? '').trim();
     if (!sid) return 'I need the id of the schedule item to add — it\'s in the [schedule ids] legend of my [Temporal Context].';
     const s = readSettingsSync();
@@ -5404,20 +5425,16 @@ export const TOOL_EXECUTORS = {
       return 'Calendar write-back isn\'t enabled — I can only add to {{user}}\'s real Google Calendar once they turn that on in Settings. Until then I can still export the item as a file or link with schedule_export.';
     }
     try {
-      // Native Google account → add via the Calendar API (events.insert).
+      // Two steps (0.14.162): the first call only says what would be added
+      // and hands back a one-time code; nothing lands until I call again with
+      // it. A call that reached this tool by mistake adds nothing.
+      const got = await getScheduleNode({ id: sid });
+      if (!got?.ok || !got.node) return `I couldn't read that schedule item (${sid}): ${got?.error ?? 'Unruh unavailable'} (the id may be stale).`;
+      const gate = pushGate({ node: got.node, confirm });
+      if (gate) return gate;
+      // Native Google account → add via the Calendar API (events.insert), recorded.
       if (s?.gcalSource === 'google') {
-        const store = await readGoogleToken();
-        if (!googleConnected(store)) {
-          return 'Calendar write-back is on, but {{user}}\'s Google account isn\'t connected yet — they can connect it in Settings. I can still export the item with schedule_export meanwhile.';
-        }
-        const got = await getScheduleNode({ id: sid });
-        if (!got?.ok || !got.node) return `I couldn't read that schedule item (${sid}): ${got?.error ?? 'Unruh unavailable'} (the id may be stale).`;
-        const fresh = await getGoogleAccessToken(store, { save: (st) => writeGoogleToken(st) });
-        if (!fresh.ok) return `I couldn't reach {{user}}'s Google account: ${fresh.error}. Their calendar is unchanged.`;
-        const event = buildEventResource(got.node, { timeZone: s?.wardTimeZone || undefined });
-        const res = await insertGoogleEvent({ accessToken: fresh.accessToken, event });
-        if (!res.ok) return `I tried to add ${sid} to {{user}}'s Google Calendar but it didn't go through: ${res.error}. Their existing calendar is unchanged.`;
-        return `Added "${got.node.label}" to {{user}}'s real Google Calendar. (A new entry — I didn't touch anything already there.)`;
+        return await addToGoogle({ node: got.node, timeZone: s?.wardTimeZone || undefined, deps: GOOGLE_DEPS });
       }
       // CLI source → generate the .ics in code (never type calendar data) and
       // import it through the ward's tool. ADD only.
@@ -5433,8 +5450,20 @@ export const TOOL_EXECUTORS = {
       if (!res.ok) {
         return `I tried to add ${sid} to {{user}}'s Google Calendar but the import didn't go through: ${res.error}. Their existing calendar is unchanged; I can share the export link instead if they'd like.`;
       }
-      return `Added ${sid} to {{user}}'s real Google Calendar. (This added a new entry — I didn't touch anything already there.)`;
+      return `Added ${sid} to {{user}}'s real Google Calendar. (This added a new entry — I didn't touch anything already there. Added this way, through {{user}}'s import command, I can't take it back myself.)`;
     } catch (err) { return `I couldn't add that to Google Calendar: ${err.message}`; }
+  },
+
+  // Take back an entry I added to my human's real Google Calendar (0.14.162).
+  // Only entries in my push record (tomes/.gcal-pushes.json); anything else is
+  // theirs and I leave it alone. No id → the list of what I've added.
+  schedule_remove_from_google: async ({ id } = {}) => {
+    const s = readSettingsSync();
+    if (s?.gcalWriteEnabled !== true || s?.gcalSource !== 'google') {
+      return 'I can only take entries back out of {{user}}\'s Google Calendar when write-back is on with their Google account connected.';
+    }
+    try { return await removeFromGoogle({ id, deps: GOOGLE_DEPS }); }
+    catch (err) { return `I couldn't take that back out of Google Calendar: ${err.message}`; }
   },
 
   interest_bump: async ({ topic, delta }) => {
@@ -6156,6 +6185,8 @@ export function webSearchEnabled(settings = readSettingsSync()) {
 // actually use should never appear in its list — and one that changes the
 // real calendar shouldn't be offered before the ward has opted in.
 const GCAL_WRITE_TOOL = 'schedule_push_to_google';
+// Taking back an entry I added: same opt-in, native Google source only.
+const GCAL_REMOVE_TOOL = 'schedule_remove_from_google';
 
 export function gcalWriteEnabled(settings = readSettingsSync()) {
   if (process.env.PROTO_FAMILIAR_GCAL_DISABLED === '1') return false;
@@ -6324,6 +6355,7 @@ export function composeActiveTools(customTools, settings = readSettingsSync(), o
     (pageWatchOn || !PAGE_WATCH_TOOL_NAMES.has(t.function?.name)) &&
     (trackersOn || !TRACKER_TOOL_NAMES.has(t.function?.name)) &&
     (gcalWriteOn || t.function?.name !== GCAL_WRITE_TOOL) &&
+    ((gcalWriteOn && settings?.gcalSource === 'google') || t.function?.name !== GCAL_REMOVE_TOOL) &&
     (visionCapableTurn || t.function?.name !== 'view_image') &&
     // browse_screenshot only makes sense when I can actually see: on a text-only
     // connection the shot would stand in blind, so it's hidden there (I use

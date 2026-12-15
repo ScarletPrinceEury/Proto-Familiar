@@ -52,7 +52,12 @@ export function toolsAtDepthOn(settings) {
 // Whole modules that are in the fixed list whenever their settings allow them.
 const FIXED_MODULES = new Set([CORE, 'web', 'weather']);
 // Single tools from other modules that are settings-gated, not turn-dependent.
-const FIXED_NAMES = new Set(['schedule_push_to_google', 'view_image']);
+// Not schedule_push_to_google (0.14.162): sitting in the direct list while
+// schedule_edit was a step away, it took three calls meant for schedule_edit
+// (a provider bends a name it doesn't know onto a listed one) and put them in
+// my human's real calendar. A tool that changes their calendar is never the
+// nearest one to reach.
+const FIXED_NAMES = new Set(['view_image']);
 
 const nameOf = (t) => t?.function?.name ?? '';
 const isCore = (t) => TOOL_MODULES[nameOf(t)] === CORE;

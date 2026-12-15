@@ -53,6 +53,7 @@ export const TOOL_MODULES = {
   schedule_snooze_task: 'schedule-write', schedule_resolve: 'schedule-write',
   schedule_delete: 'schedule-write', schedule_link: 'schedule-write',
   schedule_push_to_google: 'schedule-write',  // keeps its gcalWriteEnabled gate too
+  schedule_remove_from_google: 'schedule-write',  // same opt-in, native Google only
   template_upsert: 'schedule-write', template_delete: 'schedule-write',
   template_apply: 'schedule-write', template_list: 'schedule-read',
   gcal_list_calendars: 'schedule-read', gcal_attribute_calendar: 'schedule-write',

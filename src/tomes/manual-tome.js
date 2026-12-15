@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 48;
+export const MANUAL_TOME_VERSION = 49;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -139,7 +139,7 @@ export function buildManualTome() {
 
   add(
     ['calendar', 'google calendar', 'gcal', 'sync my calendar', 'import calendar'],
-    `[Manual: Calendar sync] Google Calendar sync is currently turned {{calendarActive}}. When on, I read {{user}}'s calendar (one-way) so their events show up in my schedule view. Set it up in Settings → Calendar — either an iCal URL, a signed-in Google account, or a calendar CLI. Writing back to Google is a separate opt-in and only ever adds an event {{user}} confirmed.`,
+    `[Manual: Calendar sync] Google Calendar sync is currently turned {{calendarActive}}. When on, I read {{user}}'s calendar (one-way) so their events show up in my schedule view. Set it up in Settings → Calendar — either an iCal URL, a signed-in Google account, or a calendar CLI. Writing back to Google is a separate opt-in and only ever adds an event {{user}} confirmed. Adding takes two calls (the first gives me a code), and with a signed-in account I can take back an entry I added with schedule_remove_from_google, never one of {{user}}'s own.`,
     { comment: 'Calendar sync' },
   );
 

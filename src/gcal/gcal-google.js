@@ -237,7 +237,29 @@ export function buildEventResource(node, { timeZone } = {}) {
     if (node.end) ev.end = { dateTime: localPart(node.end), ...(timeZone ? { timeZone } : {}) };
     else ev.end = ev.start;
   }
+  // Marks the entry as one I added (0.14.162): the removal tool only ever
+  // deletes entries I added, never my human's own.
+  ev.extendedProperties = { private: { protoFamiliar: '1', ...(node?.id ? { protoFamiliarNode: String(node.id) } : {}) } };
   return ev;
+}
+
+/** Delete one event (only ever one I added: the caller checks the push record).
+ *  Already gone (404/410) counts as done. Returns { ok, gone? } / { ok:false, error }. */
+export async function deleteEvent({ accessToken, calendarId = 'primary', eventId, fetchFn = globalThis.fetch }) {
+  try {
+    const res = await fetchFn(`${API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (res.status === 404 || res.status === 410) return { ok: true, gone: true };
+    if (!res.ok) {
+      let body = {}; try { body = JSON.parse(await res.text()); } catch { /* keep {} */ }
+      return { ok: false, error: body?.error?.message || `HTTP ${res.status}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message ?? String(err) };
+  }
 }
 
 /** Insert (ADD only) an event into the calendar. Returns { ok, id } / { ok:false }. */
