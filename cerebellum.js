@@ -2319,6 +2319,8 @@ export const BUILTIN_TOOLS = [
           include_done:    { type: 'boolean', description: 'Include intentions I\'ve already completed. Default false.' },
           include_dropped: { type: 'boolean', description: 'Include ones I\'ve let go. Default false.' },
           phase:           { type: 'string', description: 'Optional: only rounds bound to this phase (e.g. "morning").' },
+          detail:          { type: 'boolean', description: 'Show each one in full: its why, when I set it, its condition. For sorting a long list.' },
+          id:              { type: 'string', description: 'Optional: just this one intention, in full.' },
         },
       },
     },
@@ -2789,7 +2791,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'schedule_find',
-      description: 'I search {{user}}\'s WHOLE schedule by name — any time horizon, not just the week my [Temporal Context] briefing shows. My briefing only legends what\'s near; the store holds far more (like a year of synced calendar events), and this is how I reach any of it: when {{user}} asks "when\'s my dentist appointment?", when I need the id of something months out to export or link it, or when I want to check whether something already exists before adding a duplicate. I search, read the matches\' ids, then act. With include_resolved I can also answer "did I already handle X?".',
+      description: 'I search {{user}}\'s WHOLE schedule by name — any time horizon, not just the week my [Temporal Context] briefing shows. My briefing only legends what\'s near; the store holds far more (like a year of synced calendar events), and this is how I reach any of it: when {{user}} asks "when\'s my dentist appointment?", when I need the id of something months out to export or link it, or when I want to check whether something already exists before adding a duplicate. I search, read the matches\' ids, then act. With include_resolved I can also answer "did I already handle X?". In a private moment with {{user}} it also looks in an item\'s description, location and message, so a name that\'s only in the details (who it\'s with, where) still finds it.',
       parameters: {
         type: 'object',
         properties: {
@@ -4730,8 +4732,9 @@ export const TOOL_EXECUTORS = {
       } else {
         const { open, cap, full } = openOneShots(items, s);
         if (full) {
-          const oldest = open.slice(-3).map(i => `${i.id} ("${String(i.what).slice(0, 40)}")`).join(', ');
-          return `I'm already holding ${open.length} open intentions (my cap is ${cap}). I let one go with intention_drop before adding another — oldest few: ${oldest}.`;
+          // No age-ranked cuts: an old one is often one waiting on my human,
+          // not a stale one (0.14.161). Duplicates and covered ones go first.
+          return `I'm already holding ${open.length} open intentions (my cap is ${cap}), so this one wasn't kept. To make room I look through intention_list with detail:true and let go of a duplicate, or one that's already covered, with intention_drop. How old one is doesn't make it stale.`;
         }
       }
       const data = await setIntention({ what: what.trim(), why, refs, trigger: trig, condition, source: source || 'chat', visibility, ...(closes !== undefined ? { closes } : {}) });
@@ -4744,20 +4747,37 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to set intention: ${err.message}`; }
   },
 
-  intention_list: async ({ include_done = false, include_dropped = false, phase } = {}) => {
+  intention_list: async ({ include_done = false, include_dropped = false, phase, detail = false, id } = {}) => {
     try {
-      const data = await listIntentions({ include_done, include_dropped, phase });
+      const one = typeof id === 'string' && id.trim() ? id.trim() : null;
+      const data = await listIntentions(one ? { include_done: true, include_dropped: true, limit: 500 } : { include_done, include_dropped, phase, limit: 500 });
       if (data?.ok === false) return `I couldn't read my intentions: ${data.error ?? 'Unruh unavailable'}.`;
-      const items = Array.isArray(data?.intentions) ? data.intentions : [];
+      let items = Array.isArray(data?.intentions) ? data.intentions : [];
+      if (one) {
+        items = items.filter(i => i.id === one);
+        if (!items.length) return `I hold no intention with id ${one}.`;
+      }
       if (!items.length) return phase ? `I hold no rounds for the ${phase} phase yet.` : 'I hold no active intentions right now.';
+      // In full (detail, or one by id): the why, when I set it, the condition,
+      // so a long list can be sorted on what each one is for (0.14.161).
+      const full = detail === true || !!one;
       const lines = items.map(i => {
         const when = describeIntentionTrigger(i.trigger) || 'no set time';
         const vis = i.visibility === 'private' ? ' [private]' : '';
         const caught = i.source === PROMISE_SOURCE ? ' [caught from chat]' : '';
         const said = i.closes === 'said' ? ' [said]' : '';
-        return `  - (${i.id}) ${i.what} — ${when}${vis}${caught}${said}`;
+        const status = one && i.status !== 'active' ? ` [${i.status}]` : '';
+        const head = `  - (${i.id}) ${i.what} — ${when}${vis}${caught}${said}${status}`;
+        if (!full) return head;
+        const cond = i.condition && Object.keys(i.condition).length ? JSON.stringify(i.condition) : '';
+        return [
+          head,
+          i.why ? `      why: ${i.why}` : '      why: (none written)',
+          `      set: ${String(i.created_at ?? '').slice(0, 16).replace('T', ' ') || 'unknown'}`,
+          ...(cond ? [`      only if: ${cond}`] : []),
+        ].join('\n');
       });
-      return `My intentions:\n${lines.join('\n')}`;
+      return `My intentions (${items.length}):\n${lines.join('\n')}`;
     } catch (err) { return `I couldn't read my intentions: ${err.message}`; }
   },
 
@@ -5157,6 +5177,9 @@ export const TOOL_EXECUTORS = {
         query: q,
         includeResolved: include_resolved === true,
         limit: Number.isFinite(Number(limit)) ? Number(limit) : 20,
+        // Descriptions, locations and messages too, in my human's own room only
+        // (0.14.161): elsewhere a match there would hint at what they say.
+        searchDetails: ctx?.wardPrivate === true,
       });
       if (!data?.ok) return `I couldn't search the schedule: ${data?.error ?? 'Unruh unavailable'}.`;
       let matches = Array.isArray(data.matches) ? data.matches : [];
@@ -5172,7 +5195,8 @@ export const TOOL_EXECUTORS = {
         const res = m.resolution ? ` [${m.resolution}]` : '';
         // 📅 = the calendar sync owns it (0.14.84): where an item came from is in
         // the result, so nobody has to go and check before acting on it.
-        return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res} (id: ${m.id})`;
+        const found = m.matched_on ? ` (matched in its ${m.matched_on})` : '';
+        return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res}${found} (id: ${m.id})`;
       });
       // A list cut at the limit says so: soonest upcoming come first and past
       // ones last, so a busy series can push still-open past items off the end.

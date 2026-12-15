@@ -493,7 +493,7 @@ def unruh_ids_to_slugs() -> dict[str, Any]:
 
 
 @mcp.tool()
-def schedule_find(query: str, include_resolved: bool = False, limit: int = 20) -> dict[str, Any]:
+def schedule_find(query: str, include_resolved: bool = False, limit: int = 20, search_details: bool = False) -> dict[str, Any]:
     """I use this to search my human's WHOLE schedule by name — any time
     horizon, not just the week my briefing shows. It's how I find the id of
     anything I can't currently see: a calendar appointment months out, an old
@@ -505,6 +505,9 @@ def schedule_find(query: str, include_resolved: bool = False, limit: int = 20) -
         include_resolved: True to also see done/cancelled items
             (answers "did I already handle X?").
         limit: max matches (default 20).
+        search_details: True to also match an item's description, location,
+            message and notes (label matches still come first; the others
+            carry matched_on).
 
     Returns: {ok: True, matches: [{id, type, label, when?, end?, resolution?}],
     total} — soonest-upcoming first, then undated, then past. `total` is how
@@ -514,8 +517,9 @@ def schedule_find(query: str, include_resolved: bool = False, limit: int = 20) -
         with get_conn() as conn:
             matches = sched.find_nodes(
                 conn, query=query, include_resolved=include_resolved, limit=limit,
+                search_details=search_details,
             )
-            total = sched.count_nodes(conn, query=query, include_resolved=include_resolved)
+            total = sched.count_nodes(conn, query=query, include_resolved=include_resolved, search_details=search_details)
         return {"ok": True, "matches": matches, "total": total}
     except ValueError as e:
         return _err(str(e))

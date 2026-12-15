@@ -723,12 +723,30 @@ def _edge_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
     return out
 
 
+# Where a details search looks besides the label (0.14.161): a synced event's
+# description and location, a reminder's message, a note. A name that's only in
+# the description ("who it's with") used to find nothing.
+_DETAIL_FIELDS = ("description", "location", "message", "notes")
+
+
+def _match_sql(search_details: bool) -> str:
+    if not search_details:
+        return "label LIKE ? COLLATE NOCASE"
+    extra = " OR ".join(f"json_extract(payload_json, '$.{f}') LIKE ? COLLATE NOCASE" for f in _DETAIL_FIELDS)
+    return f"(label LIKE ? COLLATE NOCASE OR {extra})"
+
+
+def _match_params(like: str, search_details: bool) -> tuple:
+    return (like,) * (1 + (len(_DETAIL_FIELDS) if search_details else 0))
+
+
 def find_nodes(
     conn: sqlite3.Connection,
     *,
     query: str,
     include_resolved: bool = False,
     limit: int = 20,
+    search_details: bool = False,
 ) -> list[dict[str, Any]]:
     """Search the WHOLE schedule layer by label substring (case-insensitive),
     any time horizon. This is the id-discovery grep: the chat briefing only
@@ -740,33 +758,44 @@ def find_nodes(
     if not q:
         raise ValueError("query is required and must be non-empty")
     like = f"%{q}%"
+    # Label matches come first; with search_details, a node found only in its
+    # details says where (`matched_on`), so the result can say why it's there.
     rows = conn.execute(
-        """SELECT * FROM nodes
-            WHERE layer = 'schedule' AND label LIKE ? COLLATE NOCASE
+        f"""SELECT * FROM nodes
+            WHERE layer = 'schedule' AND {_match_sql(search_details)}
               AND (? OR resolution IS NULL)
             ORDER BY
+              CASE WHEN label LIKE ? COLLATE NOCASE THEN 0 ELSE 1 END,
               CASE WHEN when_ts IS NULL THEN 1
                    WHEN when_ts >= ? THEN 0
                    ELSE 2 END,
               CASE WHEN when_ts >= ? THEN when_ts ELSE NULL END ASC,
               when_ts DESC
             LIMIT ?""",
-        (like, 1 if include_resolved else 0, now_iso(), now_iso(), limit),
+        (*_match_params(like, search_details), 1 if include_resolved else 0, like, now_iso(), now_iso(), limit),
     ).fetchall()
-    return [_node_row_to_dict(r) for r in rows]
+    out = [_node_row_to_dict(r) for r in rows]
+    if search_details:
+        ql = q.lower()
+        for n in out:
+            if ql in str(n.get("label") or "").lower():
+                continue
+            payload = n.get("payload") or {}
+            n["matched_on"] = next((f for f in _DETAIL_FIELDS if ql in str(payload.get(f) or "").lower()), None)
+    return out
 
 
-def count_nodes(conn: sqlite3.Connection, *, query: str, include_resolved: bool = False) -> int:
+def count_nodes(conn: sqlite3.Connection, *, query: str, include_resolved: bool = False, search_details: bool = False) -> int:
     """How many schedule nodes find_nodes would match without its limit, so a
     caller can say when a list was cut short."""
     q = (query or "").strip()
     if not q:
         return 0
     row = conn.execute(
-        """SELECT COUNT(*) AS n FROM nodes
-            WHERE layer = 'schedule' AND label LIKE ? COLLATE NOCASE
+        f"""SELECT COUNT(*) AS n FROM nodes
+            WHERE layer = 'schedule' AND {_match_sql(search_details)}
               AND (? OR resolution IS NULL)""",
-        (f"%{q}%", 1 if include_resolved else 0),
+        (*_match_params(f"%{q}%", search_details), 1 if include_resolved else 0),
     ).fetchone()
     return int(row["n"] or 0)
 
