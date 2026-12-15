@@ -8037,7 +8037,7 @@ function startReachout() {
       const checked = await checkVillagerReach({ villager, draft, loadRegistry: getVillageRegistry, searchRestricted: searchMemoryRestricted });
       if (!checked.ok) return checked;
       const message = redactProtected(draft, readSettingsSync()?.privateIdentifiers).text;
-      const res = await relayToDiscord({ recipientUserId: villager.discordId, message });
+      const res = await relayToDiscord({ recipientUserId: villager.discordId, message, record: { label: villager.name ?? null } });
       if (!res?.ok) return res ?? { ok: false, error: 'relay failed' };
       await enqueueAndDispatch({
         kind:     'relay',

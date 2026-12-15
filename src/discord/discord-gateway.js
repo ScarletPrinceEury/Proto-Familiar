@@ -2383,7 +2383,42 @@ export function discordChannelIdFromKey(key) {
  * Never throws: returns { ok: false, error } on any failure so the tool
  * path stays clean.
  */
-export async function relayToDiscord({ channelId, recipientUserId, message, registry = null } = {}) {
+// A relay is recorded where it landed (0.14.160): the message goes into the
+// recipient's own conversation as my line, so when they answer, my turn there
+// sees what I sent, and a line goes to logs/relays.jsonl. It used to leave no
+// trace I could read back. Only for callers that ask (`record`): the pushes to
+// my human's own DM are already in our conversation. Queued behind any turn in
+// that room (same per-location order as a reply), not awaited, never fatal: the
+// message already went out.
+export const RELAYS_LOG = path.join(LOGS_DIR, 'relays.jsonl');
+
+export function relayLocationKey({ channelId, isDm, registry }) {
+  const id = String(channelId ?? '');
+  if (!id) return null;
+  const loc = (registry?.locations ?? []).find(l => discordChannelIdFromKey(l?.key) === id);
+  if (loc) return { key: loc.key, label: loc.label ?? null, kind: /^discord:dm:/.test(loc.key) ? 'private' : 'group' };
+  return isDm ? { key: `discord:dm:${id}`, label: null, kind: 'private' } : null;
+}
+
+async function recordRelay({ channelId, isDm, message, label, registry }) {
+  const where = relayLocationKey({ channelId, isDm, registry });
+  const at = new Date().toISOString();
+  let sessionId = null;
+  if (where) {
+    const roomLabel = where.label ?? label ?? (where.kind === 'group' ? `Discord channel ${channelId}` : 'Discord DM');
+    const session = await sessionForLocation(where.key, roomLabel, where.kind);
+    session.messages = [...(session.messages ?? []), { id: randomUUID(), role: 'assistant', content: message, timestamp: at, relayed: true }];
+    session.updatedAt = at;
+    await writeSessionLog(session);
+    await touchLocation(where.key, session.sessionId);
+    sessionId = session.sessionId;
+  }
+  await fsp.mkdir(LOGS_DIR, { recursive: true }).catch(() => {});
+  await fsp.appendFile(RELAYS_LOG, JSON.stringify({ at, to: label ?? null, channelId: String(channelId), locationKey: where?.key ?? null, sessionId, text: message }) + '\n', 'utf8');
+  return { sessionId, locationKey: where?.key ?? null };
+}
+
+export async function relayToDiscord({ channelId, recipientUserId, message, registry = null, record = null } = {}) {
   try {
     if (!message || typeof message !== 'string' || !message.trim()) {
       return { ok: false, error: 'no message to relay' };
@@ -2408,7 +2443,17 @@ export async function relayToDiscord({ channelId, recipientUserId, message, regi
     if (!targetChannel) return { ok: false, error: 'could not resolve a Discord channel for the target' };
 
     await sendChannelMessage(token, targetChannel, message);
-    return { ok: true, channelId: targetChannel };
+    const isWard = recipientUserId && String(recipientUserId) === String(settings?.discordWardUserId ?? '');
+    if (record && !isWard) {
+      const reg = registry ?? await getRegistry().catch(() => null);
+      const recorded = enqueueTurn(
+        relayLocationKey({ channelId: targetChannel, isDm: !channelId, registry: reg })?.key ?? `relay:${targetChannel}`,
+        () => recordRelay({ channelId: targetChannel, isDm: !channelId, message, label: record.label ?? null, registry: reg }),
+      );
+      recorded.catch(err => console.error('[discord] recording a relay failed (it was sent):', err?.message ?? err));
+      if (record.wait) await recorded.catch(() => {});
+    }
+    return { ok: true, channelId: targetChannel, recorded: !!record && !isWard };
   } catch (err) {
     return { ok: false, error: err?.message ?? String(err) };
   }

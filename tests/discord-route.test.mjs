@@ -5,6 +5,8 @@
 
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 
 import { bootServer, startStubModel, toolCall } from './helpers/boot-server.mjs';
 import { startFakeDiscord } from './helpers/fake-discord.mjs';
@@ -31,6 +33,7 @@ before(async () => {
     if (/BIG_HISTORY/.test(all) && /compost/.test(said)) {
       return { status: 400, json: { error: { message: "This model's maximum context length is 131072 tokens. However, you requested 190000 tokens." } } };
     }
+    if (/RELAY_TURN/.test(said)) return { content: null, toolCalls: [toolCall('use_tool', { name: 'relay_message', arguments: { to: 'Sam', message: 'Bring the clay bag on Tuesday.' } })] };
     if (/DISCORD_TOOL_TURN/.test(said)) return { content: 'Let me check my files.', toolCalls: [toolCall('use_tool', { name: 'list_files', arguments: { dir: 'tomes' } })] };
     if (/compost/.test(said)) return { content: 'Compost answer.' };
     return { content: 'A normal answer.' };
@@ -109,4 +112,25 @@ test('discord route: a turn too big for the model rolls over and is answered in 
   assert.ok(now && now !== old);
   assert.equal(srv.readLog(old).messages.at(-1).noteType, 'rollover');
   assert.ok(srv.readLog(now).messages.some((m) => m.role === 'user' && m.content === 'and the compost?'), 'the message was carried over');
+});
+
+test("discord route: a relay lands in the recipient's own conversation and in the relay log", async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const SAM = '900000000000000077';
+  const made = await srv.post('/api/village/villagers', { name: 'Sam', aliases: [{ platform: 'discord', id: SAM, handle: 'sam' }] });
+  assert.ok(made.status < 300, `villager saved: ${made.text}`);
+  const before = discord.posts.length;
+  discord.sendMessage({ channelId: DM, authorId: WARD, username: 'ward', content: 'RELAY_TURN tell Sam about the bag' });
+  const sent = await waitFor(() => discord.posts.slice(before).find((p) => p.channelId === `8${SAM}`), 30_000);
+  assert.ok(sent, `the relay went to Sam's DM: ${JSON.stringify(discord.posts.slice(before))} | ${srv.log().split('\n').filter((l) => /relay|\[tools\]/.test(l)).slice(-4).join(' | ')}`);
+  assert.equal(sent.content, 'Bring the clay bag on Tuesday.');
+  const line = await waitFor(() => {
+    const f = path.join(srv.root, 'logs', 'relays.jsonl');
+    return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((e) => e.channelId === `8${SAM}`) : null;
+  });
+  assert.ok(line, 'logged in logs/relays.jsonl');
+  assert.equal(line.locationKey, `discord:dm:8${SAM}`);
+  assert.equal(line.text, 'Bring the clay bag on Tuesday.');
+  const convo = srv.readLog(line.sessionId);
+  assert.ok(convo.messages.some((m) => m.role === 'assistant' && m.relayed && m.content === 'Bring the clay bag on Tuesday.'), 'it is my line in our conversation there');
 });

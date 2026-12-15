@@ -29,6 +29,11 @@ export async function startFakeDiscord() {
       if (req.method === 'GET' && route.startsWith('/gateway/bot')) {
         return res.end(JSON.stringify({ url: `ws://127.0.0.1:${server.address().port}`, shards: 1, session_start_limit: { remaining: 1000 } }));
       }
+      // Opening a DM: the channel id is "8" + the recipient's id (digits, stable).
+      if (req.method === 'POST' && route === '/users/@me/channels') {
+        let p = {}; try { p = JSON.parse(body || '{}'); } catch { /* keep {} */ }
+        return res.end(JSON.stringify({ id: `8${p.recipient_id ?? '0'}`, type: 1 }));
+      }
       const m = /^\/channels\/(\d+)\/messages$/.exec(route);
       if (req.method === 'POST' && m) {
         let p = {}; try { p = JSON.parse(body || '{}'); } catch { /* keep {} */ }
