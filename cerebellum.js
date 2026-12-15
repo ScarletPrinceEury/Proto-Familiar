@@ -112,6 +112,7 @@ import { runRoundCalls } from './src/util/round-calls.js';
 import { executeCall, runUseTool, requestedToolsText, planTurnTools, USE_TOOL_NAME } from './src/tools/tools-at-depth.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
+import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
 import { pushIcsViaCli, resolveWriteCommand } from './src/gcal/gcal-source.js';
 import {
@@ -5455,9 +5456,12 @@ export const TOOL_EXECUTORS = {
     try {
       const res = await writeSettingsPatch({ dayStartAnchor: canonical });
       if (res?.ok === false) return `I couldn't set the day-start: ${res.error ?? 'unknown error'}`;
+      // A pick restarts the morning-watching, so I'm not asked about it again
+      // until enough new mornings disagree with it.
+      await restartRhythmWatch(canonical);
       // Loud on purpose: this is a shared setting my human should hear about,
       // and I give the heads-up in my own words this turn.
-      return `Day-start anchor set to ${canonical} (ward-local). From now on I'll open the day with what's coming once my human first turns up after that time. I let them know I changed it.`;
+      return `Day-start anchor set to ${canonical} (ward-local). From now on I'll open the day with what's coming once my human first turns up after that time, and I start watching their mornings afresh from here. I let them know I changed it.`;
     } catch (err) { return `I couldn't set the day-start: ${err.message}`; }
   },
 
