@@ -1692,6 +1692,19 @@ reply rather than answering out of order. Expiries log loudly and set
 noticing timeout off the gateway status). The same class of hang on the
 background loops is covered by *Provider-call deadlines* (0.14.64) under
 "Autonomous loops"; noticing's own `callChatRaw` use is bounded there.
+**The time limit closes in words (0.14.156, `runToolCallLoop` `deadlineAt`):**
+a turn of slow rounds (a thinking model on a high effort setting, minutes per
+round) used to start tool rounds until the deadline aborted it, and my human
+got only `LLM_TIMEOUT_NOTE`. The turn now carries `turn.deadlineAt`; before
+each new round the loop checks that the time left covers that round and a
+closing one (each as long as the slowest round so far, ×1.15). When it
+doesn't, it runs the closing round now, tools off, with `TIME_CAP_NOTE` (the
+calls so far DID run, unlike the round-cap note) and returns `timeCapHit`.
+The timeout note stays the fallback when even the closing round can't finish.
+Surfaces: Discord ward, villager and ambient turns (one loop, one deadline):
+wired. Web chat: N/A (no whole-turn deadline, only per call). Voice: N/A (its
+90s budget is enforced by the caller's abort). Noticing: deliberately not
+wired; how its timeouts end decides its retries (ward-signed).
 
 *Villager consent self-service (0.8.106, `villager-consent.js`).*
 `!consent` in a REGISTERED villager's own DM is a pure-code surface (no

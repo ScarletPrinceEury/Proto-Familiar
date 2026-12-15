@@ -1294,6 +1294,15 @@ export const MAX_TOOL_ROUNDS = 5;
 // both tool loops (it was pasted into server.js too); plain words, no verdict (0.14.83).
 export const ROUND_CAP_NOTE = "[My tool budget for this turn is used up, so the calls I just asked for didn't run. I answer my human with what I have and say which checks or changes I didn't get to. If they tell me to go on, I get a fresh budget and carry on.]";
 
+// The turn's time is nearly up (a deadline, not the round count): the calls so
+// far DID run; there's only time left for one reply (0.14.156).
+export const TIME_CAP_NOTE = "[This turn is close to its time limit, so my tools are off for this last reply. Everything I called so far did run. I answer my human with what I have and say what I didn't get to check. If they tell me to go on, I carry on in a new turn.]";
+
+// Before starting another working round, the time left must cover that round
+// AND a closing one, each as long as the longest round so far, with this much
+// to spare. Otherwise the closing round runs now (0.14.156).
+const TIME_CAP_MARGIN = 1.15;
+
 // The closing round's one retry, when its reply was only a call written out as
 // markup (text-tool-calls.js): tools are off there, so that text runs nothing.
 export const CLOSING_WORDS_NOTE = "[My tools are off for this last reply, so a call I write out as text won't run. I answer in words with what I have.]";
@@ -6680,6 +6689,12 @@ export async function runToolCallLoop({
   // later still keeps what it did. A failing hook never breaks the turn.
   onToolRound = null,
   signal,
+  // When the turn's time runs out (epoch ms; the caller's own deadline, which
+  // aborts `signal`). Before it hits, the loop stops starting tool rounds that
+  // couldn't finish and gives the model one closing round to answer in words
+  // (RULE B: a time budget is a budget). Omitted → no time budget.
+  deadlineAt = null,
+  now = Date.now,
 }) {
   if (typeof callUpstream !== 'function') throw new Error('callUpstream is required');
   let currentMsgs    = baseMessages;
@@ -6689,10 +6704,19 @@ export async function runToolCallLoop({
   let   data         = null;
   let claimRetried   = false;  // the one claim-check retry (claimed-actions.js)
   let unbackedClaim  = null;   // the retry still ran nothing: the phrases, for the caller
+  let longestRoundMs = 0;      // the slowest round so far (model call + its tools)
+  let timeCapHit     = false;  // stopped early for the deadline; the closing round says so
   const report = (r) => { try { onRound?.(describeRound(r)); } catch { /* diagnostics never break a turn */ } };
 
   for (let round = 0; round <= maxRounds; round++) {
     if (signal?.aborted) break;
+    if (Number.isFinite(deadlineAt) && round > 0
+        && now() + 2 * longestRoundMs * TIME_CAP_MARGIN > deadlineAt) {
+      timeCapHit = true;
+      console.log(`[tools] ${Math.round((deadlineAt - now()) / 1000)}s left, rounds take up to ${Math.round(longestRoundMs / 1000)}s — closing round now`);
+      break;
+    }
+    const roundStart = now();
     // Surfacing growth: request_tools may have widened the module set last
     // round — recompose so the pulled tools are present THIS round. The set
     // only ever grows within a turn (a chain never loses a tool mid-reach).
@@ -6760,6 +6784,7 @@ export async function runToolCallLoop({
       // before its eyes on the next round (a mid-loop context grow).
       ...(await drainPendingImages(toolCtx)),
     ];
+    longestRoundMs = Math.max(longestRoundMs, now() - roundStart);
   }
 
   // Round-cap exhaustion: the model STILL wanted tools when the budget ran
@@ -6768,15 +6793,17 @@ export async function runToolCallLoop({
   // sense of what it actually did (it later "remembers" acting). Force ONE
   // closing round with tools withheld (opts.forceText) and a plain first-person
   // note, so the turn ends in honest text: what was done, what wasn't.
+  // Time-budget exhaustion (timeCapHit) closes the same way, with its own note:
+  // there the last calls DID run, and only time is short.
   const finalChoice = data?.choices?.[0];
   let roundCapHit = false;
   if (!signal?.aborted
       && finalChoice?.finish_reason === 'tool_calls'
       && Array.isArray(finalChoice?.message?.tool_calls) && finalChoice.message.tool_calls.length) {
-    roundCapHit = true;
+    roundCapHit = !timeCapHit;
     const closingMsgs = [
       ...currentMsgs,
-      { role: 'system', content: ROUND_CAP_NOTE },
+      { role: 'system', content: timeCapHit ? TIME_CAP_NOTE : ROUND_CAP_NOTE },
       ...(timeAnchor ? [{ role: 'system', content: timeAnchor }] : []),
     ];
     try {
@@ -6786,7 +6813,9 @@ export async function runToolCallLoop({
       let c = data?.choices?.[0];
       report({ round: 'closing', finishReason: c?.finish_reason, toolCalls: c?.message?.tool_calls, ran: false,
         content: c?.message?.content, reasoning: reasoningOf(c?.message), closing: true, textCalls });
-      console.log('[tools] round cap reached with tools still pending — forced a closing text round');
+      console.log(timeCapHit
+        ? '[tools] turn near its time limit — forced a closing text round'
+        : '[tools] round cap reached with tools still pending — forced a closing text round');
       // The closing reply was nothing but a written-out call: one more try, in words.
       if (textCalls.stripped && !String(c?.message?.content ?? '').trim()) {
         data = await callUpstream([...closingMsgs, { role: 'system', content: CLOSING_WORDS_NOTE }], undefined, { forceText: true });
@@ -6802,5 +6831,5 @@ export async function runToolCallLoop({
     }
   }
 
-  return { data, toolRounds, roundCapHit, callCapHit, usage, claimRetried, unbackedClaim };
+  return { data, toolRounds, roundCapHit, timeCapHit, callCapHit, usage, claimRetried, unbackedClaim };
 }

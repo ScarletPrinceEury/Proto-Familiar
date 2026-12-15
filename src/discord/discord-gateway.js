@@ -2437,7 +2437,8 @@ export function enqueueTurn(locationKey, fn, { deadlineMs = DISCORD_TURN_TIMEOUT
 
 function runTurnWithDeadline(locationKey, fn, { deadlineMs, graceMs }) {
   const ac = new AbortController();
-  const turn = { signal: ac.signal, abandoned: false };
+  // deadlineAt lets the tool loop close in words before the abort (0.14.156).
+  const turn = { signal: ac.signal, abandoned: false, deadlineAt: Date.now() + deadlineMs };
   let deadlineTimer = null;
   let releaseTimer = null;
   const work = Promise.resolve().then(() => fn(turn));
@@ -3492,8 +3493,11 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         // these six files" needs six-plus reaches); villager/ambient turns
         // keep the tight background default.
         maxRounds: decision.isWard ? toolRoundsPerTurn(settings) : undefined,
-        // The turn deadline stops the loop between rounds, not just mid-call.
+        // The turn deadline stops the loop between rounds, not just mid-call,
+        // and before it hits, the loop closes in words instead of starting a
+        // round it can't finish.
         signal: turnSignal,
+        deadlineAt: turn?.deadlineAt ?? null,
       });
       if (turnDiag && usage) turnDiag.tokens = usage;   // the turn's whole token cost (0.14.96)
       const finalChoice = data?.choices?.[0];
