@@ -1728,7 +1728,25 @@ export function startThalamus() {
 function parseToolText(result, fallback) {
   const text = result?.content?.find(c => c.type === 'text')?.text;
   if (!text) return fallback;
-  try { return JSON.parse(text); } catch { return fallback; }
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { return fallback; }
+  return flattenToolError(parsed);
+}
+
+/**
+ * Unruh's and Phylactery's structured errors are { ok:false, error:{code,
+ * message} }, and every caller here reads `error` as text ("Failed to
+ * resolve: ${data.error}"), so the message showed as "[object Object]" and
+ * the reason was lost. The message becomes `error` and the code moves up to
+ * `code` (unless the result already has its own). Exported for tests.
+ */
+export function flattenToolError(parsed) {
+  const e = parsed?.error;
+  if (!parsed || parsed.ok !== false || !e || typeof e !== 'object' || Array.isArray(e)) return parsed;
+  const message = typeof e.message === 'string' && e.message.trim()
+    ? e.message.trim()
+    : (() => { try { return JSON.stringify(e); } catch { return 'unknown error'; } })();
+  return { ...parsed, error: message, ...(parsed.code == null && e.code != null ? { code: e.code } : {}) };
 }
 
 /**
