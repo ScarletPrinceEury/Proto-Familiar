@@ -2066,6 +2066,16 @@ async function claimActiveSession(sessionId) {
 // follows it, or its next send would claim the old conversation back
 // (pass 3). Checked every few polls; only ever moves forward to a newer one.
 let _pointerPollCount = 0;
+// Does the shared pointer name a different conversation that started after
+// this page's one? Only ever forward: two pages on different conversations
+// must not pull each other back and forth. Pure (tested).
+function pointerIsNewer(active, sessionId, sessionStartedAt) {
+  if (!active?.sessionId || active.sessionId === sessionId) return false;
+  const theirs = Date.parse(active.startedAt || '');
+  const ours = Date.parse(sessionStartedAt || '');
+  return Number.isFinite(theirs) && !(Number.isFinite(ours) && theirs <= ours);
+}
+
 async function followMovedPointer() {
   if (!sessionUnifyOn() || _turnInFlight) return false;
   let active;
@@ -2074,10 +2084,7 @@ async function followMovedPointer() {
     if (!r.ok) return false;
     active = await r.json();
   } catch { return false; }
-  if (!active?.sessionId || active.sessionId === state.sessionId) return false;
-  const theirs = Date.parse(active.startedAt || '');
-  const ours = Date.parse(state.sessionStartedAt || '');
-  if (!Number.isFinite(theirs) || (Number.isFinite(ours) && theirs <= ours)) return false;
+  if (!pointerIsNewer(active, state.sessionId, state.sessionStartedAt)) return false;
   try { await loadSession(active.sessionId); } catch { return false; }
   showSessionToast('A fresh conversation started (from Discord or another window), so this page switched to it.');
   return true;
@@ -15010,6 +15017,12 @@ async function injectOutboxAsChatMessage(item) {
   // the transcript (loaded from the log on open, or a prior inject), don't re-render
   // or re-ping; just settle the bookkeeping. Mirrors `outbox:<id>` — keep in sync.
   const msgId = `outbox:${item.id}`;
+  // The server already keeps this message in my human's current conversation
+  // (proactive-session.js, same id). A page still on an older conversation
+  // used to write a second copy into that one: an idle tab collected a week of
+  // reminders in a conversation from days before. It moves to the current
+  // conversation first, which already holds the message.
+  await followMovedPointer();
   if (state.messages.some(m => m.id === msgId)) {
     _injectedOutboxIds.add(item.id);
     if (item.kind !== 'triage') await acknowledgeOutboxItem(item.id);
