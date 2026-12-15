@@ -265,6 +265,7 @@ export function buildNoticingPrompt({
   careFacts = '',
   closeTools = 'schedule_calibrate_link and schedule_resolve',
   nextContactQueue = null,   // { items, total } — what's waiting for next time we talk (D2 step 3)
+  comingUp = null,           // lines for the next three days (schedule-span.js formatComingUp); null = not read
 }) {
   const hasOpen = Array.isArray(openEvents) && openEvents.length > 0;
 
@@ -305,7 +306,17 @@ export function buildNoticingPrompt({
       `\nBefore I set a new one for next time, I check it isn't already here. If two say the same thing I keep one and drop the other (intention_drop), and one that isn't true any more I let go.`
     : '';
 
+  // The next three days at a glance (ward-signed 0.14.163): label, time, id,
+  // so "did I wrap things up" is one read instead of a dozen schedule_find
+  // guesses. Context only; the times are code's.
+  const comingUpSection = Array.isArray(comingUp)
+    ? (comingUp.length
+      ? `\n\nComing up in the next three days:\n${comingUp.join('\n')}`
+      : '\n\nComing up in the next three days: nothing on the schedule.')
+    : '';
+
   const contextSection =
+    comingUpSection +
     queueSection +
     (recentConversation ? `\n\nOur current conversation:\n${recentConversation}` : '') +
     (recentMemories     ? `\n\nWhat I remember from today and yesterday:\n${recentMemories}` : '') +

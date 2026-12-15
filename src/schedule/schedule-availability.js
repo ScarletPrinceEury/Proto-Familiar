@@ -15,7 +15,7 @@
  * no timezone math here.
  */
 import { relativeTime } from '../../relative-time.js';
-import { expandOccurrences, localNaiveIso } from './recurrence.js';
+import { nodesInSpan } from './schedule-span.js';
 
 // Day-parts. Outside 06:00–22:00 is "night" — not offered for coordination.
 export const DAY_PARTS = [
@@ -104,25 +104,7 @@ export async function availabilityNodes({ days = 7, nowMs = Date.now(), getWindo
   const d0 = new Date(nowMs);
   const fromMs = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime();
   const toMs = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + Math.max(1, days)).getTime() - 1000;
-  const [win, rec] = await Promise.all([
-    getWindow({ from_ts: localNaiveIso(fromMs), to_ts: localNaiveIso(toMs), limit: 400 }),
-    typeof listRecurring === 'function' ? listRecurring().catch(() => ({ nodes: [] })) : { nodes: [] },
-  ]);
-  if (win?.ok === false) return { ok: false, error: win.error ?? 'Unruh unavailable', nodes: [] };
-  const windowNodes = (Array.isArray(win) ? win : (win?.nodes ?? [])).filter(n => !n?.payload?.recurrence);
-  const series = Array.isArray(rec) ? rec : (rec?.nodes ?? []);
-  const occurrences = [];
-  for (const n of series) {
-    if (!isBusyNode(n) || !n.payload?.recurrence) continue;
-    const startMs = new Date(startOf(n)).getTime();
-    const endMs = endOf(n) ? new Date(endOf(n)).getTime() : NaN;
-    const lengthMs = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? endMs - startMs : null;
-    const { recurrence, ...payload } = n.payload;
-    for (const occ of expandOccurrences(n, fromMs, toMs)) {
-      occurrences.push({ ...n, when: localNaiveIso(occ), end: lengthMs != null ? localNaiveIso(occ + lengthMs) : null, payload });
-    }
-  }
-  return { ok: true, nodes: [...windowNodes, ...occurrences] };
+  return nodesInSpan({ fromMs, toMs, getWindow, listRecurring, keep: isBusyNode });
 }
 
 const dayName = (key) => {
