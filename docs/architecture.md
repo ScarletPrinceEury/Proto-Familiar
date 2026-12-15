@@ -1283,6 +1283,16 @@ Unruh's `schedule_mark_alerted` — atomic merge, enqueue-first
 mark-second like reminders). All-day events never ping (their
 when_ts is midnight). All comparisons run in the ward-local frame
 (nowMs derived from `wardLocalNowISO`).
+**Reminders tied to an event (0.14.154, `leaveToTiedReminders`):** a
+reminder carrying `payload.event_id` (set with `event_id` on
+`schedule_add_reminder` / `schedule_edit`, checked to name an event) stands
+in for that event's automatic alert when it goes out in the 12 hours before
+the occurrence's start (`TIED_REMINDER_WINDOW_MS`), whether it has fired yet
+or not; a repeating one counts per date. The alert isn't marked alerted, so
+cancelling or untying the reminder brings it back; the server logs each
+stand-in once. The tied reminders come from their own window read (12 h
+further back than the events' one, which stays as it was); a failed read
+covers nothing, so the alerts go out.
 
 The same pass also carries the **severe-weather heads-up** (W-B §5.4,
 `selectDueWeatherAlerts`): an `obstacle_tags:["outside"]` item whose

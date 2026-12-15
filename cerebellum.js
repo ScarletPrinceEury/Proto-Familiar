@@ -2535,6 +2535,7 @@ export const BUILTIN_TOOLS = [
           label: { type: 'string', description: 'New name for the item. Omit to keep it.' },
           when:  { type: 'string', description: 'New start, YYYY-MM-DDTHH:MM:SS local (the time my [Now] block shows, no offset). Omit to keep it.' },
           end:   { type: 'string', description: 'New end, same format; "" clears it. Omit to keep it.' },
+          event_id: { type: 'string', description: 'Reminders only: the id of the event this reminder is for, so that event\'s automatic "Coming up" alert stays quiet when this reminder goes out in the 12 hours before it. "" unties it. Omit to keep it.' },
         },
         required: ['id'],
       },
@@ -2576,6 +2577,7 @@ export const BUILTIN_TOOLS = [
             description: 'Optional free-text note on what specifically happens if {{user}} misses this. Informs how I word the reminder message now.',
           },
           recurrence: { type: 'object', description: 'Optional. Repeats this reminder on a schedule. Shape: {freq: "daily"|"weekly"|"monthly"|"yearly", interval?: N, until?: "YYYY-MM-DD", bysetpos?: -1|1|2|3|4, byweekday?: 0..6 (0=Sun, 5=Fri)}. The "when" stays the FIRST fire time — subsequent fires recur on the same weekday / day-of-month / month-and-day. Examples: {freq:"weekly"} for a regular reminder; {freq:"monthly", bysetpos:-1, byweekday:5} for "last Friday of each month".' },
+          event_id: { type: 'string', description: 'Optional. The id of the event this reminder is for, from the [schedule ids] legend. Then that event\'s automatic "Coming up" alert stays quiet when this reminder goes out in the 12 hours before it, so my human gets my line instead of both.' },
         },
         required: ['label', 'when'],
       },
@@ -3615,6 +3617,18 @@ async function canaryEditNote(category, filename) {
 async function identityEditResult(okText, category, filename) {
   const note = await canaryEditNote(category, filename);
   return `${okText} ${CHECK_TAIL}${note ? ` ${note}` : ''}`;
+}
+
+// The event a reminder is being tied to (event_id on schedule_add_reminder /
+// schedule_edit): it must exist and be an event, since only events get the
+// automatic "Coming up" alert. → {id, label} or {error}.
+async function tiedEventFor(eventId) {
+  const id = String(eventId ?? '').trim();
+  const got = await getScheduleNode({ id }).catch(() => null);
+  const node = got && typeof got.node === 'object' ? got.node : null;
+  if (!node) return { error: `There's no schedule item with id ${id}; the id comes from the [schedule ids] legend.` };
+  if (node.type !== 'event') return { error: `"${node.label ?? id}" is a ${node.type}, not an event, and only events get the automatic alert.` };
+  return { id: node.id, label: node.label ?? id };
 }
 
 export const TOOL_EXECUTORS = {
@@ -4894,18 +4908,38 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to assign a time: ${err.message}`; }
   },
 
-  schedule_edit: async ({ id, label, when, end }) => {
+  schedule_edit: async ({ id, label, when, end, event_id }) => {
     if (!id || typeof id !== 'string') return 'Failed to edit: id (string) is required.';
     const patch = {};
     if (typeof label === 'string' && label.trim()) patch.label = label.trim();
     if (typeof when  === 'string' && when.trim())  patch.when  = when.trim();
     if (typeof end   === 'string')                 patch.end   = end.trim();   // '' clears
-    if (Object.keys(patch).length === 0) return 'Failed to edit: nothing to change — pass a label, when, or end.';
+    const tying = typeof event_id === 'string';
+    if (Object.keys(patch).length === 0 && !tying) return 'Failed to edit: nothing to change — pass a label, when, end, or event_id.';
     try {
+      let tieNote = '';
+      if (tying) {
+        // Unruh's update replaces the whole payload, so the tie merges in here.
+        const got = await getScheduleNode({ id });
+        const node = got && typeof got.node === 'object' ? got.node : null;
+        if (!node) return `Failed to edit: there's no schedule item with id ${id}.`;
+        if (node.type !== 'reminder') return `Failed to edit: event_id only goes on a reminder, and "${node.label ?? id}" is a ${node.type}. Nothing changed.`;
+        const payload = { ...(node.payload || {}) };
+        if (event_id.trim()) {
+          const ev = await tiedEventFor(event_id);
+          if (ev.error) return `Failed to edit: ${ev.error} Nothing changed.`;
+          payload.event_id = ev.id;
+          tieNote = ` Tied to "${ev.label}" (${ev.id}).`;
+        } else {
+          delete payload.event_id;
+          tieNote = ' No longer tied to an event.';
+        }
+        patch.payload = payload;
+      }
       const data = await updateScheduleNode({ id, ...patch });
       if (data?.ok === false) return `Failed to edit: ${data.error ?? 'unknown error'}`;
-      const changed = Object.entries(patch).map(([k, v]) => `${k}: ${v === '' ? '(cleared)' : v}`).join(', ');
-      return okResult(`Done — updated ${changed}. (id: ${id})`, { id });
+      const changed = Object.entries(patch).filter(([k]) => k !== 'payload').map(([k, v]) => `${k}: ${v === '' ? '(cleared)' : v}`).join(', ');
+      return okResult(`Done — ${changed ? `updated ${changed}.` : 'updated.'}${tieNote} (id: ${id})`, { id });
     } catch (err) { return `Failed to edit: ${err.message}`; }
   },
 
@@ -4930,7 +4964,7 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to snooze task: ${err.message}`; }
   },
 
-  schedule_add_reminder: async ({ label, when, message, stakes_tier, consequence_model, recurrence }) => {
+  schedule_add_reminder: async ({ label, when, message, stakes_tier, consequence_model, recurrence, event_id }) => {
     if (!label || typeof label !== 'string') return 'Failed to add reminder: label (string) is required';
     try {
       const payload = {};
@@ -4938,9 +4972,16 @@ export const TOOL_EXECUTORS = {
       if (stakes_tier) payload.stakes_tier = stakes_tier;
       if (consequence_model) payload.consequence_model = consequence_model;
       if (recurrence) payload.recurrence = recurrence;
+      let tieNote = '';
+      if (typeof event_id === 'string' && event_id.trim()) {
+        const ev = await tiedEventFor(event_id);
+        if (ev.error) return `Failed to add reminder: ${ev.error} I can leave event_id out to set it untied.`;
+        payload.event_id = ev.id;
+        tieNote = ` It's tied to "${ev.label}" (${ev.id}), so that event's automatic "Coming up" alert stays quiet when this goes out in the 12 hours before it.`;
+      }
       const data = await addScheduleNode({ type: 'reminder', label, when, payload });
       if (data?.ok === false) return `Failed to add reminder: ${data.error ?? 'unknown error'}`;
-      return okResult(`Reminder set (id: ${data.id}). It will be delivered into the chat at the chosen time (and pushed to {{user}}'s Discord when configured).`, { id: data.id });
+      return okResult(`Reminder set (id: ${data.id}). It will be delivered into the chat at the chosen time (and pushed to {{user}}'s Discord when configured).${tieNote}`, { id: data.id });
     } catch (err) { return `Failed to add reminder: ${err.message}`; }
   },
 

@@ -32,6 +32,7 @@ export const GATED_BY_ID_WRITES = Object.freeze({
   schedule_snooze_task: { kind: 'schedule', args: ['id'] },
   schedule_link:        { kind: 'schedule', args: ['src', 'dst'] },
   template_apply:       { kind: 'schedule', args: ['event_id'] },
+  schedule_add_reminder: { kind: 'schedule', args: ['event_id'] },
 });
 
 // Villager write tools with an id-shaped argument that doesn't name a stored
