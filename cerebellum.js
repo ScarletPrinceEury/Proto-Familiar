@@ -5082,12 +5082,11 @@ export const TOOL_EXECUTORS = {
     for (const m of known) ctx._requestedModules.add(m);
     // Every pull is a surfacing miss — the tuning signal for triggers.
     console.log(`[tools] surfacing miss — requested: ${known.join(', ')}${unknown.length ? ` (unknown: ${unknown.join(', ')})` : ''}`);
-    // Tools at depth (pass 2): the fixed list never grows mid-turn. The tools
-    // come back here as their schemas; I call them with use_tool, and they ride
-    // the next turns' depth lists (sticky, via _requestedModules).
+    // Tools at depth: what I pull in joins my tool list for the rest of this
+    // turn (the surface regrows it via toolsWithRequested), and rides the next
+    // turns' use_tool lists (sticky, via _requestedModules).
     if (ctx._useTool) {
-      return requestedToolsText(known, ctx._useTool) + (unknown.length ? `
-(There's no module called ${unknown.join(', ')}.)` : '');
+      return requestedToolsText(known, ctx._useTool, readSettingsSync()) + (unknown.length ? `\n(There's no module called ${unknown.join(', ')}.)` : '');
     }
     // Wording matters: the recompose puts these tools in front of me on my VERY
     // NEXT action in THIS turn, so I go ahead and use them now — not "later" or

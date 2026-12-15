@@ -12,7 +12,7 @@ const {
   composeActiveTools, composeDiscordTools, runToolCallLoop, executeToolCall, planNoticingTools,
 } = await import('../cerebellum.js');
 const {
-  planTurnTools, formatDepthTools, runUseTool, executeCall, useToolContext, closestNames, USE_TOOL_NAME,
+  planTurnTools, formatDepthTools, runUseTool, executeCall, useToolContext, closestNames, USE_TOOL_NAME, toolsWithRequested,
 } = await import('../src/tools/tools-at-depth.js');
 const { effectiveCall, effectiveName } = await import('../src/util/effective-call.js');
 const { callSignature } = await import('../src/util/round-calls.js');
@@ -197,6 +197,8 @@ test('records, the last-turn line and the turn log name the tool inside use_tool
   assert.match(lastTurnRecord(msgs), /find_graph_node/);
   const r = describeRound({ round: 0, finishReason: 'tool_calls', toolCalls: [viaUse('find_graph_node', {})], ran: true });
   assert.deepEqual(r.calls, ['find_graph_node']);
+  assert.deepEqual(r.viaUseTool, ['find_graph_node'], 'the log says it went through use_tool');
+  assert.equal(describeRound({ round: 0, finishReason: 'tool_calls', toolCalls: [direct('recall', {})], ran: true }).viaUseTool, undefined);
 });
 
 test('the roster names this turn\'s use_tool tools', () => {
@@ -207,14 +209,68 @@ test('the roster names this turn\'s use_tool tools', () => {
   assert.doesNotMatch(roster.split('Through use_tool')[0], /use_tool/);
 });
 
-test('request_tools hands back the schemas instead of growing the list', async () => {
+test('request_tools: what I pull in joins the list for the rest of the turn', async () => {
   const plan = planTurnTools({ full: full(), surfaced: surfaced([]), settings: SETTINGS });
   const ctx = { _useTool: useToolContext(plan), _requestedModules: new Set() };
   const out = await executeToolCall('request_tools', JSON.stringify({ modules: 'graph, web' }), ctx);
-  assert.match(out, /\[My other tools this turn: I call them with use_tool\]/);
-  assert.match(out, /"name":"create_graph_node"/);
+  assert.match(out, /In my tool list for the rest of this turn, so I call them directly: .*create_graph_node/);
   assert.match(out, /Already in my direct list: .*web_search/);
-  assert.deepEqual([...ctx._requestedModules].sort(), ['graph', 'web'], 'they ride the next turns\' depth lists');
+  assert.match(out, /After this turn they stay in my use_tool list/);
+  assert.deepEqual([...ctx._requestedModules].sort(), ['graph', 'web'], "they ride the next turns' depth lists");
+  const grown = toolsWithRequested(plan, ctx._requestedModules, SETTINGS);
+  assert.deepEqual(names(grown).slice(0, plan.tools.length), names(plan.tools), 'the fixed list comes first, unchanged');
+  assert.ok(names(grown).includes('create_graph_node'));
+  assert.ok(grown.length <= 64, 'never past the ceiling');
+  assert.equal(toolsWithRequested(plan, new Set(), SETTINGS), null, 'nothing pulled in → the list stays');
+});
+
+test('request_tools: past the ceiling, the rest stay on use_tool with their schemas', async () => {
+  const plan = planTurnTools({ full: full(), surfaced: surfaced([]), settings: SETTINGS });
+  const tight = { ...SETTINGS, maxToolsPerTurn: plan.tools.length + 2 };
+  const ctx = { _useTool: useToolContext(plan), _requestedModules: new Set() };
+  const out = await executeToolCall('request_tools', JSON.stringify({ modules: 'graph' }), ctx);
+  assert.ok(out.length);
+  const grown = toolsWithRequested(plan, new Set(['graph']), tight);
+  assert.equal(grown.length, plan.tools.length + 2);
+  const { requestedToolsText } = await import('../src/tools/tools-at-depth.js');
+  const text = requestedToolsText(['graph'], useToolContext(plan), tight);
+  assert.match(text, /The list is full, so these I call with use_tool\./);
+  assert.match(text, /"name":"[a-z_]+graph[a-z_]*"/);
+});
+
+// A provider that only takes listed tool names bends a call to any other name
+// onto the nearest listed one (2026-12-11: list_care_facts came back as
+// list_tomes five times). This stub does the same.
+function bendingProvider(wanted) {
+  return (tools) => {
+    const listed = (tools ?? []).map((t) => t.function.name);
+    if (listed.includes(wanted)) return wanted;
+    return closestNames(wanted, listed, 1)[0];
+  };
+}
+
+test("pipeline: after request_tools, a call by the tool's own name reaches it, even on a provider that bends unlisted names", async () => {
+  const plan = planTurnTools({ full: full(), surfaced: surfaced([]), settings: SETTINGS });
+  assert.ok(!names(plan.tools).includes('list_care_facts'));
+  const toolCtx = { wardPrivate: true, _useTool: useToolContext(plan), _requestedModules: new Set() };
+  const ran = [];
+  const executeTool = async (name) => { ran.push(name); return `ran ${name}`; };
+  const bend = bendingProvider('list_care_facts');
+  let round = 0;
+  const callUpstream = async (msgs, tools) => {
+    const offered = tools ?? plan.tools;
+    round++;
+    if (round === 1) return { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [direct('request_tools', { modules: 'memory-edit' }, 'c1')] } }] };
+    if (round === 2) return { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [direct(bend(offered), {}, 'c2')] } }] };
+    return { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Read them.' } }] };
+  };
+  const realExec = async (name, argsJson, ctx) => (name === 'request_tools' ? executeToolCall(name, argsJson, ctx) : executeTool(name));
+  await runToolCallLoop({
+    callUpstream, baseMessages: [{ role: 'user', content: 'what are my care facts?' }], executeTool: realExec, toolCtx,
+    rosterTools: plan.tools, depthTools: plan.depth,
+    getTools: () => toolsWithRequested(plan, toolCtx._requestedModules, SETTINGS) ?? undefined,
+  });
+  assert.deepEqual(ran, ['list_care_facts'], 'not bent onto list_tomes');
 });
 
 // ── Pipeline (E.2): the shared tool loop runs a depth tool through use_tool ─

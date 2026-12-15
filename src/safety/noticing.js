@@ -434,6 +434,8 @@ export async function runNoticingToolLoop({
   // request_tools growth (0.14.82): recomposes the set for the next round;
   // defaults to the fixed set. maxRounds omitted = the loop's own default.
   getTools = null,
+  // Each round's record (turn-log.js describeRound), for the noticing log.
+  onRound = null,
   maxRounds,
   callTimeoutMs  = NOTICING_CALL_TIMEOUT_MS,
   totalTimeoutMs = NOTICING_DELIBERATION_TIMEOUT_MS,
@@ -465,6 +467,7 @@ export async function runNoticingToolLoop({
         callUpstream: (msgs, roundTools, opts) => callVia({ msgs, roundTools, opts }),
         baseMessages: messages,
         getTools:     getTools ?? (() => tools),
+        ...(typeof onRound === 'function' ? { onRound } : {}),
         ...(Number.isFinite(maxRounds) ? { maxRounds } : {}),
         executeTool,
         toolCtx,
@@ -564,7 +567,12 @@ export async function runOneNoticingTick({
       threat, at: nowMs,
     };
   }
-  const calls = Array.isArray(out?.calls) ? { calls: out.calls } : {};
+  // What the turn did, for the noticing log (observability only): each provider
+  // call, and each tool round as the turn log records it.
+  const calls = {
+    ...(Array.isArray(out?.calls) ? { calls: out.calls } : {}),
+    ...(Array.isArray(out?.rounds) ? { rounds: out.rounds } : {}),
+  };
 
   const { acted } = classifyNoticingOutcome(out?.toolNamesCalled);
   // A deadline cut the turn short (runNoticingToolLoop). If a proactive tool

@@ -212,24 +212,54 @@ export function executeCall(tc, executeTool, ctx) {
   return name === USE_TOOL_NAME ? runUseTool(raw, executeTool, ctx) : executeTool(name, raw, ctx);
 }
 
-/**
- * request_tools on a turn with tools at depth: the asked-for modules' tools,
- * in the depth-list shape, as the result. They don't join the fixed list; I
- * call them with use_tool, and they're in the next turns' depth lists too.
- */
-export function requestedToolsText(modules, useTool) {
+// ── request_tools: what I pull in joins the list for the rest of the turn ──
+// Some providers only let a model call tools that are in the request's list,
+// and bend a call to any other name onto the nearest listed one: after
+// request_tools, a list_care_facts call came back as list_tomes five times in
+// a row (2026-12-11, GLM). So a module I ask for joins the tool list itself
+// for the rest of that turn, as far as the provider-safe ceiling leaves room;
+// anything past that stays on use_tool. The turn's first round, and every
+// next turn, keep the fixed list, so only the rounds after a request_tools
+// miss the cache.
+
+function pulledIn(useTool, modules, settings) {
   const allowed = useTool?.allowed instanceof Map ? useTool.allowed : new Map();
   const fixed = useTool?.fixedNames instanceof Set ? useTool.fixedNames : new Set();
-  const wanted = new Set(modules);
-  const direct = [];
-  const viaUse = [];
+  const wanted = modules instanceof Set ? modules : new Set(modules ?? []);
+  const already = [];
+  const extra = [];
   for (const [name, t] of allowed) {
     if (!wanted.has(TOOL_MODULES[name])) continue;
-    (fixed.has(name) ? direct : viaUse).push(t);
+    (fixed.has(name) ? already : extra).push(t);
   }
+  const room = Math.max(0, toolCeiling(settings) - fixed.size);
+  return { already, listed: extra.slice(0, room), viaUse: extra.slice(room) };
+}
+
+/**
+ * The tool list for the rest of a turn after request_tools pulled modules in
+ * (tools at depth): the fixed list, then the pulled-in tools that fit under
+ * the ceiling. null when nothing new joins (the caller keeps its list).
+ */
+export function toolsWithRequested(plan, requested, settings = {}) {
+  if (plan?.mode !== 'depth' || !(requested instanceof Set) || !requested.size) return null;
+  const { listed } = pulledIn(useToolContext(plan), requested, settings);
+  return listed.length ? [...plan.tools, ...listed] : null;
+}
+
+/**
+ * request_tools' answer on a turn with tools at depth: which tools I can now
+ * call directly, any the list had no room for (their schemas, for use_tool),
+ * and what was already there. After this turn they ride the next turns'
+ * use_tool lists (sticky).
+ */
+export function requestedToolsText(modules, useTool, settings = {}) {
+  const { already, listed, viaUse } = pulledIn(useTool, modules, settings);
   const parts = [];
-  if (viaUse.length) parts.push(`${formatDepthTools(viaUse)}\nI can call these with use_tool now, and they stay in my list for the next few turns.`);
-  if (direct.length) parts.push(`Already in my direct list: ${direct.map(nameOf).join(', ')}.`);
-  if (!parts.length) parts.push(`None of the ${[...wanted].join(', ')} tools are switched on here.`);
+  if (listed.length) parts.push(`In my tool list for the rest of this turn, so I call them directly: ${listed.map(nameOf).join(', ')}.`);
+  if (viaUse.length) parts.push(`${formatDepthTools(viaUse)}\nThe list is full, so these I call with use_tool.`);
+  if (already.length) parts.push(`Already in my direct list: ${already.map(nameOf).join(', ')}.`);
+  if (!parts.length) return `None of the ${[...new Set(modules ?? [])].join(', ')} tools are switched on here.`;
+  if (listed.length || viaUse.length) parts.push('After this turn they stay in my use_tool list for the next few turns.');
   return parts.join('\n\n');
 }

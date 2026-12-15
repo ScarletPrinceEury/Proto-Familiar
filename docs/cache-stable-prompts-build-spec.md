@@ -169,6 +169,11 @@ Anything that reads which tool ran sees the inner name. A shared helper,
 - **It no longer grows the fixed list mid-turn.** The `getTools` regrow hook
   and `recomposeTools` in `/api/chat` retire for tools; the result is at the
   end of the conversation, which the cache doesn't mind.
+- **Revised 0.14.152:** a provider that only takes listed names bent direct
+  calls to a requested tool onto the nearest listed one (`list_care_facts` →
+  `list_tomes`, five times, 2026-12-11). What `request_tools` pulls in now joins
+  the list for the rest of that turn, up to the ceiling; only those rounds miss
+  the cache.
 
 ### A.6 The end-of-context roster
 
