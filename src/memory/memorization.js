@@ -386,8 +386,38 @@ const EXTRACTION_CLOSING_CUE = 'End of the logs. Now output only the memories JS
 // turns, then the neutral SYSTEM close cue. `instructions` is already
 // macro-resolved by the caller. Exported so the pipeline shape (system-first,
 // role-faithful middle, cue-last) is testable without stubbing all of processJob.
+// Which day each message is from, written by code on my human's clock
+// (0.14.159). The transcript used to carry no dates at all, so a fact that
+// named a day was a guess: Tuesday's morning lines were filed as Wednesday's.
+// A "[Day: …]" line goes before the first message of each day.
+export function dayMarkerText(iso, timeZone = null) {
+  const t = Date.parse(iso ?? '');
+  if (!Number.isFinite(t)) return null;
+  const opts = { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' };
+  let label;
+  try { label = new Intl.DateTimeFormat('en-GB', timeZone ? { ...opts, timeZone } : opts).format(new Date(t)); }
+  catch { label = new Intl.DateTimeFormat('en-GB', opts).format(new Date(t)); }   // unknown zone: server clock
+  return `[Day: ${label}]`;
+}
+
+function withDayMarkers(convo, readable, timeZone) {
+  const out = [];
+  let last = null;
+  convo.forEach((turn, i) => {
+    const marker = dayMarkerText(readable[i]?.timestamp, timeZone);
+    if (marker && marker !== last) { out.push({ role: 'system', content: marker }); last = marker; }
+    out.push(turn);
+  });
+  return out;
+}
+
 export function buildExtractionMessages({ instructions, messages, sharedRoom = false, wardLabel = 'My human', withNames = false, settings = null }) {
-  const convo = conversationMessages(messages, { sharedRoom, wardLabel, withNames, settings });
+  // conversationMessages maps filterReadable 1:1, so the two line up by index.
+  const convo = withDayMarkers(
+    conversationMessages(messages, { sharedRoom, wardLabel, withNames, settings }),
+    filterReadable(messages),
+    settings?.wardTimeZone ?? null,
+  );
   // A slice where only the Familiar spoke — proactive reach-outs, room answers my
   // human never replied to — is all `assistant`, and some providers (z.ai, code
   // 1214) reject a completion with zero user turns. Insert ONE marked placeholder
@@ -623,6 +653,7 @@ ${followupsFieldRules}
 ### A few rules for myself
 - Whose fact is it? Only what {{user}} did, said, or felt is about {{user}}. If someone else did it — even when {{user}} is the one telling me about it — the fact is about that person: I name them in content and subjects, and I never write {{user}} as having done another person's action.
 - Who's it about, really? A "you" or a "she" in someone's words points at whoever they were talking to — I get that from the turn itself (who spoke, who to), not from whoever's on my mind. If I genuinely can't tell — who a "you" meant, or even who said something — I don't guess and I don't drop it: I keep the fact, pin what I'm sure of, and mark the rest unresolved right in the note ("Alice said 'you're my favourite' — target unresolved, Bob or me?"). A hedged memory I can fix later beats a confident wrong one.
+- Which day? The [Day: …] lines in the logs say which day the messages under them are from. When a fact names a day, I take it from there; I never work a weekday out myself.
 - One entry per distinct fact. One sentence carrying two facts about two people is two entries.
 - If a fact could be two categories, I take the more sensitive one (health > emotional > relationships > whereabouts > basics).
 - I skip pleasantries and small talk — only what I'd want to remember about someone.
@@ -706,6 +737,7 @@ type — a short snake_case label read from→to (lives_in, works_at, married_to
 ### A few rules for myself
 - Whose fact is it? The [Name]: before a line is who said it; an untagged line is {{user}}. What a villager did or said is about them — named in content and subjects. I don't fold the room into {{user}}.
 - Who's it about, really? A "you" or a "she" in someone's words points at whoever they were talking to — I get that from the turn itself (who spoke, who to), not from whoever's on my mind. If I genuinely can't tell — who a "you" meant, or even who said something — I don't guess and I don't drop it: I keep the fact, pin what I'm sure of, and mark the rest unresolved right in the note ("Alice said 'you're my favourite' — target unresolved, Bob or me?"). A hedged memory I can fix later beats a confident wrong one.
+- Which day? The [Day: …] lines in the logs say which day the messages under them are from. When a fact names a day, I take it from there; I never work a weekday out myself.
 - One entry per distinct fact. I skip pleasantries and small talk.
 - 1–8 facts — a shared room usually gives less that's mine to keep.
 - "relations" is [] unless a real edge touches {{user}} or someone in their Village, or it's between fictional characters. 0–5 relations, never invented.
