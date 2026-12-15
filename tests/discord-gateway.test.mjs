@@ -1099,7 +1099,7 @@ describe('availabilityBlockFor (villager scheduling seam)', () => {
     const block = await availabilityBlockFor(
       { kind: 'villager-dm', speakerName: 'Sam', villager: { name: 'Sam' } },
       coarse,
-      { getWindow: stubWindow },
+      { getWindow: stubWindow, getRecurring: stubWindow },
     );
     assert.ok(block.length > 0, 'block should be present');
     assert.match(block, /Coordinating my human's schedule/);
@@ -1108,27 +1108,44 @@ describe('availabilityBlockFor (villager scheduling seam)', () => {
 
   it('full grant → block present (labels branch allowed)', async () => {
     const block = await availabilityBlockFor(
-      { kind: 'villager-dm', speakerName: 'Sam' }, { schedule: 'full' }, { getWindow: stubWindow },
+      { kind: 'villager-dm', speakerName: 'Sam' }, { schedule: 'full' }, { getWindow: stubWindow, getRecurring: stubWindow },
     );
     assert.ok(block.length > 0);
   });
 
   it('no schedule grant → empty (villager cannot arrange time)', async () => {
     const block = await availabilityBlockFor(
-      { kind: 'villager-dm', speakerName: 'Sam' }, { memories: 'shared' }, { getWindow: stubWindow },
+      { kind: 'villager-dm', speakerName: 'Sam' }, { memories: 'shared' }, { getWindow: stubWindow, getRecurring: stubWindow },
     );
     assert.equal(block, '');
   });
 
   it('ward DM → empty (the ward is not coordinated-with)', async () => {
-    const block = await availabilityBlockFor({ kind: 'ward-dm' }, null, { getWindow: stubWindow });
+    const block = await availabilityBlockFor({ kind: 'ward-dm' }, null, { getWindow: stubWindow, getRecurring: stubWindow });
     assert.equal(block, '');
+  });
+
+  it("reads the whole week, not Unruh's default 24 hours, and counts a repeating event", async () => {
+    const asked = [];
+    const now = new Date(2030, 2, 4, 10, 0).getTime();   // Monday 4 March 2030, 10:00
+    const block = await availabilityBlockFor(
+      { kind: 'villager-dm', speakerName: 'Sam' }, coarse,
+      {
+        now: () => now,
+        getWindow: async (args) => { asked.push(args); return { ok: true, nodes: [{ id: 'e1', type: 'event', label: 'x', when: '2030-03-09T08:00:00', end: '2030-03-09T09:00:00' }] }; },
+        getRecurring: async () => ({ nodes: [{ id: 'r1', type: 'event', label: 'y', when: '2030-02-26T18:00:00', end: '2030-02-26T19:00:00', payload: { recurrence: { freq: 'weekly' } } }] }),
+      },
+    );
+    assert.equal(asked[0].from_ts, '2030-03-04T00:00:00');
+    assert.equal(asked[0].to_ts, '2030-03-10T23:59:59');
+    assert.match(block, /Saturday, Mar 9: afternoon & evening free/, 'the Saturday-morning event counts');
+    assert.match(block, /Tuesday, Mar 5: morning & afternoon free/, 'the weekly Tuesday-evening event counts');
   });
 
   it('a thrown window fetch degrades to empty, never throws into the turn', async () => {
     const block = await availabilityBlockFor(
       { kind: 'villager-dm', speakerName: 'Sam' }, coarse,
-      { getWindow: async () => { throw new Error('unruh down'); } },
+      { getWindow: async () => { throw new Error('unruh down'); }, getRecurring: stubWindow },
     );
     assert.equal(block, '');
   });

@@ -15,6 +15,7 @@
  * no timezone math here.
  */
 import { relativeTime } from '../../relative-time.js';
+import { expandOccurrences, localNaiveIso } from './recurrence.js';
 
 // Day-parts. Outside 06:00–22:00 is "night" — not offered for coordination.
 export const DAY_PARTS = [
@@ -87,6 +88,41 @@ export function computeAvailability(nodes = [], { nowMs = Date.now(), days = 7 }
     }
   }
   return out;
+}
+
+/**
+ * The schedule nodes an availability view over the next `days` needs: every
+ * dated item from the start of today to the end of the last day, and each
+ * occurrence of a repeating event or hold in that span. (Both views used to
+ * read Unruh's default window, which is only the 24 hours around now, and
+ * never expanded a series: a week's view saw about half a day, 0.14.158.)
+ * `getWindow` / `listRecurring` are thalamus's readers, injected. Same frame
+ * as computeAvailability: `nowMs` read with local getters.
+ * @returns {Promise<{ok:boolean, error?:string, nodes:Array}>}
+ */
+export async function availabilityNodes({ days = 7, nowMs = Date.now(), getWindow, listRecurring = null } = {}) {
+  const d0 = new Date(nowMs);
+  const fromMs = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()).getTime();
+  const toMs = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + Math.max(1, days)).getTime() - 1000;
+  const [win, rec] = await Promise.all([
+    getWindow({ from_ts: localNaiveIso(fromMs), to_ts: localNaiveIso(toMs), limit: 400 }),
+    typeof listRecurring === 'function' ? listRecurring().catch(() => ({ nodes: [] })) : { nodes: [] },
+  ]);
+  if (win?.ok === false) return { ok: false, error: win.error ?? 'Unruh unavailable', nodes: [] };
+  const windowNodes = (Array.isArray(win) ? win : (win?.nodes ?? [])).filter(n => !n?.payload?.recurrence);
+  const series = Array.isArray(rec) ? rec : (rec?.nodes ?? []);
+  const occurrences = [];
+  for (const n of series) {
+    if (!isBusyNode(n) || !n.payload?.recurrence) continue;
+    const startMs = new Date(startOf(n)).getTime();
+    const endMs = endOf(n) ? new Date(endOf(n)).getTime() : NaN;
+    const lengthMs = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? endMs - startMs : null;
+    const { recurrence, ...payload } = n.payload;
+    for (const occ of expandOccurrences(n, fromMs, toMs)) {
+      occurrences.push({ ...n, when: localNaiveIso(occ), end: lengthMs != null ? localNaiveIso(occ + lengthMs) : null, payload });
+    }
+  }
+  return { ok: true, nodes: [...windowNodes, ...occurrences] };
 }
 
 const dayName = (key) => {
