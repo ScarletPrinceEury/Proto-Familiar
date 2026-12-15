@@ -193,6 +193,11 @@ export function consumeRateSlot(locationKey) {
 
 export function resetRateLimitState() { _rl = {}; }
 
+/** The outbox origin of a location's rate-limit notice: one per window. */
+export function rateLimitNoticeOrigin(locationKey, resetAt) {
+  return `rate-limit:${locationKey}:${resetAt}`;
+}
+
 // ── Timestamp formatting ──────────────────────────────────────────
 
 function formatMsgTime(isoString) {
@@ -2930,8 +2935,10 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     return;
   }
 
-  // V5: rate-limit enforcement. When exhausted, stay quiet and enqueue
-  // one outbox notice per hour so the ward can see what happened.
+  // V5: rate-limit enforcement. When exhausted, stay quiet and tell my human
+  // ONCE per rate-limit window (keyed on the window's reset time, seen or not:
+  // their page acknowledges each notice as it shows it, so an unseen-only
+  // check sent one per blocked message, 0.14.157).
   if (regLoc?.rateLimit?.perHour) {
     const rl = checkRateLimit(decision.locationKey, regLoc.rateLimit.perHour);
     if (!rl.ok) {
@@ -2939,7 +2946,8 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       console.log(`[discord] rate limit hit for ${decision.locationKey} — silent until ${new Date(rl.resetAt).toISOString()}`);
       enqueueOutbox({
         kind: 'rate-limit',
-        originId: `rate-limit:${decision.locationKey}:${Math.floor(Date.now() / 3_600_000)}`,
+        originId: rateLimitNoticeOrigin(decision.locationKey, rl.resetAt),
+        onceForOrigin: true,
         title: `Rate limit reached in ${regLoc.label ?? decision.locationKey}`,
         body: `I've reached the hourly message limit for this location (${regLoc.rateLimit.perHour}/hr). I'll stay quiet there until the window resets in about ${resetMins} minute${resetMins === 1 ? '' : 's'}.`,
       }).catch(() => {});

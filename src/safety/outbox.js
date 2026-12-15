@@ -86,14 +86,19 @@ async function writeAll(tomesDir, items) {
  * (kind, originId) is already in the queue, returns its id instead
  * of creating a duplicate. Important so a flaky reminders tick that
  * fires twice doesn't spam the user with the same banner.
+ *
+ * `onceForOrigin: true` also counts items already acknowledged: for a notice
+ * that should go out once per origin at all, since my human's open page
+ * acknowledges each item the moment it shows it (0.14.157 — the rate-limit
+ * notice went out again for every message blocked in the same window).
  */
-export async function enqueueOutbox({ kind, originId, title, body = '', ts, meta, tomesDir = DEFAULT_TOMES_DIR }) {
+export async function enqueueOutbox({ kind, originId, title, body = '', ts, meta, onceForOrigin = false, tomesDir = DEFAULT_TOMES_DIR }) {
   if (!kind || typeof kind !== 'string') throw new Error('kind is required');
   if (!title || typeof title !== 'string') throw new Error('title is required');
   return await withLock(async () => {
     const items = await readAll(tomesDir);
     if (originId) {
-      const dup = items.find(i => !i.acknowledged && i.kind === kind && i.originId === originId);
+      const dup = items.find(i => (onceForOrigin || !i.acknowledged) && i.kind === kind && i.originId === originId);
       if (dup) return { id: dup.id, deduped: true };
     }
     // Readable id ("relay-p4n8w2") — the kind IS the context when the
