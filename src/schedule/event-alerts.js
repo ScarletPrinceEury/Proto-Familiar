@@ -153,6 +153,79 @@ export function selectDueEventAlerts({ windowNodes, recurringNodes, nowMs, leadM
   return out;
 }
 
+// ── Reminders tied to an event (0.14.154) ────────────────────────────────
+// When I write my own reminder for an event, I tie it to the event with
+// event_id (schedule_add_reminder / schedule_edit). A tied reminder that goes
+// out in the 12 hours before the event's start stands in for the automatic
+// "coming up" alert, so my human doesn't get both (a custom line the night
+// before and an automatic one the next morning). Cancelling the reminder
+// brings the automatic alert back. Untied reminders change nothing.
+export const TIED_REMINDER_WINDOW_MS = 12 * 60 * 60_000;
+
+// Resolutions under which a reminder still goes out (or went out).
+const STILL_SENDS = new Set(['fired', 'done']);
+const sends = (resolution) => resolution == null || STILL_SENDS.has(resolution);
+
+/** Whether a stored schedule node is a reminder tied to an event. */
+export function isTiedReminder(n) {
+  return !!n && n.type === 'reminder' && typeof n.payload?.event_id === 'string' && n.payload.event_id.trim() !== '';
+}
+
+/**
+ * Each tied reminder's send times in [fromMs, toMs], as
+ * Map<eventId, Array<{reminderId, label, atMs}>>. One-time reminders use their
+ * own time; a repeating one, each date of its series (a fired date counts, a
+ * cancelled one doesn't). Pure.
+ */
+export function tiedReminderTimes(reminders, fromMs, toMs) {
+  const out = new Map();
+  const seen = new Set();
+  const add = (eventId, entry) => {
+    const k = `${entry.reminderId}@${entry.atMs}`;
+    if (seen.has(k)) return;
+    seen.add(k);
+    if (!out.has(eventId)) out.set(eventId, []);
+    out.get(eventId).push(entry);
+  };
+  for (const n of (Array.isArray(reminders) ? reminders : [])) {
+    if (!isTiedReminder(n)) continue;
+    const eventId = n.payload.event_id.trim();
+    if (n.payload?.recurrence) {
+      if (!sends(n.resolution)) continue;   // the whole series was ended
+      const resolutions = n.payload?.resolutions || {};
+      for (const atMs of expandOccurrences(n, fromMs, toMs, { includeResolved: true })) {
+        if (!sends(resolutions[localDateKey(atMs)])) continue;
+        add(eventId, { reminderId: n.id, label: n.label, atMs });
+      }
+      continue;
+    }
+    if (!sends(n.resolution)) continue;
+    const atMs = whenMsOf(n);
+    if (atMs == null || atMs < fromMs || atMs > toMs) continue;
+    add(eventId, { reminderId: n.id, label: n.label, atMs });
+  }
+  return out;
+}
+
+/**
+ * Split due alerts into the ones to send and the ones a tied reminder already
+ * covers (it goes out in the 12 hours before that occurrence's start). Pure.
+ * @returns {{ due: Array, covered: Array<alert & {reminder}> }}
+ */
+export function leaveToTiedReminders(alerts, reminders, { windowMs = TIED_REMINDER_WINDOW_MS } = {}) {
+  const list = Array.isArray(alerts) ? alerts : [];
+  if (!list.length) return { due: [], covered: [] };
+  const lo = Math.min(...list.map(a => a.whenMs)) - windowMs;
+  const hi = Math.max(...list.map(a => a.whenMs));
+  const times = tiedReminderTimes(reminders, lo, hi);
+  const due = [], covered = [];
+  for (const a of list) {
+    const hit = (times.get(a.id) || []).find(r => r.atMs >= a.whenMs - windowMs && r.atMs <= a.whenMs);
+    if (hit) covered.push({ ...a, reminder: hit }); else due.push(a);
+  }
+  return { due, covered };
+}
+
 /**
  * The banner/push text for one alert. Code-built (never the model): the
  * clock time is the stored when_ts's own HH:MM (both whenIso forms are

@@ -98,7 +98,7 @@ import { getRecentPonderings, deletePondering, markIntentActedOn, getUnactedInte
 import { startRemindersLoop, stopRemindersLoop } from './src/schedule/reminders-loop.js';
 import { reminderSource } from './src/schedule/recurring-reminders.js';
 import {
-  selectDueEventAlerts, formatEventAlert, alertWindowBounds,
+  selectDueEventAlerts, formatEventAlert, alertWindowBounds, leaveToTiedReminders, isTiedReminder, TIED_REMINDER_WINDOW_MS,
   selectDueWeatherAlerts, formatWeatherAlert,
   clampLeadMinutes, clampElapsedStampHours, ALERT_GRACE_MS, MAX_LEAD_MS,
 } from './src/schedule/event-alerts.js';
@@ -7433,9 +7433,19 @@ function startRemindersScheduler() {
       if (s?.eventAlertsEnabled === false) return [];  // default-ON
       const defaultLeadMs = clampLeadMinutes(s?.eventAlertLeadMinutes) * 60_000;
       const nowMs = new Date(wardLocalNowISO(s?.wardTimeZone)).getTime();
-      const { windowNodes, recurringNodes } = await fetchAlertScanData(nowMs);
-      return selectDueEventAlerts({ windowNodes, recurringNodes, nowMs, defaultLeadMs, maxLeadMs: MAX_LEAD_MS, graceMs: ALERT_GRACE_MS })
-        .map(a => ({ ...a, ...formatEventAlert(a, { nowMs }) }));
+      const { windowNodes, recurringNodes, tiedReminders } = await fetchAlertScanData(nowMs);
+      const selected = selectDueEventAlerts({ windowNodes, recurringNodes, nowMs, defaultLeadMs, maxLeadMs: MAX_LEAD_MS, graceMs: ALERT_GRACE_MS });
+      // A reminder I tied to the event, going out in the 12 hours before it,
+      // stands in for the automatic alert (0.14.154). Not marked alerted, so
+      // cancelling that reminder brings the alert back; logged once.
+      const { due, covered } = leaveToTiedReminders(selected, tiedReminders);
+      for (const c of covered) {
+        const key = `${c.id}@${c.whenMs}`;
+        if (_alertsLeftToReminders.has(key)) continue;
+        _alertsLeftToReminders.add(key);
+        console.log(`[reminders] event alert "${c.label}" (${c.whenIso ?? ''}) left to my reminder "${c.reminder.label}" (id ${c.reminder.reminderId})`);
+      }
+      return due.map(a => ({ ...a, ...formatEventAlert(a, { nowMs }) }));
     },
     // Severe-weather heads-up (W-B, §5.4): an outside-tagged item whose
     // occurrence-hour forecast turns adverse in the CACHED forecast (the
@@ -7508,18 +7518,30 @@ async function stampElapsedIfDue() {
 // passes share ONE schedule fetch instead of two MCP round-trips every 30s
 // (ride existing requests). Short TTL: both passes run inside the same tick.
 let _alertScan = { at: 0, data: { windowNodes: [], recurringNodes: [] } };
+// Alerts a tied reminder stood in for, already logged (id@start).
+const _alertsLeftToReminders = new Set();
+
 async function fetchAlertScanData(nowMs) {
   if (Date.now() - _alertScan.at < 10_000) return _alertScan.data;
   const { fromIso, toIso } = alertWindowBounds({ nowMs, leadMs: MAX_LEAD_MS });
-  const [win, rec] = await Promise.all([
+  // Reminders tied to an event can go out up to 12 hours before it, so their
+  // scan reaches that far back. A separate read, so the events' own window
+  // (and its limit) stays as it was; a failed read means no reminder covers
+  // anything, and the alerts go out.
+  const tiedFrom = alertWindowBounds({ nowMs, leadMs: MAX_LEAD_MS, graceMs: ALERT_GRACE_MS + TIED_REMINDER_WINDOW_MS }).fromIso;
+  const [win, rec, tied] = await Promise.all([
     getScheduleWindow({ from_ts: fromIso, to_ts: toIso, limit: 100 }).catch(() => ({ nodes: [] })),
     listRecurring().catch(() => ({ nodes: [] })),
+    getScheduleWindow({ from_ts: tiedFrom, to_ts: toIso, limit: 300 }).catch(() => ({ nodes: [] })),
   ]);
+  const recurringNodes = Array.isArray(rec) ? rec : (rec?.nodes ?? []);
+  const tiedNodes = Array.isArray(tied) ? tied : (tied?.nodes ?? []);
   _alertScan = {
     at: Date.now(),
     data: {
       windowNodes: Array.isArray(win) ? win : (win?.nodes ?? []),
-      recurringNodes: Array.isArray(rec) ? rec : (rec?.nodes ?? []),
+      recurringNodes,
+      tiedReminders: [...tiedNodes, ...recurringNodes].filter(isTiedReminder),
     },
   };
   return _alertScan.data;
