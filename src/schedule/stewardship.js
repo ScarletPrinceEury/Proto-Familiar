@@ -46,6 +46,10 @@ const DAY_MS = 24 * 3600 * 1000;
 const MAX_SAMPLES = 30;                 // first-contact ring buffer
 const MIN_SAMPLES_FOR_ANCHOR = 14;      // days of data before I trust a rhythm
 const ANCHOR_DRIFT_MIN = 90;            // minutes of drift before I suggest adopting
+// The rhythm I suggest is the median of the most recent mornings only, so it
+// follows a change within days instead of averaging a month of old ones in
+// (0.14.155).
+const RECENT_MORNINGS = 5;
 const DOCKET_COOLDOWN_MS = 3 * DAY_MS;  // a floater I offered rests before I re-offer it
 const READINESS_COOLDOWN_MS = 6 * 3600 * 1000; // an unmet-prereq flag rests ~6h before I raise it again
 const AGENDA_CAP = 3;
@@ -170,6 +174,22 @@ async function writeState(tomesDir, state) {
   await fsp.rename(tmp, file);
 }
 
+/**
+ * A day-start was just picked (set_day_start_anchor, i.e. my human told me or
+ * I adopted their rhythm): watching mornings starts again from here. The old
+ * samples were taken against the old pick, and without this the suggestion to
+ * change it came back the very next day. Never throws.
+ */
+export async function restartRhythmWatch(anchor, tomesDir = DEFAULT_TOMES_DIR) {
+  try {
+    const state = await readState(tomesDir);
+    state.firstContactSamples = [];
+    state.samplesAnchor = anchor;
+    await writeState(tomesDir, state);
+    return { ok: true };
+  } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
+}
+
 /** Read the stewardship state (e.g. so the reflection loop can check when the
  *  last routine review ran). Never throws — returns {} on any failure. */
 export async function readStewardshipState(tomesDir = DEFAULT_TOMES_DIR) {
@@ -228,13 +248,23 @@ export async function buildStewardshipBlock(opts = {}) {
   let slots = AGENDA_CAP;
   let dirty = false;
 
+  // Mornings are watched against one day-start. When it changes in Settings,
+  // the samples taken against the old one go (set_day_start_anchor does the
+  // same through restartRhythmWatch). A state from before this was recorded
+  // adopts the current day-start and keeps its samples.
+  if (state.samplesAnchor !== anchor) {
+    if (state.samplesAnchor != null) state.firstContactSamples = [];
+    state.samplesAnchor = anchor;
+    if (liveTurn) dirty = true;
+  }
+
   // 1. Opening brief — the first *real* contact of the ward-local day:
   //    past the day-start anchor AND after a genuine inactivity gap. Both
   //    conditions are load-bearing — the anchor stops a 00:30 "still up"
   //    message from opening the day; the gap stops a straight-through
   //    late-morning chat from re-opening it.
   const gapMs = lastUserMessageAt ? (nowMs - Date.parse(lastUserMessageAt)) : Infinity;
-  const pastAnchor = nowMin >= (parseHHMM(anchor) ?? 540);
+  const pastAnchor = nowMin >= (parseHHMM(anchor) ?? 540);   // daytime, by my human's own day-start
   const afterGap = !Number.isFinite(gapMs) || gapMs >= gapHours * 3600e3;
   if (pastAnchor && afterGap && state.briefFiredOn !== today) {
     brief = buildOpeningBrief({ items: scheduleItems, nowMs, lookaheadDays, wardTimeZone });
@@ -306,13 +336,17 @@ export async function buildStewardshipBlock(opts = {}) {
     }
   }
 
-  // 5. Anchor learning — once I've watched enough mornings, surface the drift
-  //    so I can adopt my human's real rhythm via set_day_start_anchor.
-  if (slots > 0 && (state.firstContactSamples?.length ?? 0) >= MIN_SAMPLES_FOR_ANCHOR && state.anchorSuggestedOn !== today) {
-    const observed = medianHHMM(state.firstContactSamples);
+  // 5. Anchor learning — once I've watched enough mornings since the day-start
+  //    was last picked, surface the drift so I can adopt my human's real
+  //    rhythm via set_day_start_anchor. Daytime only (0.14.155): a question
+  //    about the day-start belongs in the day, not after midnight.
+  if (slots > 0 && pastAnchor && (state.firstContactSamples?.length ?? 0) >= MIN_SAMPLES_FOR_ANCHOR && state.anchorSuggestedOn !== today) {
+    const observed = medianHHMM(state.firstContactSamples.slice(-RECENT_MORNINGS));
     const drift = observed != null ? Math.abs((parseHHMM(observed) ?? 0) - (parseHHMM(anchor) ?? 0)) : 0;
     if (observed && drift >= ANCHOR_DRIFT_MIN) {
-      bullets.push(`My human's mornings start near ${observed}; the day-start I open on is ${anchor}. If that's their rhythm now, I set it with set_day_start_anchor.`);
+      // What's measured is when they first write after the day-start, not when
+      // they get up (a busy morning puts it hours later), so the line says that.
+      bullets.push(`Lately my human first writes to me around ${observed}; the day-start I open on is ${anchor}. That's when they turn up here, not always when they get up. If it's their rhythm now, I set it with set_day_start_anchor.`);
       if (liveTurn) { state.anchorSuggestedOn = today; dirty = true; }
     }
   }
