@@ -1963,6 +1963,15 @@
             </div>
             <div class="field-hint">When on, your Familiar takes quiet moments of its own — but only when something is genuinely worth a look (an intention it set has come due, your rhythm of contact is off, groundwork for something is running late). It can then reach out, keep a note for later, or simply decide nothing's needed. This is what lets it notice things you didn't spell out. It keeps working even when concern is elevated — that's when noticing matters most — and it paces itself to you over time. It's the most judgment-heavy thing it does on its own, so pinning it to a stronger model in Connections is worth considering. Off means it only acts when you talk to it or a scheduled reminder fires.</div>
             <div class="field-row" style="margin-top:8px">
+              <label for="intention-open-cap">Open intentions my Familiar can hold</label>
+              <input type="number" id="intention-open-cap" value="30" min="1" max="500" step="1" style="width:5em">
+            </div>
+            <div class="field-row">
+              <label for="intention-phase-cap">Standing rounds per part of the day</label>
+              <input type="number" id="intention-phase-cap" value="3" min="1" max="20" step="1" style="width:4em">
+            </div>
+            <div class="field-hint">Intentions are the things your Familiar has set itself to do later: follow up on something, bring something up, check in at a time. At the first limit it can't add another until it finishes or lets one go, and it's told so. The second limits the repeating ones tied to a part of your day (morning, evening, …). If it keeps hitting the first one, that usually means it isn't getting through what it set, more than that the limit is low.</div>
+            <div class="field-row" style="margin-top:8px">
               <label for="noticing-fallbacks-toggle">If noticing's model isn't answering, try my backup models</label>
               <input type="checkbox" id="noticing-fallbacks-toggle" checked>
             </div>

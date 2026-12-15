@@ -5230,6 +5230,16 @@ function readSettingsFromUI() {
     const n = parseInt($('tool-rounds-per-turn').value, 10);
     state.toolRoundsPerTurn = Number.isInteger(n) && n >= 3 && n <= 30 ? n : 12;
   }
+  // Intention caps (0.14.163): synced keys that had no control until now.
+  // Same ranges as cerebellum.js intentionOpenOneShotsCap / ...StandingPerPhaseCap.
+  if ($('intention-open-cap')) {
+    const n = parseInt($('intention-open-cap').value, 10);
+    state.intentionOpenOneShots = Number.isInteger(n) && n >= 1 && n <= 500 ? n : 30;
+  }
+  if ($('intention-phase-cap')) {
+    const n = parseInt($('intention-phase-cap').value, 10);
+    state.intentionStandingPerPhase = Number.isInteger(n) && n >= 1 && n <= 20 ? n : 3;
+  }
   if ($('stewardship-toggle')) state.stewardshipEnabled = $('stewardship-toggle').checked;
   if ($('spine-states-toggle')) state.spineStatesEnabled = $('spine-states-toggle').checked;
   if ($('day-start-anchor')) {
@@ -5376,6 +5386,8 @@ function writeSettingsToUI() {
   if ($('tools-at-depth-toggle')) setIfNotFocused($('tools-at-depth-toggle'), 'checked', state.toolsAtDepth !== false);
   if ($('tool-sticky-turns')) setIfNotFocused($('tool-sticky-turns'), 'value', state.toolStickyTurns ?? 2);
   if ($('tool-rounds-per-turn')) setIfNotFocused($('tool-rounds-per-turn'), 'value', state.toolRoundsPerTurn ?? 12);
+  if ($('intention-open-cap')) setIfNotFocused($('intention-open-cap'), 'value', state.intentionOpenOneShots ?? 30);
+  if ($('intention-phase-cap')) setIfNotFocused($('intention-phase-cap'), 'value', state.intentionStandingPerPhase ?? 3);
   if ($('stewardship-toggle')) setIfNotFocused($('stewardship-toggle'), 'checked', state.stewardshipEnabled !== false);
   if ($('spine-states-toggle')) setIfNotFocused($('spine-states-toggle'), 'checked', state.spineStatesEnabled !== false);
   if ($('day-start-anchor')) setIfNotFocused($('day-start-anchor'), 'value', state.dayStartAnchor ?? '09:00');
@@ -7030,6 +7042,7 @@ function init() {
     'phylactery-llm-max-tokens', 'phylactery-llm-timeout', 'identity-budget-tokens', 'identity-graduation-paused',
     'mood-visible-toggle',
     'tool-surfacing-toggle', 'tools-at-depth-toggle', 'tool-sticky-turns', 'tool-rounds-per-turn',
+    'intention-open-cap', 'intention-phase-cap',
     'stewardship-toggle', 'day-start-anchor', 'day-start-gap-hours', 'brief-lookahead-days', 'docket-min-age-days',
     'routine-review-toggle', 'routine-review-days',
     'tome-graduation-toggle', 'tome-graduation-tidy', 'tome-tagging-toggle', 'needs-tracking-toggle',

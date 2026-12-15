@@ -1450,7 +1450,10 @@ surfacing module): `intention_set/list/drop/done/mark_fired` +
 `intention_set_rounds_visibility` in 0.11.16 so its name no longer collides on
 the `intention_set` prefix and mis-routes tool selection). Budget caps enforced at set time, ward-configurable:
 `intentionStandingPerPhase` (default 3), `intentionOpenOneShots` (default 30) —
-a cap hit tells the Familiar to prune, never a silent drop. Due intentions
+a cap hit tells the Familiar to prune, never a silent drop. Both have controls in
+the Temporal editor → Routine (0.14.163; they were synced keys with no UI). The
+ward keeps the open cap at 30 on purpose: hitting it is read as a sign the
+Familiar isn't getting through what it set, not as a limit to raise. Due intentions
 surface in `[Temporal Context]` via `temporal_context` (a payoff turn riding the
 existing per-turn call; stripped on gated villager turns — private cognition).
 **Next-contact intentions come back (0.14.129, D2 step 1,
@@ -1557,7 +1560,13 @@ the total) in a "Waiting for the next time we talk" section, so a quiet moment
 checks before setting a duplicate and can drop or merge what's stale (real
 writes, so they persist). It's context only: never a wake condition, never a
 reason to act, and the "nothing specific is flagged" line still shows when
-nothing else is. **A failed look isn't a
+nothing else is. **The next three days (ward-signed 0.14.163):** the brief also
+carries "Coming up in the next three days", one code-built line per open dated
+item (event, task, reminder, hold; series expanded) with day, time, label and id
+(`src/schedule/schedule-span.js`: `nodesInSpan` + `formatComingUp`, max 40), so
+"did I wrap things up" is one read instead of a run of `schedule_find` guesses.
+An empty span says so; a failed read leaves the section out, never a false
+"nothing". `nodesInSpan` is also what the availability views read through. **A failed look isn't a
 look (ward-signed 0.14.121, known-issues D1):** only a tick whose look ran (acted /
 stood down) or found nothing ready adds due ids to `_seenDue`; a
 `deliberation_failed` leaves them unseen. A failed look at a due intention gets

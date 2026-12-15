@@ -68,6 +68,7 @@ import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
 import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
 import { pendingTellsFrom, nextContactQueueFrom } from './src/schedule/next-contact.js';
+import { nodesInSpan, isComingUp, formatComingUp } from './src/schedule/schedule-span.js';
 import { matchInterestLabel, closestPulls, planOfferFor, planIntentionFrom, freeTimeProjectsFrom } from './src/pondering/interest-plans.js';
 import { consolidatePonderings, consolidateYearlyPonderings, restorePonderingConsolidation } from './src/pondering/pondering-consolidate.js';
 import { createHolisticBackup, extractBackup, layDownFileStores } from './src/backup/holistic-backup.js';
@@ -8262,13 +8263,22 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
   const oldestAtMs = openEvents.length ? Math.min(...openEvents.map(e => e.atMs)) : null;
   const spanText = oldestAtMs != null ? plainInterval(oldestAtMs, nowMs) : '';
 
-  const [{ static: identity }, lastAct, recentMemories, heldIntents] = await Promise.all([
+  // The next three days, ward-local (0.14.163, ward-signed): what's coming up,
+  // series included. A failed read leaves the section out (null), never a
+  // false "nothing on the schedule".
+  const wardNowMs = new Date(wardLocalNowISO(s?.wardTimeZone)).getTime();
+  const comingUpRead = nodesInSpan({
+    fromMs: wardNowMs, toMs: wardNowMs + 72 * 3600_000,
+    getWindow: getScheduleWindow, listRecurring, keep: isComingUp,
+  }).then(r => (r.ok ? formatComingUp(r.nodes, { nowMs: wardNowMs }) : null)).catch(() => null);
+  const [{ static: identity }, lastAct, recentMemories, heldIntents, comingUp] = await Promise.all([
     enrich('', { staticOnly: true }).catch(() => ({ static: '' })),
     getLastUserActivity().catch(() => null),
     getRecentMemoryLines({ days: 2, limit: 8, now: nowMs }).catch(() => ''),
     // What's waiting for the next time we talk (D2 step 3): context for this
     // look, so I don't set a duplicate of something already queued.
     listIntentions({ limit: 200 }).catch(() => ({ intentions: [] })),
+    comingUpRead,
   ]);
   const nextContactQueue = nextContactQueueFrom(heldIntents?.intentions);
   // Recent conversation: when there's an open outcome, read back to the OLDEST
@@ -8308,6 +8318,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     recentMemories,
     careFacts,
     nextContactQueue,
+    comingUp,
   }), s);
   // Role (ward decision): the Familiar's own reflection rides as SYSTEM, next to
   // identity — never a `user` turn, which framed it as being operated. A bare,
