@@ -258,11 +258,31 @@ def schedule_resolve_occurrence(id: str, occurrence_date: str, resolution: str) 
             occurrence being resolved.
         resolution: 'done' | 'cancelled' | 'carried_forward'.
 
-    Returns: {ok: True, updated: <bool>}. Raises if the node has no
-    recurrence rule (use schedule_resolve for one-time entries).
+    A one-time item has one occurrence, on its own date. The calendar sync
+    stores each occurrence of a Google series as its own one-time item, so
+    resolving one of those "for 2026-12-14" resolves the item itself when
+    that's its date: {ok: True, updated, one_time: True}. Any other date is
+    refused with code 'not_recurring' and says the item's date.
+
+    Returns: {ok: True, updated: <bool>}; updated is False when no node with
+    the given id exists.
     """
     try:
         with get_conn() as conn:
+            node = sched.get_node(conn, id=id)
+            if node is not None and not (node.get("payload") or {}).get("recurrence"):
+                own = str(node.get("when") or "")[:10]
+                asked = str(occurrence_date or "").strip()[:10]
+                if own and asked == own:
+                    updated = sched.resolve(conn, id=id, resolution=resolution)
+                    return {"ok": True, "updated": updated, "one_time": True}
+                label = node.get("label") or id
+                on = f" on {own}" if own else " with no date"
+                return _err(
+                    f"{label} is a one-time item{on}, not a repeating one, so it has no {asked or 'other'} occurrence. "
+                    "To resolve it, I leave out occurrence_date.",
+                    code="not_recurring",
+                )
             updated = sched.resolve_occurrence(
                 conn, id=id, occurrence_date=occurrence_date, resolution=resolution,
             )
@@ -486,15 +506,17 @@ def schedule_find(query: str, include_resolved: bool = False, limit: int = 20) -
             (answers "did I already handle X?").
         limit: max matches (default 20).
 
-    Returns: {ok: True, matches: [{id, type, label, when?, end?, resolution?}]}
-    — soonest-upcoming first, then undated, then past.
+    Returns: {ok: True, matches: [{id, type, label, when?, end?, resolution?}],
+    total} — soonest-upcoming first, then undated, then past. `total` is how
+    many matched before the limit, so a cut-short list says so.
     """
     try:
         with get_conn() as conn:
             matches = sched.find_nodes(
                 conn, query=query, include_resolved=include_resolved, limit=limit,
             )
-        return {"ok": True, "matches": matches}
+            total = sched.count_nodes(conn, query=query, include_resolved=include_resolved)
+        return {"ok": True, "matches": matches, "total": total}
     except ValueError as e:
         return _err(str(e))
 

@@ -4964,6 +4964,9 @@ export const TOOL_EXECUTORS = {
         const data = await resolveScheduleOccurrence({ id, occurrence_date, resolution });
         if (data?.ok === false) return `Failed to resolve: ${data.error ?? 'unknown error'}`;
         if (data?.updated === false) return `No schedule node with id ${id} — it may have been deleted or never existed.`;
+        // A one-time item (the calendar sync stores each occurrence of a Google
+        // series as its own) resolved on its own date: that's the whole item.
+        if (data?.one_time) return okResult(`Marked ${id} as ${resolution}. It's a one-time item on ${occurrence_date}, so that's all of it.`);
         return okResult(`Marked ${id}'s ${occurrence_date} occurrence as ${resolution}. The series continues.`);
       }
       // No occurrence_date → whole-node resolve. For a recurring node this is
@@ -5118,7 +5121,15 @@ export const TOOL_EXECUTORS = {
         // the result, so nobody has to go and check before acting on it.
         return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res} (id: ${m.id})`;
       });
-      return [`${matches.length} match(es) for "${q}":`, ...lines].join('\n');
+      // A list cut at the limit says so: soonest upcoming come first and past
+      // ones last, so a busy series can push still-open past items off the end.
+      // Only in my human's own room: Unruh's total counts the sensitive items a
+      // gated turn filters out above, so elsewhere it would hint they exist.
+      const total = Number(data.total);
+      const more = ctx?.wardPrivate === true && Number.isFinite(total) && total > matches.length
+        ? `\n(${total - matches.length} more match and aren't shown: past ones come last. A higher limit shows them, up to all ${total}.)`
+        : '';
+      return [`${matches.length} match(es) for "${q}":`, ...lines].join('\n') + more;
     } catch (err) { return `I couldn't search the schedule: ${err.message}`; }
   },
 

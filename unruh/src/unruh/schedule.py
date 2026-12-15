@@ -756,6 +756,21 @@ def find_nodes(
     return [_node_row_to_dict(r) for r in rows]
 
 
+def count_nodes(conn: sqlite3.Connection, *, query: str, include_resolved: bool = False) -> int:
+    """How many schedule nodes find_nodes would match without its limit, so a
+    caller can say when a list was cut short."""
+    q = (query or "").strip()
+    if not q:
+        return 0
+    row = conn.execute(
+        """SELECT COUNT(*) AS n FROM nodes
+            WHERE layer = 'schedule' AND label LIKE ? COLLATE NOCASE
+              AND (? OR resolution IS NULL)""",
+        (f"%{q}%", 1 if include_resolved else 0),
+    ).fetchone()
+    return int(row["n"] or 0)
+
+
 def get_node(conn: sqlite3.Connection, *, id: str) -> dict[str, Any] | None:
     """Return a single schedule-layer node as a wire dict, or None. Backs
     schedule_export, which needs the node's stored fields to build the
