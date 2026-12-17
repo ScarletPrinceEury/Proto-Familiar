@@ -205,6 +205,25 @@ A two-week read of `logs/noticing-events.jsonl` found about one in five noticing
 
 `tests/noticing-reliability.test.mjs` exercises the pure retry/hold transitions and the real loop with real timers end to end: a cool-down retry followed by a hold, a retry that gets through, an immediate hold on a usage limit, and the base tick correctly waiting for a booked retry time — plus the real tool loop against a local server returning a genuine weekly-limit body, falling back through the chain, and `enrich()` carrying the held note exactly once [@noticing-reliability-test].
 
+## The next three days (0.14.163)
+
+The quiet-moment brief carries "Coming up in the next three days": one code-built line per
+open dated item (event, task, reminder, hold; repeating items expanded) with day, time, label
+and id, from `nodesInSpan` + `formatComingUp` in `src/schedule/schedule-span.js`. Before it, the
+only temporal line in the brief looked backward, and answering "is there anything on Friday?"
+took a run of `schedule_find` guesses. An empty span says so; a failed read leaves the section
+out rather than claiming an empty schedule. Ward-signed, like every change to this prompt.
+
+## The open-intentions cap is a signal, not a limit to raise (0.14.161–0.14.163)
+
+The open one-shot cap (`intentionOpenOneShots`) stays at 30 by ward decision, even with a
+Familiar holding twice that: hitting it is read as a sign the Familiar isn't getting through
+what it set, so the way down is doing or closing intentions, not a bigger cap. Both caps now
+have controls in the Temporal editor (Routine tab). The refusal at the cap no longer offers
+the oldest intentions as cuts, because the oldest are often the ones deliberately waiting on
+the ward; it points at duplicates and covered ones, and `intention_list` with `detail` shows
+each one's why so they can be told apart.
+
 ## Related
 
 - [Tool surfacing](tool-surfacing) — the live-turn module-surfacing and `request_tools` growth mechanism `composeNoticingTools` now reuses, and the module/trigger map it reads.

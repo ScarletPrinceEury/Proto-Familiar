@@ -29,6 +29,14 @@ sources:
   - id: round-calls-js
     type: file
     path: src/util/round-calls.js
+  - id: tools-at-depth-js
+    type: file
+    path: src/tools/tools-at-depth.js
+    note: "fixed tool list, depth-list block, use_tool, request_tools-joins-the-list growth"
+  - id: effective-call-js
+    type: file
+    path: src/util/effective-call.js
+    note: "effectiveName/effectiveCall, which name a use_tool call is logged under"
 ---
 
 # Tool Surfacing and Provider-Safe Ceiling
@@ -99,6 +107,83 @@ Discord turns previously always surfaced the full registry (never surfaced), cre
 2. For each turn, `composeActiveTools` (web) or `composeDiscordTools` (Discord) applies surfacing logic and receives a narrowed `modules` Set if the full list would exceed the ceiling.
 3. Each call site that builds tool lists (chat proxy, autonomous loops, Discord gateway) calls `enforceToolCeiling` as a final guard.
 4. The result is a provider-safe tool list that never breaks z.ai, GLM, or other provider-limited backends.
+
+## Tools at depth: a fixed list, the rest called through `use_tool` (0.14.147)
+
+Everything above this section still decides *which* modules are in scope for a turn. 0.14.147
+("tools at depth," cache-stable prompts pass 2) changed *where* the surfaced-but-not-core tools
+ride in the request, because the surfacing/ceiling scheme above has a cost a prefix cache cannot
+absorb: the provider's `tools` array sits first in the request, and surfacing sent a different
+array on nearly every turn, so nothing after it was ever a cache hit [@tools-at-depth-js]. See
+[Prompt-cache-aware context ordering](../decisions/prompt-cache-aware-context-ordering)'s
+"generalized rule" section for the broader five-part request layout this closes pass 2 of.
+
+`planTurnTools` (`src/tools/tools-at-depth.js`) splits a turn's full tool composition into two
+groups instead of sending one list [@tools-at-depth-js]:
+
+- **The fixed list** — unchanged for the whole session: CORE, the `web` and `weather` modules
+  (gated by their own settings, not by turn content), a short list of settings-gated single tools
+  (`FIXED_NAMES`, currently just `view_image`), the surface's own tools (Discord voice tools,
+  noticing's knock), the ward's custom tools, and one dispatcher tool, `use_tool`.
+- **The depth list** — whatever surfacing selected for this turn, plus any fixed-list overflow
+  past the provider-safe ceiling (a custom tool is the one thing that can overflow out of the
+  fixed list, never CORE). It rides as plain JSON lines in the per-turn section of the prompt
+  (`formatDepthTools`, under the heading `[My other tools this turn: I call them with
+  use_tool]`), not as a second `tools` array entry [@tools-at-depth-js].
+
+The Familiar calls a depth-list tool with `use_tool({name, arguments})` instead of calling it
+directly. `runUseTool` checks the name against everything the turn is actually allowed to use
+(the full composition, not just the depth list), checks required arguments, and hands the real
+tool to the surface's own executor — so every name-based gate downstream (noticing's knock, the
+villager write audit) still sees the real tool name, never `use_tool` itself
+[@tools-at-depth-js]. `effectiveName`/`effectiveCall` (`src/util/effective-call.js`) is the shared
+helper every bookkeeping site reads instead of the raw call, so app records, the last-turn line,
+the turn log, the per-reply call signature, sticky surfacing, the bridge's tool list, and the
+pantry scan all see the inner tool rather than the dispatcher [@effective-call-js]. A live format
+test (2026-12-05) found that an alternative — naming depth tools as native call wording instead
+of plain JSON — made providers bend the model's attempted call onto whatever single tool *was*
+declared; `use_tool` plus a plain JSON listing worked on every model tried [@tools-at-depth-js].
+This mode is the default; Settings → "Keep the tool list the same every turn" (`toolsAtDepth`) or
+`PROTO_FAMILIAR_TOOLS_AT_DEPTH_DISABLED=1` turns it off and falls back to the direct
+surfacing-and-ceiling behavior described above.
+
+### Provider name-bending: a call to an unlisted tool lands on a listed one
+
+Tools at depth's first version (0.14.147) had `request_tools` hand back schemas for the pulled-in
+modules without adding them to the actual `tools` list, on the theory that the list should stay
+fixed all the way through a turn for the cache's sake. This missed a sharper constraint some
+providers enforce: a provider that constrains decoding to the names in its own request's `tools`
+array does not reject a call to a name outside that array — it silently rewrites ("bends") the
+call onto whichever listed name is closest, and returns that as if the model had asked for it
+[@tools-at-depth-js].
+
+Two incidents (2026-12-11, GLM) showed the same mechanism with very different stakes. A quiet-moment
+turn called `request_tools`, got schemas back, then tried to call `list_care_facts` by its own
+name — not in the fixed list — and the provider bent every one of five attempts onto
+`list_tomes` instead [@tools-at-depth-js]. Both tools only read, so the result was five wasted
+calls, not five wrong ones. The harmful case is the Google Calendar one the fixed-list placement
+rule above exists to prevent: `schedule_push_to_google` sat in the fixed list while
+`schedule_edit` sat one step away in the depth list, and three calls meant for `schedule_edit`
+were bent onto `schedule_push_to_google`, writing three entries into the ward's real calendar in
+one day. See [A tool that reaches outside the app never rides the fixed tool list](../decisions/external-effect-tools-never-fixed)
+for that incident's fix and the placement rule it produced.
+
+The general fix (0.14.152): what `request_tools` pulls in now joins the actual `tools` list for
+the rest of that turn — `toolsWithRequested(plan, requested, settings)` adds the requested
+module's tools after the fixed list, as far as the provider-safe ceiling leaves room; anything
+past the ceiling still comes back as a depth-list schema for `use_tool` [@tools-at-depth-js]. Only
+the rounds *after* a `request_tools` call miss the cache — a turn's first round, and every
+following turn, still start from the untouched fixed list. The pulled-in tools stay in scope
+(sticky, via `_requestedModules`) for the next few turns' depth lists, same as before this fix.
+Web (both tool loops), Discord, and noticing all route through `toolsWithRequested`
+[@tools-at-depth-js].
+
+Reading a turn back after the fact needed its own fix to match: a call bent onto a listed tool
+looks, from a result alone, exactly like a deliberate call to that tool. `describeRound`
+(`src/diagnostics/turn-log.js`) now records `viaUseTool` — which of a round's calls actually went
+through the `use_tool` dispatcher, as opposed to a fixed-list tool called directly — so a bent
+call shows up in the turn log and the noticing log (which now keeps its own tool rounds) instead
+of only being inferable after the fact [@tools-at-depth-js] [@effective-call-js].
 
 ## Settings and safety
 
@@ -193,4 +278,5 @@ inherits the same cap by construction rather than needing its own bound added by
 - [Providers and Connection Readiness](providers) — handles which connection/model is used; surfacing/ceiling is orthogonal (both are necessary for provider compatibility).
 - [Engineering conventions](../reference/engineering-conventions) — the exact-values and graceful-degradation rules that tool composition follows, plus the companion `ROUND_CAP_NOTE`/`lastTurnRecord`/`findTextToolCalls` plain-fact self-report mechanisms.
 - [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits) — the decision behind the tool roster's missing-tool line.
+- [A tool that reaches outside the app never rides the fixed tool list](../decisions/external-effect-tools-never-fixed) — the decision this page's provider-name-bending section produced: settings-gated stability is not the test for the fixed list, reversibility from inside the app is.
 - request_tools — the toolbox-lid mechanism (a CORE tool always advertised) that provides recovery when surfacing trims a needed module, letting the Familiar request any module for the next round.

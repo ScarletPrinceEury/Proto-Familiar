@@ -59,6 +59,21 @@ Why this matters: giving the model real roles lets it natively read which lines 
 
 Dating is unaffected: a memory's day comes from the job's calendar day (via `segmentByDay` and `date_key`), never from parsing the transcript itself. [@memorization-js]
 
+**A day a *fact* names, inside the slice, is a different problem from the slice's own day
+(0.14.159).** `segmentByDay`/`date_key` above fix which calendar day a job's extracted memories
+are filed under; they say nothing about a day name that appears inside an extracted fact's own
+text — "on Tuesday I did X" — when the transcript handed to the model carried no dates or times
+at all. Before this fix that day name was the model's guess, and a late-night slice's early
+lines could be filed under the wrong day entirely. `buildExtractionMessages` now inserts a
+`system` line, `[Day: Tuesday, 5 March 2030]` (`dayMarkerText`), before the first message of
+each calendar day in the transcript, computed on the ward's own clock (`wardTimeZone`, falling
+back to the server's clock only when the zone is unknown) [@memorization-js]. Both extraction
+prompts were updated to say explicitly that a day name belongs in a fact only when one of these
+markers names it, and that the model must never work a weekday out itself. This is the same rule
+[Exact values are code's job](../decisions/exact-values-in-code) states generally — code computes
+and stamps the value, the model only repeats what it is shown — applied to a value that sits
+*inside* the conversation the model reads, not just at its boundary.
+
 A slice where only the Familiar spoke — a proactive reach-out, or a room turn the ward never
 answered — assembles as `[system, assistant…, system]` with no `user` role at all, and some
 providers reject that shape outright (z.ai returns error code 1214 for zero user turns).

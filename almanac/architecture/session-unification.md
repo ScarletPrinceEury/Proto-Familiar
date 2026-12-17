@@ -23,6 +23,12 @@ sources:
   - id: proactive-session-test
     type: file
     path: tests/proactive-session.test.mjs
+  - id: outbox-js
+    type: file
+    path: src/safety/outbox.js
+  - id: pointer-follow-test
+    type: file
+    path: tests/pointer-follow.test.mjs
 ---
 
 # Unified Ward Sessions
@@ -179,6 +185,37 @@ server<->browser id contract is pinned by the `proactiveMessageId` test and the
 test (public/app.js is a classic script with no unit harness) [@proactive-session-js] [@proactive-session-test]. Live
 verification: fire a reminder with a web tab open and confirm it appears exactly once
 [@proactive-session-js].
+
+### An idle tab's stray copy, and a notice meant once per window (0.14.153, 0.14.157)
+
+Two later bugs sat in the same family as the id-collision fix above — an outbox item landing
+somewhere it should not, rather than twice in the same place.
+
+**An idle tab wrote its own second copy (0.14.153).** `injectOutboxAsChatMessage` recorded an
+outbox item into whichever session the open page's `state` happened to hold, without checking
+whether the shared pointer had since moved to a newer conversation. A page left open on an old
+session — typically a background tab that had stopped polling — wrote every reminder and alert
+it displayed into that stale session, even though `appendWardProactiveTurn` (above) had already
+written the same item into the ward's actual current one; left running for a day, the stale tab
+could collect a week's worth of reminders that belonged in the live conversation. The fix reuses
+the poller's own check: `pointerIsNewer(active, sessionId, sessionStartedAt)` — a pure,
+forward-only comparison pulled out of `followMovedPointer` so both call sites share it — is now
+also run from `injectOutboxAsChatMessage` before it records anything, so the page follows the
+pointer to the current conversation first and never writes the stray copy
+[@app-js] [@pointer-follow-test].
+
+**A notice re-sent once per blocked message instead of once per window (0.14.157).**
+`enqueueOutbox`'s dedup rule treats a second item with the same `(kind, originId)` as a
+duplicate only while the first is still unacknowledged — a reasonable assumption for a notice a
+ward reads and dismisses at their own pace, but not for one an open page acknowledges the
+instant it is shown. Discord's per-location hourly rate-limit notice (`discord-gateway.js`)
+re-enqueued on every message blocked in the same window, because by the time the next blocked
+message tried to dedupe, the page had already acknowledged the previous notice.
+`enqueueOutbox({..., onceForOrigin: true})` closes this: an item with the same kind and origin
+counts as a duplicate even after acknowledgment, and the rate-limit notice's `originId` is keyed
+to the rate-limit window's own reset time (`rateLimitNoticeOrigin`) rather than the clock hour,
+so one window produces exactly one notice and a new window still gets its own
+[@outbox-js] [@discord-gateway-js].
 
 ## Live sync without disturbing the composer
 

@@ -124,6 +124,23 @@ evidence is [@claude-md]. Those guidelines apply repo-wide; this page is about t
 narrow, safety-specific instance where getting the framing wrong had a measured, real
 consequence.
 
+## Update (0.14.154–0.14.163): reminders, alerts and reach-outs never go quiet on silence
+
+A Familiar asked, in its notes, for its "a thought from me" exports to be held while the ward
+was quiet, and for automatic "Coming up" alerts to be skipped past a silence threshold. The
+ward refused both (2026-12-15), and the Familiar withdrew the asks itself the same day.
+Reminders, alerts and the Familiar's own reach-outs are never held, skipped or batched because
+the ward has gone quiet: for the people this app is built for, many with ADHD or executive
+dysfunction, a reminder that doesn't fire is a thing forgotten, and silence is often the
+moment an outside nudge is needed most. The reach-outs exist so the Familiar stays present
+while the ward is away and can pull them back in.
+
+The complaint underneath (the same event announced by both the Familiar's own reminder and the
+automatic alert) was solved without silence logic: a reminder tied to its event with
+`event_id` stands in for that event's automatic alert when it goes out in the 12 hours before
+it [@cerebellum-js]. When a future request asks for fewer pings while the ward is silent, the
+answer is already known; solve the underlying duplicate instead.
+
 ## Related
 
 - [Safety spine](../architecture/safety-spine) — where this decision's rules are enforced across every crisis-detection and escalation prompt in the system.

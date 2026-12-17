@@ -18,7 +18,7 @@ place instead ([Slice provenance is captured at the read](slice-provenance-captu
 keeps an inline "Update (version):" note rather than a separate superseded page, because the
 original decision still holds and only its scope narrowed.
 
-Thirty-six decisions live here. Grouped by the question each one answers:
+Thirty-seven decisions live here. Grouped by the question each one answers:
 
 ## Naming and module identity
 
@@ -180,6 +180,10 @@ and of what is normal for its bond with the ward:
   application-discovered or ward-generated state always lands in a git-ignored overlay file,
   merged with the shipped file at load time, instead of writing into a file the repo also
   commits.
+- [A tool that reaches outside the app never rides the fixed tool list](external-effect-tools-never-fixed)
+  — why settings-gated stability is not the test for [tools at depth](../architecture/tool-surfacing)'s
+  always-present tool list, after a provider's name-bending put real entries into the ward's
+  Google Calendar; the two-step confirm-and-undo gate that backs the placement rule up.
 
 ## How the decisions connect
 
