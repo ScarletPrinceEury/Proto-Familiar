@@ -17,6 +17,18 @@ sources:
   - id: message-sanitize
     type: file
     path: message-sanitize.mjs
+  - id: boot-server-js
+    type: file
+    path: tests/helpers/boot-server.mjs
+  - id: fake-discord-js
+    type: file
+    path: tests/helpers/fake-discord.mjs
+  - id: api-chat-route-test
+    type: file
+    path: tests/api-chat-route.test.mjs
+  - id: discord-route-test
+    type: file
+    path: tests/discord-route.test.mjs
 ---
 
 # Turn record: a turn is written as it happens, on every surface
@@ -52,6 +64,15 @@ the ward at all — the actual answer was in the transcript but never left the s
 turn's final reply: it runs the same room-gate and text-cleanup pass, posts to the channel, and
 feeds the same `noteSentText` bookkeeping, so an intermediate round's text is no longer silently
 dropped just because a later round in the same turn produced none [@discord-gateway-js].
+
+**A third surface had the same gap (0.14.150).** [Claude Code bridge](claude-code-bridge)'s
+`send()` built its reply from `extractTurnReply(data?.choices?.[0])` alone — the *final* round's
+text only — so anything the Familiar wrote alongside an earlier round's tool calls ("let me look
+in my tomes first…") reached the session log but never reached the Claude Code session reading
+the bridge's reply. This was found by the route-level test harness below, not by inspection; the
+fix joins each round's words (from `data._toolRounds`) with the final reply before returning,
+the same "every round's own words are part of the reply" rule 0.14.144 already applied to the
+Discord channel.
 
 ## The envelope and the three things `openTurn` can decide
 
@@ -146,12 +167,28 @@ incident:
 
 ## Gotchas when working on this code
 
-**There is no in-process test harness for `/api/chat` itself**, because `server.js` listens on
-import — a test file cannot drive the route directly. `openTurn`'s logic lives in
-`turn-record.js` specifically so its decisions (refuse-running, refuse-already-ran, prior-turn
-handoff) are testable against real session-log files without needing a live HTTP server; the
-stream loop's own ordering (the point above about recording before the disconnect check) was
-verified instead by booting the branch's real server on a spare port against a fake provider.
+**There was no in-process test harness for `/api/chat` itself for a long time**, because
+`server.js` listens on import — a test file could not drive the route directly. `openTurn`'s
+logic lives in `turn-record.js` specifically so its decisions (refuse-running, refuse-already-ran,
+prior-turn handoff) are testable against real session-log files without needing a live HTTP
+server; the stream loop's own ordering (the point above about recording before the disconnect
+check) was instead verified by booting the branch's real server on a spare port against a fake
+provider, one-off, each time it mattered.
+
+**0.14.150 built that harness as a committed, reusable fixture.** `tests/helpers/boot-server.mjs`
+boots the real `server.js` in an isolated temporary copy of the repo — its own settings, logs,
+and tomes, `node_modules` linked in rather than copied, every autonomous loop and both MCP
+specialists disabled — against a stub model, and `tests/helpers/fake-discord.mjs` fakes
+Discord's REST and gateway traffic (HELLO, READY, MESSAGE_CREATE) behind
+`PROTO_FAMILIAR_DISCORD_API_BASE`, which only honors a loopback `http` URL so a real bot token
+can never be sent anywhere else [@boot-server-js] [@fake-discord-js]. `tests/api-chat-route.test.mjs`
+and `tests/discord-route.test.mjs` are the first route-level tests built on it: a fixed tool list
+across turns and `use_tool` on both paths, `POST /api/session/new`, rollover on both paths, a
+ward DM tool turn posting each round's own words into the channel (watched failing with that
+posting removed — see "What each surface was missing before this" above), `!new`, and rollover
+answered in the fresh conversation [@api-chat-route-test] [@discord-route-test]. The same gotcha
+about booting inside a worktree touching tracked files (below) applies to this harness too,
+since it is the real server.
 
 **Booting `server.js` inside a git worktree touches tracked files.** Starting the server runs the
 tome migrations against the tracked condition tomes and seeds manual/call-state files that are
@@ -164,6 +201,15 @@ tools-ran for the retry-blocking purposes above. This was a deliberate scope cut
 oversight: across roughly a thousand logged turns at the time of the fix, no such drop was
 observed, so the narrower, already-shipped behavior was judged sufficient rather than adding
 complexity for an unobserved case.
+
+## Relays are recorded where they land (0.14.160)
+
+`relay_message` (and a warm reach-out to a villager) sends through `relayToDiscord` with
+`record`: after a successful send, the line is added to the recipient's own conversation as
+the Familiar's message (`relayed: true`, queued behind any turn in that room, never fatal) and
+to `logs/relays.jsonl`. Before, a relay left nothing the Familiar could read back, and its next
+turn in that person's DM didn't know what it had sent. Pushes to the ward's own DM are not
+recorded again; they are already in the ward's conversation.
 
 ## Related
 

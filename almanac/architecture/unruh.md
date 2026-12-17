@@ -101,6 +101,15 @@ sources:
   - id: promise-catch-test
     type: file
     path: tests/promise-catch.test.mjs
+  - id: recurring-reminders-js
+    type: file
+    path: src/schedule/recurring-reminders.js
+  - id: event-alerts-js
+    type: file
+    path: src/schedule/event-alerts.js
+  - id: schedule-availability-js
+    type: file
+    path: src/schedule/schedule-availability.js
 ---
 
 # Unruh
@@ -437,6 +446,62 @@ the Familiar may act: the judgment already happened, at write time, and firing i
 follow-through [@fable-review-conversation]. This is a design lens on already-shipped behavior,
 not a code change.
 
+### A repeating reminder used to keep its promise only once (0.14.146)
+
+A repeating reminder fired on its first due date and then behaved as resolved: Unruh's due
+query returned a series the same way it returned a one-time reminder, and the scheduler marked
+the whole node `series:true` as fired the moment any occurrence did, so a promise meant to
+repeat weekly or daily stopped keeping itself after its very first keeping
+[@recurring-reminders-js]. `src/schedule/recurring-reminders.js` makes each date fire on its own
+occurrence instead: `reminders_due` leaves repeating reminders out of its result entirely, and
+Node expands them itself through the shared recurrence expander, picking only a series' most
+recently arrived date (one catch-up message after downtime, never a pile of missed ones), never
+a date from before the reminder was created except its own first date, and never one that
+already carries a resolution [@recurring-reminders-js]. Only that one date is marked fired
+(`resolve_occurrence`), with an outbox origin id of the shape `<reminder-id>:<date>` so the outbox
+dedup logic treats each occurrence as its own delivery, and the series node itself stays open
+until its `until` date or count ends it [@recurring-reminders-js]. A genuinely one-time reminder
+is still resolved with `series:false`, unchanged. A bare `until` date, written by the tools as a
+plain `"2026-12-09"` string, had been read as UTC midnight — cutting off that last day's later
+occurrences on any ward west of UTC; `untilMsOf` now reads it as covering the whole day on the
+ward's own clock [@recurring-reminders-js]. Series this bug had already ended stay ended rather
+than being revived, because reviving one could double a one-off the ward had since set in its
+place.
+
+### A reminder tied to an event stands in for that event's own alert (0.14.154)
+
+See [Temporal assurance](../concepts/temporal-assurance) for `event-alerts.js`'s unprompted
+lead-time "coming up" ping. Before 0.14.154 there was no way to say which event a particular
+reminder was *for*, so writing a reminder for an event (say, the evening before) and letting the
+automatic alert fire on its own lead time (say, the next morning) produced two separate messages
+about the same thing, with no way for either mechanism to know about the other. `event_id`, an
+optional argument on `schedule_add_reminder` and `schedule_edit`, ties a reminder to a specific
+event (checked to actually name one; an empty string on edit unties it, and an edit merges into
+the stored payload rather than replacing it) [@event-alerts-js]. A tied reminder that falls in
+the 12 hours before an occurrence's start — whether it has already fired or is still to come —
+stands in for that occurrence's automatic alert: the occurrence's alert flag is deliberately left
+unset, so cancelling or untying the reminder brings the automatic alert back rather than leaving
+the occurrence permanently silent [@event-alerts-js]. Repeating reminders and repeating events
+are matched per date, and a cancelled date on either side does not count as a stand-in. The
+stand-in check reads the window itself rather than reusing the alert pass's own read, so the
+existing alert window and its size limit are unaffected, and a failed read is treated as
+covering nothing rather than suppressing alerts it could not actually check [@event-alerts-js].
+
+### Schedule availability used to read less than a day of a week it reported on (0.14.158)
+
+`schedule_availability` (the Familiar's own free/busy check) and the villager scheduling block
+both read Unruh's *default* schedule window — the 24 hours around now — regardless of how wide a
+span they were asked to summarize, and never expanded a repeating event or hold into its
+occurrences [@schedule-availability-js]. A week's view effectively saw about half a day: a day
+with an event further out than that window read as entirely open, and a day an all-day item
+reached into from outside the window read as entirely full. `availabilityNodes`
+(`schedule-availability.js`) now reads from the start of the requested span to the end of its
+last day, plus every occurrence of a repeating event or hold that falls inside it (a cancelled
+date does not count, and a recurring anchor is not double-counted against its own first
+occurrence) [@schedule-availability-js]. This is the same class of silently-too-narrow default
+[Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off)
+was written to catch, caught here after the fact rather than before.
+
 ## The consequence-graph milestone (0.8.107–0.8.108): causal-chain fix
 
 Events can be related by consequence edges — "I predicted this would cause that," "I'm anxious
@@ -671,3 +736,7 @@ assembled — `server.js`'s `/api/chat` (covering web and voice) and
   `selfLine`'s web-and-Discord wiring follows from the start.
 - [Unified ward sessions](session-unification) — why `modelSignal` keys its stored state on the
   bare session id rather than per surface.
+- [Temporal assurance](../concepts/temporal-assurance) — `event-alerts.js`'s unprompted
+  lead-time "coming up" ping, which a tied reminder can now stand in for.
+- [Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off)
+  — the standing rule the schedule-availability default-window gap above is a late instance of.

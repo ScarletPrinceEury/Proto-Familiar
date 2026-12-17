@@ -145,6 +145,14 @@ during the Stage 1 reorganization — see
 [Domain folder layout](../decisions/domain-folder-layout) for which files stayed and which
 moved.
 
+## The repo is public: no personal details in commits or tests
+
+Commit messages, PR bodies, tests and fixtures carry no personal details about the ward or the
+Familiar's life: no names, real dates and times of events, session content or health details.
+Tests use neutral labels ("Pottery class", "Team standup") and far-future dates. An incident is
+described by its mechanism, not by what happened to whom; the session logs, which stay local,
+hold the specifics.
+
 ## Versioning
 
 `package.json`'s `version` field is the single source of truth. The server reads it once at
@@ -558,6 +566,29 @@ confabulation, not an honest gap), and the log line [@claude-md]. The round-cap 
 round (0.9.7, tuned per-surface in 0.9.8) is the reference implementation: on tool-round budget
 exhaustion, force one closing text round with tools stripped, plus a first-person note that the
 pending calls did not run [@claude-md].
+
+Two later instances extend RULE B from a *count* budget (rounds, calls) to a *time* budget, and
+to a cap on *how much of a list* a caller sees. **A whole turn's wall-clock time is a budget too
+(0.14.156).** `runToolCallLoop` accepts an optional `deadlineAt`; before starting a new round it
+checks that the time left covers both that round and one closing round, each sized to the
+slowest round seen so far with a 1.15x margin [@cerebellum-js]. When it does not, the loop closes
+immediately with tools stripped and `TIME_CAP_NOTE` — deliberately a different note from
+`ROUND_CAP_NOTE`, because here the calls made so far did run and only time is short, where the
+round-cap case can still have calls genuinely pending [@cerebellum-js]. This closed a real gap:
+on slow-responding providers a Discord turn kept opening new rounds right up to its deadline,
+which then aborted the whole turn and delivered nothing but a generic timeout line, discarding
+whatever the already-run searches had found. Wired for Discord's one shared loop (ward, villager,
+and ambient turns); explicitly not wired for web chat (no whole-turn deadline exists to check
+against), voice (bounded by the caller's own abort instead), or noticing (its own timeout/retry
+handling already decides what happens next, see [Noticing](../architecture/noticing)).
+
+**A capped listing says it was capped (0.14.160).** `list_files` used to stop at 500 entries in
+on-disk order, before sorting, with no indication that anything had been cut — so `logs/`, where
+the newest files are not necessarily first on disk, could silently never show a file a ward
+actually wanted [@cerebellum-js]. Every entry is now read, then sorted and paged (500 per page),
+and the result states the page count [@cerebellum-js], following the same "a limit must say it
+exists" half of RULE B that the round-cap and time-cap notes above apply to tool calls rather
+than listings.
 
 **RULE C — a capability lands in the shared turn path, or the spec carries a surface matrix.**
 Turn-machinery features must live in code every surface shares; where per-surface wiring is

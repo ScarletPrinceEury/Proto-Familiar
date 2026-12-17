@@ -139,6 +139,15 @@ computed from when the promise was said rather than when it was later caught [@p
 mechanism and the two time-model traps (late relative to the catch, and a bare relative word
 like "tonight" stored without a day) this closes.
 
+A further instance (0.14.159) applies the rule to a value that sits inside the conversation the
+model reads, not at a boundary around it: `src/memory/memorization.js`'s `buildExtractionMessages`
+stamps a `[Day: Tuesday, 5 March 2030]` system line before the first message of each calendar day
+in a memory-extraction transcript, computed on the ward's own clock, because a transcript handed
+to the model with no dates or times at all left any day name in an extracted fact as the model's
+own guess — see [Session Memory Extraction](../architecture/session-memory-extraction)'s "A day a
+fact names, inside the slice, is a different problem from the slice's own day" for the mechanism
+and why it is distinct from which calendar day a whole extraction job files its memories under.
+
 `providers.js`'s `normalizeBaseUrl` (0.11.91-alpha) is a narrower, non-model-facing application
 of the same rule to a value the *ward* types by hand rather than the model: a connection's
 base URL (a bare host, a versioned base, or a full endpoint) is canonicalised into a full

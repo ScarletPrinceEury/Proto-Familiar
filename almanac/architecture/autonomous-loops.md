@@ -32,6 +32,10 @@ sources:
   - id: turn-log-js
     type: file
     path: src/diagnostics/turn-log.js
+  - id: gcal-pushes-js
+    type: file
+    path: src/gcal/gcal-pushes.js
+    note: "the two-step push gate and undo record for native Google Calendar write-back"
 ---
 
 # Autonomous Loops
@@ -130,6 +134,22 @@ its entries into Phylactery. Google Calendar sync is opt-in for a related but di
 the one loop that can eventually reach an external service the ward's real calendar depends
 on, and its write-back path (`schedule_push_to_google`) is gated behind its own separate
 opt-in on top of the loop being enabled at all [@architecture-doc].
+
+**Write-back is a confirm-then-act gate, not a single call (0.14.162).** The first call to
+`schedule_push_to_google` adds nothing: `pushGate` returns what would be added plus a short,
+one-time code tied to that specific schedule item and good for 30 minutes; only a second call
+carrying that code performs the native add [@gcal-pushes-js]. Every entry added this way is
+tagged in the Google event itself (`extendedProperties.private.protoFamiliar`) and logged in
+`tomes/.gcal-pushes.json`, and a new `schedule_remove_from_google` reads that record to delete
+only entries the Familiar added — anything already on the ward's calendar, or added through a
+CLI import before the record existed, is left untouched, because the record is the only source
+of truth for "did I put this there" [@gcal-pushes-js]. This shipped after the tool itself had
+briefly sat in the fixed, always-present part of a turn's tool list and a provider's own
+name-bending turned three calls meant for the ordinary `schedule_edit` tool into three real
+calendar writes in one day; see [A tool that reaches outside the app never rides the fixed tool
+list](../decisions/external-effect-tools-never-fixed) for that incident and the placement rule it
+produced, and [Tool surfacing and provider-safe ceiling](tool-surfacing) for the name-bending
+mechanism itself.
 
 ## Loops that defer to crisis handling
 

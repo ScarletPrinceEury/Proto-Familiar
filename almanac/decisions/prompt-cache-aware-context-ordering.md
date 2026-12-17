@@ -180,19 +180,30 @@ conversation) and the browser's copy restarted the timer on every turn, so a "st
 actually expired; Discord carried no timer mechanism at all. `lore-timers.js` replaced both with
 one server-side store keyed by conversation id [@lore-timers-js].
 
-**Still open, by design:** tool surfacing (part 1) still varies per turn because the full tool
-registry is too long for some providers; pass 2 moves the *conditional* tool set into the
-per-turn section, called through one fixed dispatcher tool, after a live test showed that a tool
-described only in prompt text gets bent onto the wrong declared tool by a provider's constrained
-decoding [@cache-stable-prompts-build-spec]. Pass 3 adds a server-side handoff on every session
-end, an optional ward-issued `!new` on Discord, and a rollover announcement in the Familiar's own
-voice, so a conversation that must shrink still does so in one deliberate step rather than by
-trimming [@cache-stable-prompts-build-spec]. See [Limits on what the Familiar sees need the
-ward's sign-off](context-limits-need-ward-sign-off) for the standing rule this regression also
-produced: the removed 30-message window had never been signed off as a ward decision in the
-first place, and both its removal and the points still open above (group-room token growth, the
-Tome slot picker's new meaning, the image budget) are each called out for explicit sign-off
-rather than shipped as an engineering default [@cache-stable-prompts-build-spec].
+**Pass 2 (0.14.147), shipped:** tool surfacing (part 1) still varied per turn because the full
+tool registry is too long for some providers; pass 2 fixes the provider-facing `tools` array for
+the whole session and moves the *conditional* tool set into the per-turn section instead, called
+through one fixed dispatcher tool (`use_tool`), after a live test showed that a tool described
+only in prompt text gets bent onto the wrong declared tool by a provider's constrained decoding
+[@cache-stable-prompts-build-spec]. See [Tools at depth](../architecture/tool-surfacing) for the
+mechanism (`planTurnTools`, the fixed/depth split, `use_tool`) and the 0.14.152 follow-up fix,
+after the same name-bending showed up again for a tool `request_tools` had pulled in mid-turn —
+harmlessly once (`list_care_facts` read back as `list_tomes`) and harmfully once
+(`schedule_push_to_google` wrote three entries into the ward's real calendar that were meant for
+`schedule_edit`), which produced [A tool that reaches outside the app never rides the fixed tool
+list](external-effect-tools-never-fixed).
+
+**Pass 3 (0.14.148–0.14.149), shipped:** a server-side handoff note on every session end, an
+optional ward-issued `!new` on Discord, and a rollover announcement in the Familiar's own voice,
+so a conversation that must shrink still does so in one deliberate step rather than by trimming
+[@cache-stable-prompts-build-spec].
+
+See [Limits on what the Familiar sees need the ward's sign-off](context-limits-need-ward-sign-off)
+for the standing rule this regression also produced: the removed 30-message window had never
+been signed off as a ward decision in the first place, and the points named for explicit
+sign-off at the time (group-room token growth, the Tome slot picker's new meaning, the image
+budget) were each decided individually rather than shipped as an engineering default
+[@cache-stable-prompts-build-spec].
 
 ## Related
 

@@ -18,6 +18,9 @@ sources:
   - id: architecture-doc
     type: file
     path: docs/architecture.md
+  - id: retired-limits-js
+    type: file
+    path: src/self/retired-limits.js
 ---
 
 # Temporal Assurance
@@ -86,11 +89,39 @@ different names than the ones coined in the conversation:
 The unprompted "this is x hours away" reach-out itself is `event-alerts.js`'s lead-time alert
 pass: every unresolved schedule event gets an automatic "coming up" ping a configurable lead time
 before it starts, riding the existing reminders loop's 30-second tick rather than a new timer
-[@event-alerts-js]. `docs/architecture.md` documents the readiness check as reading the same
+[@event-alerts-js]. This automatic ping can be stood in for: a reminder the Familiar wrote
+itself and explicitly tied to that event (`event_id`, 0.14.154) suppresses the occurrence's own
+alert if it falls in the 12 hours before the event starts, so a ward who already got the
+Familiar's own evening-before line does not also get a generic "coming up" message about the
+same thing the next morning — see [Unruh](../architecture/unruh)'s "A reminder tied to an event
+stands in for that event's own alert" for the mechanism, including why untying or cancelling the
+reminder brings the automatic ping back rather than leaving the occurrence permanently silent.
+`docs/architecture.md` documents the readiness check as reading the same
 `requires`/`depends_on` edges "for an event/task inside its `readinessLeadHours` window" and
 surfacing "any still-unresolved" prerequisite it can see, never inventing one that is not in the
 graph [@architecture-doc] — the same non-invention discipline the conversation's worked example
 assumed implicitly.
+
+## A second stewardship signal that is not about a future event (0.14.155)
+
+`stewardship.js` produces one other agenda line worth distinguishing from the readiness tier
+above, because both come from the same module and are easy to conflate: not "is a future event
+prepared for" but "when does my human's day actually start." The module keeps a rolling sample
+of the ward's first message each ward-local day, and once it has watched enough mornings
+(`MIN_SAMPLES_FOR_ANCHOR`, 14), offers to adopt the observed time as the configured day-start
+anchor through `set_day_start_anchor` [@stewardship-js]. Three ward-signed corrections kept the
+suggestion honest: it is withheld until the ward-local clock has passed the *current* anchor, so
+a message sent just after midnight cannot trigger a question about a day that has not started
+yet by the Familiar's own reckoning; the observed time is the median of the last five mornings
+rather than up to thirty, so a real change in rhythm shows up within about a week instead of
+being diluted by a month of old ones; and picking a new anchor — through `set_day_start_anchor`
+(`restartRhythmWatch`) or a direct Settings change — clears the sample history, so the
+suggestion is never re-raised against mornings observed under the anchor just replaced
+[@stewardship-js]. The line itself states what is actually measured rather than implying
+something broader: "when my human first writes to me," not "when my human wakes up," since a
+slow morning can put the two hours apart [@stewardship-js]. `retired-limits.js` carries a
+matching entry so a Familiar holding an old self-made rule about this is told once, on its next
+live turn, that the app now paces the question itself [@retired-limits-js].
 
 ## What this is not
 
