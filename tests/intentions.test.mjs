@@ -43,9 +43,9 @@ test('describeIntentionTrigger: renders each trigger kind', () => {
 
 // ── intentions are CORE / always exposed (ward directive 2026-09) ────────────
 
-test('all six intention tools map to CORE (always exposed, never behind a module)', () => {
+test('all seven intention tools map to CORE (always exposed, never behind a module)', () => {
   const names = BUILTIN_TOOLS.map(t => t.function?.name).filter(n => n?.startsWith('intention_'));
-  assert.equal(names.length, 6);
+  assert.equal(names.length, 7, 'six, plus intention_drop_many (0.14.165)');
   for (const n of names) {
     assert.equal(TOOL_MODULES[n], 'core', `${n} → core`);
     assert.equal(typeof TOOL_EXECUTORS[n], 'function', `${n} has an executor`);

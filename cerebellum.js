@@ -40,7 +40,7 @@ import { SETTINGS_FILE, readSettingsSync } from './settings-store.js';
 import { writeSettings } from './settings-write.js';
 
 import { resolveProviderUrl, connectionReady, resolveReasoningEffort } from './providers.js';
-import { callProviderChat, familiarDeliberationMessages, reasoningOf, assistantToolTurn } from './llm-call.js';
+import { callProviderChat, familiarDeliberationMessages, reasoningOf, assistantToolTurn, isTimeoutError } from './llm-call.js';
 import { listOwnFiles, readOwnFileBytes, searchSessions } from './own-files.js';
 import { readFileInParts, partsForHits, partNote } from './src/files/read-file-parts.js';
 import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from './src/gcal/gcal-attribution.js';
@@ -115,6 +115,7 @@ import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
 import { usableConnection } from './src/util/models-gone.js';
+import { scheduleBatch, intentionBatch, memoryBatch } from './src/tools/batch-delete.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
 import { pushIcsViaCli, resolveWriteCommand } from './src/gcal/gcal-source.js';
 import {
@@ -1308,6 +1309,11 @@ export const ROUND_CAP_NOTE = "[My tool budget for this turn is used up, so the 
 // far DID run; there's only time left for one reply (0.14.156).
 export const TIME_CAP_NOTE = "[This turn is close to its time limit, so my tools are off for this last reply. Everything I called so far did run. I answer my human with what I have and say what I didn't get to check. If they tell me to go on, I carry on in a new turn.]";
 
+// One call to my model ran past its own time limit, after tools had already
+// run this turn (0.14.165): instead of the turn ending on the bare timeout line,
+// tools go off and I answer with what I have.
+export const CALL_TIMEOUT_NOTE = "[My last call to my model took too long and was cut off, so my tools are off for this reply. Everything I called before it did run. I answer my human with what I have and say what I didn't get to. If they tell me to go on, I carry on in a new turn.]";
+
 // Before starting another working round, the time left must cover that round
 // AND a closing one, each as long as the longest round so far, with this much
 // to spare. Otherwise the closing round runs now (0.14.156).
@@ -1914,6 +1920,25 @@ export const BUILTIN_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'memory_delete_many',
+      description: 'I delete several memories at once, when {{user}} asks me to forget something that\'s in more than one, or I find a batch I extracted wrongly: by ids, a search, a content pattern, or a date range. It takes two calls: the first deletes nothing and lists exactly what matches with a one-time code; the second, with the same filters and that code, deletes exactly those. Each one is snapshotted first, so a mistake can be recovered from the Knowledge editor. Only in a conversation with {{user}}, never from a quiet moment.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ids:     { type: 'array', items: { type: 'string' }, description: 'Exact memory ids (from recall, list_memories or a search).' },
+          query:   { type: 'string', description: 'A search for what the memories are about.' },
+          content: { type: 'string', description: 'Text the memory contains, or a /regex/ (case-insensitive).' },
+          from:    { type: 'string', description: 'First day, "YYYY-MM-DD".' },
+          to:      { type: 'string', description: 'Last day, "YYYY-MM-DD" (included).' },
+          confirm: { type: 'string', description: 'The one-time code from the first call. Without it nothing is deleted.' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'recall',
       description: "I search my own long-term memory for what I already hold about something — by meaning, not exact words. I reach for this before I save a new memory (to check whether I already recorded a fact, so I update or supersede it instead of saving a duplicate), when {{user}} references something from before, or whenever I want to confirm what I know. It returns the closest matches with their relevance, their address (tier/date), and id, so I can then read_memory_by_id (the exact entry), move_memory_date (re-file a mis-dated one), update_memory, or delete_memory. Recall is how I check; the save or update I then make is the actual filing — recalling alone doesn't record anything.",
       parameters: {
@@ -2350,6 +2375,25 @@ export const BUILTIN_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'intention_drop_many',
+      description: 'I let go of several of my intentions at once: by ids, by a what pattern, by the pondering thread they came from, or by source and trigger. It takes two calls: the first drops nothing and lists exactly what matches with a one-time code; the second, with the same filters and that code, drops exactly those. For tidying near-duplicates or a thread that kept producing asks; something I actually did gets intention_done instead.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ids:     { type: 'array', items: { type: 'string' }, description: 'Exact intention ids.' },
+          what:    { type: 'string', description: 'Text the intention says, or a /regex/ (case-insensitive).' },
+          thread:  { type: 'string', description: 'The topic I was thinking about when it came up (pondering tells carry it).' },
+          source:  { type: 'string', enum: ['pondering', 'chat', 'noticing', 'reflection', 'promise'], description: 'Where it came from.' },
+          trigger: { type: 'string', enum: ['on_next_contact', 'free_time', 'at', 'phase', 'none'], description: 'Only this kind of trigger.' },
+          confirm: { type: 'string', description: 'The one-time code from the first call. Without it nothing is dropped.' },
+        },
+        required: [],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'intention_done',
       description: 'I mark an intention genuinely acted on — the payoff. I only call this AFTER I\'ve actually done the thing (said it, filed it, reached out), never as a way to clear the list. For a recurring round this retires it for good (rare); for a one-off it closes it out. Marking done without doing the work is not completing the intention, it is erasing it.',
       parameters: {
@@ -2652,6 +2696,25 @@ export const BUILTIN_TOOLS = [
           id: { type: 'string', description: 'The id of the schedule item to remove, from the [schedule ids] legend in my [Temporal Context].' },
         },
         required: ['id'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'schedule_delete_many',
+      description: 'I remove several of {{user}}\'s schedule items at once: by their ids, or by a label pattern, a type and a date range (the ids don\'t carry dates, so "next week\'s teeth lines" is a label plus from/to). It takes two calls: the first removes nothing and lists exactly what matches with a one-time code; the second, with the same filters and that code, removes exactly those. Calendar-synced items and repeating series are left alone, and reminders with a set time I only remove when {{user}} asks me to, in a conversation with them.',
+      parameters: {
+        type: 'object',
+        properties: {
+          ids:     { type: 'array', items: { type: 'string' }, description: 'Exact item ids. Use these, or the filters below.' },
+          label:   { type: 'string', description: 'Text the label contains, or a /regex/ (case-insensitive), e.g. "/^(Wake line|Teeth line)/".' },
+          type:    { type: 'string', enum: ['event', 'task', 'reminder', 'hold'], description: 'Only this kind of item.' },
+          from:    { type: 'string', description: 'Start of the time range, local: "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM:SS". Defaults to now.' },
+          to:      { type: 'string', description: 'End of the time range, local; a date alone includes that whole day.' },
+          confirm: { type: 'string', description: 'The one-time code from the first call. Without it nothing is removed.' },
+        },
+        required: [],
       },
     },
   },
@@ -5121,6 +5184,16 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `I couldn't remove that schedule item: ${err.message}`; }
   },
 
+  // Several at once, two calls each (batch-delete.js, 0.14.165).
+  schedule_delete_many: async (args = {}, ctx = {}) => scheduleBatch(args, ctx, {
+    getNode: getScheduleNode, getWindow: getScheduleWindow, deleteNode: deleteScheduleNode,
+    nowIso: () => wardLocalNowISO(readSettingsSync()?.wardTimeZone),
+  }),
+  intention_drop_many: async (args = {}, ctx = {}) => intentionBatch(args, ctx, { list: listIntentions, drop: dropIntention }),
+  memory_delete_many: async (args = {}, ctx = {}) => memoryBatch(args, ctx, {
+    readById: readMemoryById, search: (a) => searchMemory(a), list: (a) => listMemories(a), del: deleteMemoryById,
+  }),
+
   schedule_link: async ({ src, dst, dst_state, kind, valence, condition, horizon_hours, severity, certainty, observed, note } = {}) => {
     const s = String(src ?? '').trim();
     const k = String(kind ?? '').trim();
@@ -6790,6 +6863,10 @@ export async function runToolCallLoop({
   // (RULE B: a time budget is a budget). Omitted → no time budget.
   deadlineAt = null,
   now = Date.now,
+  // A model call that times out on its own limit (not the turn's) after a tool
+  // round ran: close in words instead of throwing (0.14.165). Opt-in: noticing
+  // keeps throwing, because how its timeouts end decides its retries.
+  closeOnCallTimeout = false,
 }) {
   if (typeof callUpstream !== 'function') throw new Error('callUpstream is required');
   let currentMsgs    = baseMessages;
@@ -6801,6 +6878,7 @@ export async function runToolCallLoop({
   let unbackedClaim  = null;   // the retry still ran nothing: the phrases, for the caller
   let longestRoundMs = 0;      // the slowest round so far (model call + its tools)
   let timeCapHit     = false;  // stopped early for the deadline; the closing round says so
+  let callTimedOut   = false;  // a working round's call ran past its own limit
   const report = (r) => { try { onRound?.(describeRound(r)); } catch { /* diagnostics never break a turn */ } };
 
   for (let round = 0; round <= maxRounds; round++) {
@@ -6823,7 +6901,18 @@ export async function runToolCallLoop({
     const payloadMessages = anchor
       ? [...currentMsgs, { role: 'system', content: anchor }]
       : currentMsgs;
-    data = await callUpstream(payloadMessages, grownTools);
+    try {
+      data = await callUpstream(payloadMessages, grownTools);
+    } catch (err) {
+      // `data` still holds the last round's reply, whose calls already ran.
+      if (closeOnCallTimeout && isTimeoutError(err) && !signal?.aborted && toolRounds.length > 0
+          && data?.choices?.[0]?.finish_reason === 'tool_calls') {
+        callTimedOut = true;
+        console.log(`[tools] a model call ran past its time limit after ${toolRounds.length} tool round(s) — closing round now`);
+        break;
+      }
+      throw err;
+    }
     usage = addUsage(usage, data?.usage);
     const textCalls = settleRoundText(data, { closing: false, round });
 
@@ -6895,10 +6984,10 @@ export async function runToolCallLoop({
   if (!signal?.aborted
       && finalChoice?.finish_reason === 'tool_calls'
       && Array.isArray(finalChoice?.message?.tool_calls) && finalChoice.message.tool_calls.length) {
-    roundCapHit = !timeCapHit;
+    roundCapHit = !timeCapHit && !callTimedOut;
     const closingMsgs = [
       ...currentMsgs,
-      { role: 'system', content: timeCapHit ? TIME_CAP_NOTE : ROUND_CAP_NOTE },
+      { role: 'system', content: callTimedOut ? CALL_TIMEOUT_NOTE : timeCapHit ? TIME_CAP_NOTE : ROUND_CAP_NOTE },
       ...(timeAnchor ? [{ role: 'system', content: timeAnchor }] : []),
     ];
     try {
@@ -6926,5 +7015,5 @@ export async function runToolCallLoop({
     }
   }
 
-  return { data, toolRounds, roundCapHit, timeCapHit, callCapHit, usage, claimRetried, unbackedClaim };
+  return { data, toolRounds, roundCapHit, timeCapHit, callTimedOut, callCapHit, usage, claimRetried, unbackedClaim };
 }

@@ -51,6 +51,7 @@ const PONDERINGS_TOME_DESC =
 // write rather than clobbering it.
 
 import { findOrCreateTomeByName, modifyTomeFile, setIntention, listIntentions, updateIntention } from '../../thalamus.js';
+import { threadRefFor } from './thread-ref.js';
 
 /**
  * Keep a tell for my human as a 'said' next-contact intention (D2 step 2: one
@@ -63,12 +64,8 @@ import { findOrCreateTomeByName, modifyTomeFile, setIntention, listIntentions, u
 // ward-approved): both thoughts are kept, in one intention, so a thread that
 // keeps producing things to say reaches my human as one message rather than a
 // row of them. The thread is the topic I was thinking about, kept as a ref.
-const THREAD_REF = 'thread:';
 const MAX_TELL_CHARS = 400;   // Unruh's MAX_WHAT_CHARS: past it, a new one starts
-export const threadRefFor = (about) => {
-  const key = String(about ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 120);
-  return key ? `${THREAD_REF}${key}` : null;
-};
+export { threadRefFor };
 
 export async function storeTellAsIntention({ summary, about = null, set = setIntention, list, update } = {}) {
   const what = String(summary ?? '').trim();

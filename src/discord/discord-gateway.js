@@ -3569,6 +3569,8 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         // round it can't finish.
         signal: turnSignal,
         deadlineAt: turn?.deadlineAt ?? null,
+        // One call past its 3-minute limit after tools ran: close in words.
+        closeOnCallTimeout: true,
       });
       if (turnDiag && usage) turnDiag.tokens = usage;   // the turn's whole token cost (0.14.96)
       const finalChoice = data?.choices?.[0];
