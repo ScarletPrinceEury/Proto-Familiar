@@ -577,7 +577,20 @@ Currently owns:
   provider never sees a missing result. A held call sets the same
   `_roundCapHit` "Go on" offer. Since 0.14.164 a held call's note says which
   number it was of how many and how many before it ran, and the tool roster
-  states the per-reply limit up front (`formatToolRoster` `perReply`). The round budget alone counted rounds, and a
+  states the per-reply limit up front (`formatToolRoster` `perReply`).
+  **Several at once (0.14.165, `src/tools/batch-delete.js`):**
+  `schedule_delete_many` (ids, or a label pattern / type / from-to range),
+  `intention_drop_many` (ids, a what pattern, a pondering thread, source,
+  trigger) and `memory_delete_many` (ids, a search, a content pattern, a date
+  range). Patterns are plain text or `/regex/`, case-insensitive. Two calls each,
+  like the calendar push (shared one-time codes, `src/util/confirm-codes.js`): the
+  first removes nothing and lists exactly what matches with a code bound to that
+  exact set; the second removes exactly those, or shows the new list if the set
+  changed. At most 100 at a time; every batch needs something narrowing (never a
+  type alone). Removed items are written to `logs/batch-deletes.jsonl` first
+  (memories also keep Phylactery's snapshot). Calendar-synced items and repeating
+  series are never batch-deleted; reminders with a set time, and memories in
+  bulk, only on a turn with my human (not from noticing), by ward decision. The round budget alone counted rounds, and a
   live test on 2026-12-05 got 990 calls out of one GLM reply.
   **`use_tool` (0.14.147, `src/tools/tools-at-depth.js`):** with tools at
   depth, both loops run each call through `executeCall`, which opens a
@@ -1732,7 +1745,14 @@ doesn't, it runs the closing round now, tools off, with `TIME_CAP_NOTE` (the
 calls so far DID run, unlike the round-cap note) and returns `timeCapHit`.
 The timeout note stays the fallback when even the closing round can't finish.
 Surfaces: Discord ward, villager and ambient turns (one loop, one deadline):
-wired. Web chat: N/A (no whole-turn deadline, only per call). Voice: N/A (its
+wired. Web chat: N/A (no whole-turn deadline, only per call).
+**One call past its own limit (0.14.165, `closeOnCallTimeout`):** a single
+model call can also run past its per-call bound (`DISCORD_CALL_TIMEOUT_MS`,
+3 min; the web non-stream per-call deadline) while the turn still has time. When
+that happens after a tool round ran, the loop closes the same way, with
+`CALL_TIMEOUT_NOTE`, instead of throwing to the bare timeout line. Opt-in: Discord
+and the web non-stream loop pass it; noticing doesn't (its timeouts decide its
+retries); with nothing run yet, or any other error, it still throws. Voice: N/A (its
 90s budget is enforced by the caller's abort). Noticing: deliberately not
 wired; how its timeouts end decides its retries (ward-signed).
 

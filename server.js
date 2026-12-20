@@ -1265,6 +1265,8 @@ async function chatTurn(req, res, rec, priorTurn) {
             return voiceMode ? Math.min(VOICE_CALL_MAX_TOOL_ROUNDS, web) : web;
           })(),
           getTools: recomposeTools,
+          // A call past its own time limit after tools ran closes in words (0.14.165).
+          closeOnCallTimeout: true,
           rosterTools: () => payload.tools,
           depthTools: toolPlan?.depth ?? null,
           onRound: (r) => { turnDiag?.rounds.push(r); },

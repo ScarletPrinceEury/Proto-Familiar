@@ -51,7 +51,7 @@ export const TOOL_MODULES = {
   schedule_add_reminder: 'schedule-write', schedule_add_phase: 'schedule-write',
   schedule_add_need: 'schedule-write', schedule_assign_time: 'schedule-write', schedule_edit: 'schedule-write',
   schedule_snooze_task: 'schedule-write', schedule_resolve: 'schedule-write',
-  schedule_delete: 'schedule-write', schedule_link: 'schedule-write',
+  schedule_delete: 'schedule-write', schedule_delete_many: 'schedule-write', schedule_link: 'schedule-write',
   schedule_push_to_google: 'schedule-write',  // keeps its gcalWriteEnabled gate too
   schedule_remove_from_google: 'schedule-write',  // same opt-in, native Google only
   template_upsert: 'schedule-write', template_delete: 'schedule-write',
@@ -64,7 +64,7 @@ export const TOOL_MODULES = {
   'memory-edit': undefined, // (namespace note only — real entries below)
   read_memory: 'memory-edit', read_memory_by_id: 'memory-edit',
   update_memory: 'memory-edit', update_memory_by_id: 'memory-edit',
-  delete_memory: 'memory-edit', delete_memory_by_id: 'memory-edit',
+  delete_memory: 'memory-edit', delete_memory_by_id: 'memory-edit', memory_delete_many: 'memory-edit',
   list_memories: 'memory-edit', move_memory_date: 'memory-edit',
   memorize_now: 'memory-edit',
   list_care_facts: 'memory-edit',
@@ -117,7 +117,7 @@ export const TOOL_MODULES = {
   // request_tools round. So they ride every turn rather than surfacing on a
   // trigger.
   intention_set: 'core', intention_list: 'core',
-  intention_drop: 'core', intention_done: 'core',
+  intention_drop: 'core', intention_done: 'core', intention_drop_many: 'core',   // intention tools are always exposed (ward directive 2026-09)
   intention_mark_fired: 'core',
   intention_visibility: 'core',
 
@@ -152,9 +152,9 @@ export const ALL_MODULES = [...new Set(Object.values(TOOL_MODULES))];
 // Human-readable index for request_tools' description — generated from the
 // map so it can't drift from reality.
 export const MODULE_INDEX =
-  'schedule-write (add/re-time/snooze/resolve/delete/link calendar items, requirement templates, push to Google), ' +
+  'schedule-write (add/re-time/snooze/resolve/delete/link calendar items, several at once too, requirement templates, push to Google), ' +
   'schedule-read (export an item as .ics/link, list requirement templates), ' +
-  'memory-edit (read/update/delete/list/move my memories, memorize-now, review my care list), ' +
+  'memory-edit (read/update/delete/list/move my memories, several at once too, memorize-now, review my care list), ' +
   'graph (my knowledge web: nodes + relationships), ' +
   'village (the people around my human: lookup/upsert, relay, Discord DM), ' +
   'web (search, read pages, look up facts), ' +

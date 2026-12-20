@@ -95,3 +95,42 @@ test('pipeline: a Discord turn deadline (enqueueTurn) reaches the loop, and a sl
   assert.equal(result.timeCapHit, true);
   assert.equal(result.data.choices[0].message.content, 'Here is what I found so far.');
 });
+
+// One call past its OWN time limit (the 3-minute per-call bound), after a tool
+// round ran: close in words instead of the bare timeout line (0.14.165).
+const { CALL_TIMEOUT_NOTE } = await import('../cerebellum.js');
+const timeoutErr = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+
+test('a call that times out after a tool round ran closes in words', async () => {
+  let n = 0;
+  const seen = [];
+  const out = await runToolCallLoop({
+    callUpstream: async (msgs, _tools, opts) => {
+      n++;
+      seen.push({ forceText: !!opts?.forceText, notes: msgs.filter(m => m.role === 'system').map(m => m.content) });
+      if (opts?.forceText) return words('I checked the list; the second check was cut off.');
+      if (n === 1) return toolCall(1);
+      throw timeoutErr();
+    },
+    baseMessages: [{ role: 'user', content: 'check it' }], executeTool: async () => 'ok',
+    maxRounds: 12, closeOnCallTimeout: true,
+  });
+  assert.equal(out.callTimedOut, true);
+  assert.equal(out.roundCapHit, false);
+  assert.equal(out.toolRounds.length, 1, 'the round before the timeout ran');
+  assert.equal(out.data.choices[0].message.content, 'I checked the list; the second check was cut off.');
+  assert.ok(seen.at(-1).notes.includes(CALL_TIMEOUT_NOTE));
+});
+
+test('without the option, or before any tool ran, or on another error, it still throws', async () => {
+  const run = (opts, failOn = 2, err = timeoutErr) => {
+    let n = 0;
+    return runToolCallLoop({
+      callUpstream: async () => { n++; if (n >= failOn) throw err(); return toolCall(n); },
+      baseMessages: [{ role: 'user', content: 'go' }], executeTool: async () => 'ok', maxRounds: 12, ...opts,
+    });
+  };
+  await assert.rejects(run({}), /timeout/, 'noticing and others keep throwing');
+  await assert.rejects(run({ closeOnCallTimeout: true }, 1), /timeout/, 'nothing ran yet: nothing to close on');
+  await assert.rejects(run({ closeOnCallTimeout: true }, 2, () => new Error('provider returned 500')), /500/, 'only a timeout');
+});

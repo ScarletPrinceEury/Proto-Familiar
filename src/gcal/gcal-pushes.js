@@ -16,34 +16,18 @@
  */
 import path from 'path';
 import { promises as fsp } from 'fs';
-import { randomBytes } from 'crypto';
+import { issueCode, takeCode, _resetCodes, CONFIRM_CODE_TTL_MS } from '../util/confirm-codes.js';
 import { REPO_ROOT } from '../../repo-root.js';
 
 const DEFAULT_TOMES_DIR = path.join(REPO_ROOT, 'tomes');
 const FILE = '.gcal-pushes.json';
-export const PUSH_CODE_TTL_MS = 30 * 60_000;
 
-// ── One-time confirm codes (in memory: a restart just means a fresh preview) ──
-const _codes = new Map();   // code → { nodeId, at }
-
-export function issuePushCode(nodeId, now = Date.now()) {
-  for (const [c, v] of _codes) if (now - v.at > PUSH_CODE_TTL_MS) _codes.delete(c);
-  let code;
-  do { code = randomBytes(3).toString('hex').slice(0, 4); } while (_codes.has(code));
-  _codes.set(code, { nodeId: String(nodeId), at: now });
-  return code;
-}
-
+// ── One-time confirm codes (shared: src/util/confirm-codes.js) ──
+export const PUSH_CODE_TTL_MS = CONFIRM_CODE_TTL_MS;
+export const issuePushCode = (nodeId, now = Date.now()) => issueCode(`push:${nodeId}`, now);
 /** True once, for a code issued for this item in the last 30 minutes. */
-export function takePushCode(code, nodeId, now = Date.now()) {
-  const c = String(code ?? '').trim().toLowerCase();
-  const v = _codes.get(c);
-  if (!v) return false;
-  _codes.delete(c);
-  return v.nodeId === String(nodeId) && now - v.at <= PUSH_CODE_TTL_MS;
-}
-
-export function _resetPushCodes() { _codes.clear(); }
+export const takePushCode = (code, nodeId, now = Date.now()) => takeCode(code, `push:${nodeId}`, now);
+export function _resetPushCodes() { _resetCodes(); }
 
 // ── The record ────────────────────────────────────────────────────────────
 async function readAll(tomesDir) {
