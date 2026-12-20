@@ -110,3 +110,15 @@ export function pendingTellsFrom(intentions) {
       && BACKGROUND_SOURCES.includes(i.source))
     .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
 }
+
+/**
+ * Which of the tell ids a reach-out names get closed by it (0.14.164): only
+ * ones that are really waiting tells right now (pendingTellsFrom). A made-up,
+ * stale or already-closed id closes nothing and is reported back. Pure.
+ * @returns {{ close: string[], notWaiting: string[] }}
+ */
+export function tellsToClose(ids, intentions) {
+  const waiting = new Set(pendingTellsFrom(intentions).map(t => t.id));
+  const asked = [...new Set((Array.isArray(ids) ? ids : [ids]).map(x => String(x ?? '').trim()).filter(Boolean))];
+  return { close: asked.filter(id => waiting.has(id)), notWaiting: asked.filter(id => !waiting.has(id)) };
+}

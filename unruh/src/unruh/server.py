@@ -1080,6 +1080,19 @@ def intention_list(
 
 
 @mcp.tool()
+def intention_update(id: str, what: str | None = None, why: str | None = None) -> dict[str, Any]:
+    """Change an active intention's what and/or why in place; it keeps its id
+    and its place. Used to fold a new tell into one already waiting from the
+    same thread.
+
+    Returns: {ok, updated} or the standard error shape.
+    """
+    with get_conn() as conn:
+        r = intentions_mod.update_intention(conn, id=id, what=what, why=why)
+    return r if r.get("ok") else _err(r.get("error", "update failed"), code="bad_update")
+
+
+@mcp.tool()
 def intention_drop(id: str) -> dict[str, Any]:
     """I use this to let go of an intention I no longer mean to keep. Idempotent.
 

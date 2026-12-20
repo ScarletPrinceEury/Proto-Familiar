@@ -984,6 +984,20 @@ export async function dropIntention({ id }) {
   } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
 }
 
+// Change an active intention's what/why in place (0.14.164): a new tell from
+// the same pondering thread joins the one already waiting.
+export async function updateIntention({ id, what, why } = {}) {
+  await startThalamus();
+  if (!unruhClient) return { ok: false, error: 'unruh not connected' };
+  try {
+    const args = { id };
+    if (typeof what === 'string') args.what = what;
+    if (typeof why === 'string') args.why = why;
+    const r = await unruhClient.callTool({ name: 'intention_update', arguments: args });
+    return unruhResult(r);
+  } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
+}
+
 export async function completeIntention({ id }) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected' };

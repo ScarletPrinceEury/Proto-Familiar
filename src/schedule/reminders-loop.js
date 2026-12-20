@@ -23,6 +23,7 @@
  */
 
 import { enqueueOutbox } from '../safety/outbox.js';
+import { fillReminderTime } from './reminder-text.js';
 import { createTickGuard } from '../util/tick-guard.js';
 
 const DEFAULT_TICK_MS = 30_000;  // 30s — sub-minute precision without
@@ -101,7 +102,9 @@ export async function runOneReminderTick({
       // 1. Enqueue (idempotent on originId — safe to retry). A repeating
       // reminder's date is part of the id, so each date is its own item
       // and tomorrow's isn't swallowed as a repeat of today's.
-      const body = (r.payload && (r.payload.message || r.payload.body)) || '';
+      // "{time}" in the message is the reminder's own fire time, filled by
+      // code (0.14.164), so a moved reminder never says the old hour.
+      const body = fillReminderTime((r.payload && (r.payload.message || r.payload.body)) || '', r.when);
       await enqueueOutboxFn({
         kind:     'reminder',
         originId: r.occurrenceDate ? `${r.id}:${r.occurrenceDate}` : r.id,

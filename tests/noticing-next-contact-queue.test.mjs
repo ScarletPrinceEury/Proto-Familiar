@@ -1,7 +1,8 @@
 // Quiet moments see the "next time we talk" queue (D2 step 3, ward-signed
 // 2026-12-05). A quiet moment used to set duplicates of items it couldn't
 // see, and every homecoming got the whole pile. The noticing brief now lists
-// what's waiting, as context only: it never becomes a reason to wake or act.
+// what's waiting. Since 0.14.164 (ward-approved) the "say" ones are for
+// delivering: a reach-out that names them in tell_ids closes them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -20,7 +21,8 @@ test('the brief lists what is waiting, tagged say/do, with a pointer to the rest
       total: 4,
     },
   });
-  assert.match(p, /Waiting for the next time we talk \(4 in all, oldest first\):/);
+  assert.match(p, /Things I've been meaning to bring to my human \(4 in all, oldest first\):/);
+  assert.match(p, /I reach out with it and put its id in tell_ids/);
   assert.match(p, /- \(ask-trip-a1\) ask how the trip went · say/);
   assert.match(p, /- \(file-recipe-b2\) file the recipe · do/);
   assert.match(p, /…and 2 more \(intention_list shows them\)/);
@@ -28,14 +30,14 @@ test('the brief lists what is waiting, tagged say/do, with a pointer to the rest
   assert.match(p, /intention_drop/);
 });
 
-test('the queue is context, not a reason: with nothing else flagged the brief still says so', () => {
+test('the queue alone adds no flagged item: with nothing else flagged the brief still says so', () => {
   const p = buildNoticingPrompt({ nextContactQueue: { items: [item('x-1', 'ask about the trip')], total: 1 } });
   assert.match(p, /nothing specific is flagged/);
 });
 
 test('no queue, no section', () => {
-  assert.doesNotMatch(buildNoticingPrompt({}), /Waiting for the next time we talk/);
-  assert.doesNotMatch(buildNoticingPrompt({ nextContactQueue: { items: [], total: 0 } }), /Waiting for the next time we talk/);
+  assert.doesNotMatch(buildNoticingPrompt({}), /meaning to bring to my human/);
+  assert.doesNotMatch(buildNoticingPrompt({ nextContactQueue: { items: [], total: 0 } }), /meaning to bring to my human/);
 });
 
 test('nextContactQueueFrom: open next-contact items only, oldest first, capped with the total', () => {

@@ -28,7 +28,8 @@ test('repeats run once, the rest run up to the limit, and every call gets a resu
   assert.deepEqual(ran.sort(), ['1', '3', '4']);
   assert.deepEqual(results.map(r => r.tool_call_id), ['1', '2', '3', '4', '5', '6']);
   assert.equal(results[1].content, duplicateCallNote());
-  assert.equal(results[4].content, heldCallNote(3));
+  assert.equal(results[4].content, heldCallNote(3, { position: 5, total: 6, ran: 3 }));
+  assert.match(results[4].content, /call 5 of 6 in this reply, and one reply runs at most 3: the 3 before it ran/);
   assert.equal(results[5].content, duplicateCallNote());
   assert.deepEqual([held, duplicates], [1, 2]);
   assert.match(logs[0], /asked for 6 calls: ran 3, 2 repeated, 1 held over the limit of 3/);
@@ -37,7 +38,7 @@ test('repeats run once, the rest run up to the limit, and every call gets a resu
 test('calls without ids are planned by position', () => {
   const p = planRoundCalls([{ function: { name: 'a', arguments: '{}' } }, { function: { name: 'b', arguments: '{}' } }], { max: 1 });
   assert.deepEqual(p.runIdx, [0]);
-  assert.equal(p.notes.get(1), heldCallNote(1));
+  assert.equal(p.notes.get(1), heldCallNote(1, { position: 2, total: 2, ran: 1 }));
 });
 
 test('pipeline: a runaway reply through the real tool loop runs at most the round budget', async () => {
@@ -62,5 +63,12 @@ test('pipeline: a runaway reply through the real tool loop runs at most the roun
   assert.equal(toolRounds[0].results.length, 70, 'every call id still answered');
   const back = sent[1].filter(m => m.role === 'tool');
   assert.equal(back.length, 70);
-  assert.ok(back.some(m => m.content === heldCallNote(5)));
+  assert.ok(back.some(m => m.content === heldCallNote(5, { position: 55, total: 70, ran: 5 })), 'the first held call says which ones ran');
+});
+
+test('the tool roster says the per-reply limit up front', async () => {
+  const { formatToolRoster } = await import('../tool-surfacing.js');
+  const tools = [{ type: 'function', function: { name: 'recall' } }];
+  assert.match(formatToolRoster(tools, [], { perReply: 12 }), /One reply runs at most 12 calls/);
+  assert.doesNotMatch(formatToolRoster(tools), /One reply runs at most/);
 });

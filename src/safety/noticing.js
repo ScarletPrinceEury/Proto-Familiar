@@ -212,7 +212,14 @@ export function buildSituationReport(conditions, { relInterval } = {}) {
       lines.push(`- Groundwork may not be ready for ${label} as its time nears.`);
     } else if (c.kind === 'aging_intent') {
       const a = c.intent;
-      lines.push(`- Something I meant to get to is aging: ${a.what ?? a.summary ?? a.label ?? a.id}.`);
+      const text = a.what ?? a.summary ?? a.label ?? a.id;
+      // A waiting tell is something to say, with its id so a reach-out can
+      // name it and close it (0.14.164, ward-approved).
+      if (a.closes === 'said' && a.trigger?.kind === 'on_next_contact' && a.id) {
+        lines.push(`- Something I've been meaning to tell my human: ${text} [id ${a.id}]`);
+      } else {
+        lines.push(`- Something I meant to get to is aging: ${text}${a.id ? ` [id ${a.id}]` : ''}.`);
+      }
     } else if (c.kind === 'aging_task') {
       const t = c.task;
       const age = t.created_at ? fmt(Math.max(0, Date.now() - Date.parse(t.created_at))) : 'a while';
@@ -299,11 +306,13 @@ export function buildNoticingPrompt({
   // me, and dropping or merging here persists because those are real writes.
   const queueItems = Array.isArray(nextContactQueue?.items) ? nextContactQueue.items : [];
   const queueTotal = Number(nextContactQueue?.total) || queueItems.length;
+  // Ward-approved 0.14.164: these are for delivering, not only for waiting. A
+  // "say" one I can bring to my human now; naming it in tell_ids closes it.
   const queueSection = queueItems.length
-    ? `\n\nWaiting for the next time we talk (${queueTotal} in all, oldest first):\n` +
+    ? `\n\nThings I've been meaning to bring to my human (${queueTotal} in all, oldest first):\n` +
       queueItems.map(i => `- (${i.id}) ${i.what} · ${i.closes === 'said' ? 'say' : 'do'}`).join('\n') +
       (queueTotal > queueItems.length ? `\n- …and ${queueTotal - queueItems.length} more (intention_list shows them).` : '') +
-      `\nBefore I set a new one for next time, I check it isn't already here. If two say the same thing I keep one and drop the other (intention_drop), and one that isn't true any more I let go.`
+      `\nThe "say" ones I can bring to them now: I reach out with it and put its id in tell_ids, and it's done once it's sent. A few from the same thread can go in one message. Before I keep a new one for later, I check it isn't already here; if two say the same thing I keep one and drop the other (intention_drop), and one that isn't true any more I let go.`
     : '';
 
   // The next three days at a glance (ward-signed 0.14.163): label, time, id,

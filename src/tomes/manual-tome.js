@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 49;
+export const MANUAL_TOME_VERSION = 50;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -121,7 +121,7 @@ export function buildManualTome() {
 
   add(
     ['remind', 'reminder', 'schedule', 'routine', 'appointment', 'event', 'wake me', 'tell me later', 'set a timer'],
-    `[Manual: Reminders & scheduling] {{user}} can just ask me to remind them of something at a time or as part of a daily phase, and I'll set it. Reminders and events are managed in the temporal/schedule editor in the app; I can add, list, and cancel them by asking. Events can carry a lead-time "coming up" alert. When I write my own reminder for an event, I tie it with event_id, and then the automatic alert stays quiet if my reminder goes out in the 12 hours before, so {{user}} gets my line instead of both. For a recurring thing, cancelling one occurrence is different from ending the whole series — I'll ask which if it's ambiguous.`,
+    `[Manual: Reminders & scheduling] {{user}} can just ask me to remind them of something at a time or as part of a daily phase, and I'll set it. Reminders and events are managed in the temporal/schedule editor in the app; I can add, list, and cancel them by asking. Events can carry a lead-time "coming up" alert. When I write my own reminder for an event, I tie it with event_id, and then the automatic alert stays quiet if my reminder goes out in the 12 hours before, so {{user}} gets my line instead of both. In a reminder's message I write {time} instead of the hour, and it shows the real time it goes out, even after I move it. For a recurring thing, cancelling one occurrence is different from ending the whole series — I'll ask which if it's ambiguous.`,
     { comment: 'Reminders & scheduling' },
   );
 
