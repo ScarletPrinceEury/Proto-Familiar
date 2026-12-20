@@ -38,8 +38,13 @@ function stableStringify(v) {
 export const duplicateCallNote = () =>
   '[App note: this was the same call as one earlier in this reply, so it ran once. Its result is the one above.]';
 
-export const heldCallNote = (max) =>
-  `[App note: this call didn't run. One reply runs at most ${max} tool calls, and this one asked for more. If it's still needed, I can make it again.]`;
+// Which calls ran, said plainly on every one that didn't (0.14.164): with only
+// "this didn't run", working out which of 25 calls landed meant reading files
+// back. Numbers count the calls this reply asked for, in order.
+export const heldCallNote = (max, { position = null, total = null, ran = null } = {}) =>
+  position && total && ran
+    ? `[App note: this call didn't run. It was call ${position} of ${total} in this reply, and one reply runs at most ${max}: the ${ran} before it ran (their results are above). If it's still needed, I can make it again in my next reply.]`
+    : `[App note: this call didn't run. One reply runs at most ${max} tool calls, and this one asked for more. If it's still needed, I can make it again.]`;
 
 /**
  * Plan a reply's calls. Pure. Works by position, so calls without ids are fine.
@@ -51,11 +56,12 @@ export function planRoundCalls(toolCalls, { max } = {}) {
   const notes = new Map();
   const seen = new Set();
   let duplicates = 0, held = 0;
-  (Array.isArray(toolCalls) ? toolCalls : []).forEach((tc, i) => {
+  const list = Array.isArray(toolCalls) ? toolCalls : [];
+  list.forEach((tc, i) => {
     const sig = callSignature(tc);
     if (seen.has(sig)) { notes.set(i, duplicateCallNote()); duplicates++; return; }
     seen.add(sig);
-    if (runIdx.length >= limit) { notes.set(i, heldCallNote(limit)); held++; return; }
+    if (runIdx.length >= limit) { notes.set(i, heldCallNote(limit, { position: i + 1, total: list.length, ran: runIdx.length })); held++; return; }
     runIdx.push(i);
   });
   return { runIdx, notes, duplicates, held, limit };

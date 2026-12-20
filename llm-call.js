@@ -25,6 +25,7 @@
  */
 
 import { resolveProviderUrl, authHeader } from './providers.js';
+import { isModelGoneError, noteModelGone } from './src/util/models-gone.js';
 
 const DEFAULT_MAX_TOKENS = 4000;
 
@@ -253,7 +254,13 @@ export async function callProviderChat({
     }
     throw err;
   }
-  if (!resp.ok) throw new Error(`Provider ${provider} returned ${resp.status}: ${text.slice(0, 200)}`);
+  if (!resp.ok) {
+    const err = Object.assign(new Error(`Provider ${provider} returned ${resp.status}: ${text.slice(0, 200)}`), { status: resp.status });
+    // A retired model is recorded once (and my human told), so the next pick
+    // of a feature's own connection passes over it (models-gone.js, 0.14.164).
+    if (isModelGoneError(err)) noteModelGone({ provider, model, error: err.message, where: 'a background task' }).catch(() => {});
+    throw err;
+  }
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('Provider returned non-JSON response.'); }
   if (data.error) throw new Error(typeof data.error === 'string' ? data.error : (data.error.message ?? 'Provider error'));

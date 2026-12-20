@@ -37,6 +37,7 @@ import { sessionSlugId } from '../../slug-ids.js';
 
 import { enrich, withLock, getScheduleWindow, listRecurring, getMemoriesBySubject, listVillagerTells, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
 import { buildAvailabilityBlock, availabilityNodes } from '../schedule/schedule-availability.js';
+import { isModelGoneError, noteModelGone, usableConnection } from '../util/models-gone.js';
 import { getRegistry, DEFAULT_LOCATION_MODE, DEFAULT_ACTIVE_STRATEGY, DEFAULT_ACTIVE_COOLDOWN_SEC, locationCallMode, DEFAULT_CALL_MODE, upsertLocation } from '../village/village.js';
 import { roomGate, audienceTagFor } from '../village/audience.js';
 import { othersPresentLine } from '../village/outgoing-tripwire.js';
@@ -2970,10 +2971,13 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // connection if one is configured and valid; fall back to primary.
   const regLoc = (registry.locations ?? []).find(l => l.key === decision.locationKey);
   const locConnId = regLoc?.connectionId;
-  const conn = (locConnId
+  const primaryConn = primaryConnectionFrom(settings);
+  // A room's own connection whose model the provider retired is passed over
+  // for the main one (models-gone.js, 0.14.164); the turn below also switches
+  // the moment it meets one.
+  let conn = usableConnection((locConnId
     ? (settings.connections ?? []).find(c => c?.id === locConnId && connectionReady(c))
-    : null)
-    ?? primaryConnectionFrom(settings);
+    : null) ?? primaryConn, primaryConn);
 
   if (!connectionReady(conn)) {
     gw.status.lastError = 'no connection configured — cannot reply';
@@ -3521,11 +3525,24 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       const { data, toolRounds, usage, unbackedClaim } = await runToolCallLoop({
         // opts.forceText (round-cap closing round): call WITHOUT tools so the
         // model must answer in text instead of ending the turn silent.
-        callUpstream: (msgs, roundTools, opts) => callChatRaw({
-          conn, messages: msgs, settings,
-          tools: opts?.forceText ? undefined : (roundTools ?? discordTools),
-          signal: turnSignal, timeoutMs: DISCORD_CALL_TIMEOUT_MS,
-        }),
+        callUpstream: async (msgs, roundTools, opts) => {
+          const go = () => callChatRaw({
+            conn, messages: msgs, settings,
+            tools: opts?.forceText ? undefined : (roundTools ?? discordTools),
+            signal: turnSignal, timeoutMs: DISCORD_CALL_TIMEOUT_MS,
+          });
+          try { return await go(); }
+          catch (err) {
+            // The room's own model is gone: record it, tell my human once,
+            // and answer this turn on the main connection (0.14.164).
+            if (isModelGoneError(err) && conn !== primaryConn && connectionReady(primaryConn)) {
+              noteModelGone({ provider: conn.provider, model: conn.model, error: err?.message, where: `the Discord room "${regLoc?.label ?? decision.locationKey}"` }).catch(() => {});
+              conn = primaryConn;
+              return go();
+            }
+            throw err;
+          }
+        },
         baseMessages: apiMessages,
         timeAnchor:   discordTimeAnchor,   // re-appended last every round (web parity)
         getTools:     recomposeDiscordTools,

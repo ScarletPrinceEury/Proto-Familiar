@@ -390,7 +390,7 @@ export function resetSticky() { _sticky.clear(); }
  * the groups I could still pull in, plus the one rule that stops narrated calls.
  * '' when there are no tools (a closing text round) or the roster is off.
  */
-export function formatToolRoster(tools, depthTools = []) {
+export function formatToolRoster(tools, depthTools = [], { perReply = null } = {}) {
   if (process.env.PROTO_FAMILIAR_TOOL_ROSTER_DISABLED === '1') return '';
   const names = (Array.isArray(tools) ? tools : []).map(t => t?.function?.name).filter(n => n && n !== 'use_tool');
   if (!names.length) return '';
@@ -408,14 +408,16 @@ export function formatToolRoster(tools, depthTools = []) {
     + (viaUse.length ? ` Through use_tool this turn: ${viaUse.join(', ')}.` : '')
     + (more.length ? ` More I can pull in with request_tools: ${more.join(', ')}.` : '')
     + " A tool only runs when I actually call it. If I don't see its result in this turn, it didn't run."
+    // The per-reply call limit, known before a big batch (0.14.164).
+    + (Number.isFinite(perReply) && perReply > 0 ? ` One reply runs at most ${perReply} calls; past that they don't run, and I can make them in my next reply.` : '')
     // Ward-asked, Familiar-agreed (0.14.83): "can I?" gets a cheap, honest answer.
     + " If something I'd need isn't here, I just say I can't do that from here, in my own voice, and move on. A missing tool is a gap in my kit, nothing I did wrong.]";
 }
 
 /** The time anchor with this round's tool roster under it (either may be empty).
  *  `depthTools`: this turn's tools reached through use_tool (pass 2). */
-export function anchorWithToolRoster(timeAnchor, tools, depthTools = []) {
-  return [timeAnchor, formatToolRoster(tools, depthTools)].filter(Boolean).join('\n\n');
+export function anchorWithToolRoster(timeAnchor, tools, depthTools = [], opts = {}) {
+  return [timeAnchor, formatToolRoster(tools, depthTools, opts)].filter(Boolean).join('\n\n');
 }
 
 /** Validate request_tools input → known module names ('all' → every one). */

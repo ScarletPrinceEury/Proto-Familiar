@@ -50,7 +50,7 @@ const PONDERINGS_TOME_DESC =
 // or server.js writeTome on the same file serialises against this
 // write rather than clobbering it.
 
-import { findOrCreateTomeByName, modifyTomeFile, setIntention } from '../../thalamus.js';
+import { findOrCreateTomeByName, modifyTomeFile, setIntention, listIntentions, updateIntention } from '../../thalamus.js';
 
 /**
  * Keep a tell for my human as a 'said' next-contact intention (D2 step 2: one
@@ -59,13 +59,45 @@ import { findOrCreateTomeByName, modifyTomeFile, setIntention } from '../../thal
  * what I was thinking about when it came up, kept as the why. Returns the
  * intention_set result ({ ok, id } or { ok:false, error }); never throws.
  */
-export async function storeTellAsIntention({ summary, about = null, set = setIntention } = {}) {
+// A tell joins one already waiting from the same pondering thread (0.14.164,
+// ward-approved): both thoughts are kept, in one intention, so a thread that
+// keeps producing things to say reaches my human as one message rather than a
+// row of them. The thread is the topic I was thinking about, kept as a ref.
+const THREAD_REF = 'thread:';
+const MAX_TELL_CHARS = 400;   // Unruh's MAX_WHAT_CHARS: past it, a new one starts
+export const threadRefFor = (about) => {
+  const key = String(about ?? '').toLowerCase().replace(/\s+/g, ' ').trim().slice(0, 120);
+  return key ? `${THREAD_REF}${key}` : null;
+};
+
+export async function storeTellAsIntention({ summary, about = null, set = setIntention, list, update } = {}) {
   const what = String(summary ?? '').trim();
   if (!what) return { ok: false, error: 'empty tell' };
+  const ref = threadRefFor(about);
+  // The real list/update only go with the real set: a caller that passes its
+  // own set (a test) never reaches Unruh through the join, which would start a
+  // real child process that keeps the test from exiting.
+  const real = set === setIntention;
+  const lister = list ?? (real ? listIntentions : null);
+  const updater = update ?? (real ? updateIntention : null);
   try {
+    if (ref && lister && updater) {
+      const open = await lister({ limit: 500 }).catch(() => null);
+      const waiting = (Array.isArray(open?.intentions) ? open.intentions : [])
+        .filter(i => i && (i.status ?? 'active') === 'active' && i.source === 'pondering'
+          && i.trigger?.kind === 'on_next_contact' && i.closes === 'said' && !i.surfaced_at
+          && Array.isArray(i.refs) && i.refs.includes(ref))
+        .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')))[0];
+      const joined = waiting ? `${waiting.what}\n+ ${what}` : null;
+      if (joined && joined.length <= MAX_TELL_CHARS) {
+        const r = await updater({ id: waiting.id, what: joined });
+        if (r?.ok && r.updated !== 0) return { ok: true, id: waiting.id, joined: true };
+      }
+    }
     return await set({
       what,
       ...(about ? { why: `it came up while I was thinking about ${String(about).slice(0, 200)}` } : {}),
+      ...(ref ? { refs: [ref] } : {}),
       trigger: { kind: 'on_next_contact' },
       closes: 'said',
       source: 'pondering',

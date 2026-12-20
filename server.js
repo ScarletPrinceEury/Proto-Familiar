@@ -67,7 +67,7 @@ import { startPageWatchLoop, stopPageWatchLoop, isRunning as pageWatchRunning } 
 import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page-watch.js';
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
 import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
-import { pendingTellsFrom, nextContactQueueFrom } from './src/schedule/next-contact.js';
+import { pendingTellsFrom, nextContactQueueFrom, tellsToClose } from './src/schedule/next-contact.js';
 import { nodesInSpan, isComingUp, formatComingUp } from './src/schedule/schedule-span.js';
 import { matchInterestLabel, closestPulls, planOfferFor, planIntentionFrom, freeTimeProjectsFrom } from './src/pondering/interest-plans.js';
 import { consolidatePonderings, consolidateYearlyPonderings, restorePonderingConsolidation } from './src/pondering/pondering-consolidate.js';
@@ -8387,7 +8387,19 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
           channel: 'noticing',
           source: noticingSource,
         }).catch(err => console.error('[noticing] recordReachOut failed:', err?.message ?? err));
-        effectiveNames.push(name); return 'Sent — my human will see it.';
+        effectiveNames.push(name);
+        // Saying a waiting tell is the whole of it, so sending closes it
+        // (0.14.164, the warm reach-out's tellId, from a quiet moment). Only
+        // ids that are really waiting count.
+        const { close, notWaiting } = tellsToClose(a.tell_ids, heldIntents?.intentions);
+        const closed = [];
+        for (const id of close) {
+          const r = await completeIntention({ id }).catch(() => null);
+          if (r?.ok !== false) closed.push(id);
+        }
+        return 'Sent — my human will see it.'
+          + (closed.length ? ` Done now: ${closed.join(', ')}.` : '')
+          + (notWaiting.length ? ` Not waiting tells, so left as they were: ${notWaiting.join(', ')}.` : '');
       }
       return enq?.deduped ? 'I just reached out very recently, so I hold this rather than double-knock.' : 'I couldn\'t send that right now.';
     }

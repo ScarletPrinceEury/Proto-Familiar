@@ -113,6 +113,8 @@ import { executeCall, runUseTool, requestedToolsText, planTurnTools, USE_TOOL_NA
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
+import { staleTimeIn } from './src/schedule/reminder-text.js';
+import { usableConnection } from './src/util/models-gone.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
 import { pushIcsViaCli, resolveWriteCommand } from './src/gcal/gcal-source.js';
 import {
@@ -238,7 +240,9 @@ export function connectionForFeature(settings, feature) {
   const id  = (map && typeof map === 'object') ? map[feature] : null;
   if (id && Array.isArray(settings?.connections)) {
     const c = settings.connections.find(x => x?.id === id && connectionReady(x));
-    if (c) return c;
+    // A feature's own connection whose model is gone falls back to the main
+    // one (models-gone.js, 0.14.164).
+    if (c) return usableConnection(c, primaryConnectionFrom(settings));
   }
   return primaryConnectionFrom(settings);
 }
@@ -2554,6 +2558,7 @@ export const BUILTIN_TOOLS = [
           when:  { type: 'string', description: 'New start, YYYY-MM-DDTHH:MM:SS local (the time my [Now] block shows, no offset). Omit to keep it.' },
           end:   { type: 'string', description: 'New end, same format; "" clears it. Omit to keep it.' },
           event_id: { type: 'string', description: 'Reminders only: the id of the event this reminder is for, so that event\'s automatic "Coming up" alert stays quiet when this reminder goes out in the 12 hours before it. "" unties it. Omit to keep it.' },
+          message: { type: 'string', description: 'Reminders only: new text for the message it sends. {time} in it becomes the time it actually goes out. Omit to keep it.' },
         },
         required: ['id'],
       },
@@ -2584,7 +2589,7 @@ export const BUILTIN_TOOLS = [
         properties: {
           label:   { type: 'string', description: 'Short label of what the reminder is about.' },
           when:    { type: 'string', description: 'Fire time. Format: YYYY-MM-DDTHH:MM:SS — the local time my [Now] block shows, no UTC offset. E.g. "2026-06-17T14:56:00". The time I write is the time it fires.' },
-          message: { type: 'string', description: 'Optional longer text delivered as the reminder message, in my voice.' },
+          message: { type: 'string', description: 'Optional longer text delivered as the reminder message, in my voice. {time} in it becomes the time it actually goes out, so I don\'t write the hour myself.' },
           stakes_tier: {
             type: 'string',
             enum: ['external_obligation', 'personal_wellbeing', 'purely_optional'],
@@ -4962,38 +4967,57 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to assign a time: ${err.message}`; }
   },
 
-  schedule_edit: async ({ id, label, when, end, event_id }) => {
+  schedule_edit: async ({ id, label, when, end, event_id, message }) => {
     if (!id || typeof id !== 'string') return 'Failed to edit: id (string) is required.';
     const patch = {};
     if (typeof label === 'string' && label.trim()) patch.label = label.trim();
     if (typeof when  === 'string' && when.trim())  patch.when  = when.trim();
     if (typeof end   === 'string')                 patch.end   = end.trim();   // '' clears
     const tying = typeof event_id === 'string';
-    if (Object.keys(patch).length === 0 && !tying) return 'Failed to edit: nothing to change — pass a label, when, end, or event_id.';
+    const rewording = typeof message === 'string' && message.trim() !== '';
+    if (Object.keys(patch).length === 0 && !tying && !rewording) return 'Failed to edit: nothing to change — pass a label, when, end, message, or event_id.';
     try {
       let tieNote = '';
-      if (tying) {
-        // Unruh's update replaces the whole payload, so the tie merges in here.
-        const got = await getScheduleNode({ id });
-        const node = got && typeof got.node === 'object' ? got.node : null;
-        if (!node) return `Failed to edit: there's no schedule item with id ${id}.`;
-        if (node.type !== 'reminder') return `Failed to edit: event_id only goes on a reminder, and "${node.label ?? id}" is a ${node.type}. Nothing changed.`;
+      let staleNote = '';
+      // The stored item: needed to merge into its payload (Unruh's update
+      // replaces the whole payload), and to check a re-timed reminder's message.
+      let node = null;
+      if (tying || rewording || patch.when) {
+        const got = await getScheduleNode({ id }).catch(() => null);
+        node = got && typeof got.node === 'object' ? got.node : null;
+        if (!node && (tying || rewording)) return `Failed to edit: there's no schedule item with id ${id}.`;
+      }
+      if ((tying || rewording) && node.type !== 'reminder') {
+        return `Failed to edit: ${tying ? 'event_id' : 'message'} only goes on a reminder, and "${node.label ?? id}" is a ${node.type}. Nothing changed.`;
+      }
+      if (tying || rewording) {
         const payload = { ...(node.payload || {}) };
-        if (event_id.trim()) {
-          const ev = await tiedEventFor(event_id);
-          if (ev.error) return `Failed to edit: ${ev.error} Nothing changed.`;
-          payload.event_id = ev.id;
-          tieNote = ` Tied to "${ev.label}" (${ev.id}).`;
-        } else {
-          delete payload.event_id;
-          tieNote = ' No longer tied to an event.';
+        if (rewording) payload.message = message.trim();
+        if (tying) {
+          if (event_id.trim()) {
+            const ev = await tiedEventFor(event_id);
+            if (ev.error) return `Failed to edit: ${ev.error} Nothing changed.`;
+            payload.event_id = ev.id;
+            tieNote = ` Tied to "${ev.label}" (${ev.id}).`;
+          } else {
+            delete payload.event_id;
+            tieNote = ' No longer tied to an event.';
+          }
         }
         patch.payload = payload;
       }
+      // Moved a reminder whose message still names the old hour (0.14.164):
+      // say so, so my human isn't told the wrong time.
+      if (patch.when && node?.type === 'reminder') {
+        const text = rewording ? message : node.payload?.message;
+        const old = staleTimeIn(text, node.when, patch.when);
+        if (old) staleNote = ` Its message still says ${old}: schedule_edit with message rewrites it, and {time} in a message always shows the real time.`;
+      }
       const data = await updateScheduleNode({ id, ...patch });
       if (data?.ok === false) return `Failed to edit: ${data.error ?? 'unknown error'}`;
-      const changed = Object.entries(patch).filter(([k]) => k !== 'payload').map(([k, v]) => `${k}: ${v === '' ? '(cleared)' : v}`).join(', ');
-      return okResult(`Done — ${changed ? `updated ${changed}.` : 'updated.'}${tieNote} (id: ${id})`, { id });
+      const changed = Object.entries(patch).filter(([k]) => k !== 'payload').map(([k, v]) => `${k}: ${v === '' ? '(cleared)' : v}`);
+      if (rewording) changed.push('message');
+      return okResult(`Done — ${changed.length ? `updated ${changed.join(', ')}.` : 'updated.'}${tieNote}${staleNote} (id: ${id})`, { id });
     } catch (err) { return `Failed to edit: ${err.message}`; }
   },
 
@@ -5217,7 +5241,12 @@ export const TOOL_EXECUTORS = {
         // 📅 = the calendar sync owns it (0.14.84): where an item came from is in
         // the result, so nobody has to go and check before acting on it.
         const found = m.matched_on ? ` (matched in its ${m.matched_on})` : '';
-        return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res}${found} (id: ${m.id})`;
+        // A reminder's message, in my human's room (0.14.164): I couldn't read
+        // what one would say, so a moved one could go out with the wrong hour.
+        const said = ctx?.wardPrivate === true && m.type === 'reminder' && m.payload?.message
+          ? `\n    message: "${String(m.payload.message).replace(/\s+/g, ' ').slice(0, 200)}"`
+          : '';
+        return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res}${found} (id: ${m.id})${said}`;
       });
       // A list cut at the limit says so: soonest upcoming come first and past
       // ones last, so a busy series can push still-open past items off the end.
@@ -6218,6 +6247,7 @@ const REACH_OUT_TO_WARD_TOOL = {
         message: { type: 'string', description: 'What I want to say to my human, first person, genuine, in my own voice — it stands on its own as a message they receive.' },
         about: { type: 'string', description: 'The specific thing I am bringing up, named so I would still know which one I meant hours later — "their D&D night this Tuesday", not "their game". They often answer long after I knock, and this is what lets me pick the conversation back up instead of asking them which thing I meant.' },
         why: { type: 'string', description: 'What made me want to say it, in a few words — so when they answer I remember what I was actually wondering.' },
+        tell_ids: { type: 'array', items: { type: 'string' }, description: 'The ids of the things I\'d been meaning to tell them that this message says (from my notes). Each one is done once this goes out.' },
       },
       required: ['message'],
     },
@@ -6789,7 +6819,7 @@ export async function runToolCallLoop({
     const roundTools = grownTools ?? (typeof rosterTools === 'function' ? rosterTools() : rosterTools);
     // The time anchor, with this round's tool roster under it, goes LAST so
     // both sit where the model is reading, however long the context has grown.
-    const anchor = anchorWithToolRoster(timeAnchor, roundTools, depthTools);
+    const anchor = anchorWithToolRoster(timeAnchor, roundTools, depthTools, { perReply: maxRounds });
     const payloadMessages = anchor
       ? [...currentMsgs, { role: 'system', content: anchor }]
       : currentMsgs;

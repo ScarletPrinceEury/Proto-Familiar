@@ -29,6 +29,7 @@ like schedule.py — the Familiar writes plain local time and does no tz math.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from typing import Any
 
@@ -177,6 +178,10 @@ def set_intention(
     what_clean = (what or "").strip()[:MAX_WHAT_CHARS]
     if not what_clean:
         return {"ok": False, "error": "what is required"}
+    # An intention needs actual words: "..." or "?!" came through from a
+    # malformed tell and was kept as an intention nobody could act on (0.14.164).
+    if not _HAS_WORDS.search(what_clean):
+        return {"ok": False, "error": "what needs some words, not just punctuation"}
 
     trig = trigger or {"kind": "none"}
     kind = trig.get("kind", "none")
@@ -233,6 +238,39 @@ def set_intention(
     if phase_warning:
         result["warning"] = phase_warning
     return result
+
+
+# At least one letter or digit, in any script.
+_HAS_WORDS = re.compile(r"[^\W_]")
+
+
+def update_intention(
+    conn: sqlite3.Connection,
+    *,
+    id: str,
+    what: str | None = None,
+    why: str | None = None,
+) -> dict[str, Any]:
+    """Change an ACTIVE intention's what and/or why in place (0.14.164). Used
+    to fold a new tell into one already waiting from the same pondering thread,
+    so it keeps its id and its place in the queue. Returns {ok, updated} or
+    {ok: False, error}."""
+    sets, params = [], []
+    if what is not None:
+        w = what.strip()[:MAX_WHAT_CHARS]
+        if not w or not _HAS_WORDS.search(w):
+            return {"ok": False, "error": "what needs some words, not just punctuation"}
+        sets.append("what=?"); params.append(w)
+    if why is not None:
+        sets.append("why=?"); params.append(why.strip()[:MAX_WHY_CHARS] or None)
+    if not sets:
+        return {"ok": False, "error": "nothing to change: pass what or why"}
+    sets.append("updated_at=?"); params.append(now_iso())
+    cur = conn.execute(
+        f"UPDATE intentions SET {', '.join(sets)} WHERE id=? AND status='active'",
+        (*params, id),
+    )
+    return {"ok": True, "updated": cur.rowcount}
 
 
 def drop_intention(conn: sqlite3.Connection, *, id: str) -> dict[str, Any]:

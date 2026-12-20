@@ -40,6 +40,8 @@ test('a tell from pondering goes to Unruh as a said next-contact intention, not 
     assert.deepEqual(sets[0], {
       what: 'ask how the interview went',
       why: 'it came up while I was thinking about how the interview prep went',
+      // The thread it came from, so a later tell on it joins this one (0.14.164).
+      refs: ['thread:how the interview prep went'],
       trigger: { kind: 'on_next_contact' },
       closes: 'said',
       source: 'pondering',
