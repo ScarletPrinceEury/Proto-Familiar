@@ -30,6 +30,7 @@
 import path from 'node:path';
 import { existsSync, readdirSync } from 'node:fs';
 import { offlineRecognizerConfig } from './offline-asr-models.js';
+import { createCallSegmenter, callVadConfig, joinClips } from './call-vad.js';
 import { encodeJson, encodePcm, createFrameReader, KIND_JSON, KIND_PCM } from './audio-frame.js';
 import { floatToPcm16, pcm16ToFloat, createSilenceTracker } from './voice-audio-features.js';
 import {
@@ -121,12 +122,26 @@ function buildPocketTts(modelDir) {
 // offlineRecognizerConfig (offline-asr-models.js), so the SenseVoice/Whisper/
 // Parakeet branching is unit-tested without the engine or a real model. Here we
 // only discover the dir's files and wrap the config in the recogniser.
-function buildRecognizer(modelDir, kind = 'sensevoice') {
+function buildRecognizer(modelDir, kind = 'sensevoice', { language = '', precision = 'compact' } = {}) {
   let files = [];
   try { files = readdirSync(modelDir); } catch { /* dir missing → config builder throws a clear error */ }
   return new engine.OfflineRecognizer(
-    offlineRecognizerConfig({ kind, files, at: (f) => path.join(modelDir, f), numThreads: threads.asr }),
+    offlineRecognizerConfig({ kind, files, at: (f) => path.join(modelDir, f), numThreads: threads.asr, language, precision }),
   );
+}
+
+/**
+ * A call stream's own speech detector (call-vad.js). One per stream, because
+ * the detector carries state across frames. Returns null when the model file
+ * is missing; the stream then cuts pieces the old way (the live recogniser's
+ * endpoint), so a call never fails over this.
+ */
+function buildCallSegmenter(vadModelDir) {
+  if (!vadModelDir) return null;
+  const model = path.join(vadModelDir, 'silero_vad_v5.onnx');
+  if (!existsSync(model)) return null;
+  const vad = new engine.Vad(callVadConfig(model), 30);
+  return createCallSegmenter({ vad });
 }
 
 /**
@@ -317,6 +332,7 @@ function joinUtterance(chunks, total) {
  */
 async function emitFinal(streamId, dec, streamingText, clip, meta) {
   const base = { op: 'asr-final', streamId, text: streamingText, final: true, ...meta };
+  if (dec.seg) base.vad = true;
   // Why offline was or wasn't used — rides out on the frame so the host can log
   // it. Blind success/failure here is what made "hybrid isn't engaging"
   // undiagnosable: we couldn't tell not-loaded from empty-result from a throw.
@@ -330,6 +346,9 @@ async function emitFinal(streamId, dec, streamingText, clip, meta) {
       const r = await offline.decodeAsync(os);
       const text = (typeof r?.text === 'string' ? r.text : '').trim();
       if (text) { send({ ...base, text, asrEngine: 'offline', clipSec }); return; }
+      // On a speech-detector piece an empty read means no words came out; the
+      // live recogniser's guess at the same noisy audio is not a better answer.
+      if (dec.seg) { send({ ...base, text: '', asrEngine: 'offline', asrOfflineNote: `offline returned empty on ${clipSec}s clip`, clipSec }); return; }
       send({ ...base, asrEngine: 'streaming', asrOfflineNote: `offline returned empty on ${clipSec}s clip`, clipSec });
       return;
     } catch (err) {
@@ -356,8 +375,18 @@ function feedDecoder(streamId, pcmBytes) {
     for (let i = 0; i < samples.length; i++) { const a = samples[i] < 0 ? -samples[i] : samples[i]; if (a > dec.peak) dec.peak = a; }
     dec.samples += samples.length;
     // Buffer this utterance's audio for the offline re-transcription (cheap: a
-    // few seconds of 16 kHz float; cleared on every final).
-    if (dec.offlineFinal) { dec.utterance.push(samples); dec.uSamples += samples.length; }
+    // few seconds of 16 kHz float; cleared on every final). With a speech
+    // detector on the stream, it keeps the audio itself and finishes pieces
+    // where the speech ends; each finished piece is read in order.
+    if (dec.seg) {
+      for (const piece of dec.seg.push(samples)) {
+        const streamingText = dec.streamAcc.trim();
+        dec.streamAcc = '';
+        dec.chain = dec.chain.then(() => emitFinal(streamId, dec, streamingText, piece.clip, {
+          speechSec: Number(piece.speechSec.toFixed(2)),
+        })).catch(() => {});
+      }
+    } else if (dec.offlineFinal) { dec.utterance.push(samples); dec.uSamples += samples.length; }
     dec.stream.acceptWaveform({ samples, sampleRate: 16000 });
     while (dec.recognizer.isReady(dec.stream)) dec.recognizer.decode(dec.stream);
 
@@ -370,6 +399,10 @@ function feedDecoder(streamId, pcmBytes) {
       const finalText = dec.recognizer.getResult(dec.stream).text.trim();
       dec.recognizer.reset(dec.stream);
       dec.lastPartial = '';
+      // With a speech detector the detector decides where a piece ends; the
+      // live recogniser's endpoint only keeps its partials fresh, and its text
+      // waits as the fallback for the next piece.
+      if (dec.seg) { if (finalText) dec.streamAcc += ` ${finalText}`; return; }
       // Capture + clear the utterance buffer BEFORE the async offline pass, so
       // the next utterance starts clean and can't race this clip.
       const clip = dec.offlineFinal ? joinUtterance(dec.utterance, dec.uSamples) : null;
@@ -400,22 +433,25 @@ const OPS = {
    * Load a model for a role. Idempotent: loading what is already loaded is a
    * no-op rather than a second copy in RAM.
    */
-  async load({ reqId, role, modelDir, kind }) {
+  async load({ reqId, role, modelDir, kind, language = '', precision = 'compact' }) {
     const e = await ensureEngine();
     if (!e.ok) return send({ reqId, ok: false, reason: e.reason, detail: e.detail });
     if (!role || !modelDir) return send({ reqId, ok: false, reason: 'bad-request', detail: 'role and modelDir are required' });
     // Idempotent for the SAME model, but reload when the dir changed — otherwise
     // switching the speaker model (CAM++ ↔ TitaNet-Large) would keep serving the
-    // old one until a restart, since roles are keyed by name not path.
+    // old one until a restart, since roles are keyed by name not path. The
+    // offline recogniser also reloads when its kind, call language or
+    // compact/full copy changed, since those are fixed when it's built.
+    const key = role === 'asr-offline' ? `${modelDir}|${kind ?? ''}|${language}|${precision}` : modelDir;
     const held = loaded.get(role);
     if (held) {
-      if (held.modelDir === modelDir) return send({ reqId, ok: true, alreadyLoaded: true, role });
+      if ((held.key ?? held.modelDir) === key) return send({ reqId, ok: true, alreadyLoaded: true, role });
       loaded.delete(role);
     }
 
     try {
       if (role === 'tts') loaded.set(role, { session: buildPocketTts(modelDir), modelDir, at: Date.now() });
-      else if (role === 'asr-offline') loaded.set(role, { session: buildRecognizer(modelDir, kind), modelDir, at: Date.now() });
+      else if (role === 'asr-offline') loaded.set(role, { session: buildRecognizer(modelDir, kind, { language, precision }), modelDir, key, at: Date.now() });
       else if (role === 'asr-streaming') loaded.set(role, { session: buildOnlineRecognizer(modelDir), modelDir, at: Date.now() });
       else if (role === 'vad') loaded.set(role, { session: buildVad(modelDir), modelDir, at: Date.now() });
       else if (role === 'speaker') loaded.set(role, { session: buildSpeakerExtractor(modelDir), modelDir, at: Date.now() });
@@ -737,7 +773,7 @@ const OPS = {
    * one is a no-op, not a second decode state, so a stutter in the call setup
    * cannot double-decode a speaker.
    */
-  async asrStream({ reqId, streamId, offlineFinal }) {
+  async asrStream({ reqId, streamId, offlineFinal, vadModelDir }) {
     const e = await ensureEngine();
     if (!e.ok) return send({ reqId, ok: false, reason: e.reason, detail: e.detail });
     if (!Number.isFinite(streamId)) return send({ reqId, ok: false, reason: 'bad-request', detail: 'streamId is required' });
@@ -746,6 +782,12 @@ const OPS = {
     if (decoders.has(streamId)) return send({ reqId, ok: true, streamId, alreadyOpen: true });
     try {
       const stream = held.session.createStream();
+      // Speech-detector pieces only matter when the accurate model re-reads them.
+      let seg = null, vadNote = null;
+      if (offlineFinal === true && vadModelDir) {
+        try { seg = buildCallSegmenter(vadModelDir); if (!seg) vadNote = 'speech detector model not found'; }
+        catch (err) { vadNote = `speech detector failed to load: ${String(err?.message ?? err)}`; }
+      }
       // `offlineFinal`: re-transcribe each finished utterance with the accurate
       // offline model (SenseVoice) and emit THAT as asr-final, using the streaming
       // recogniser only for endpointing. `utterance` buffers this utterance's raw
@@ -753,9 +795,10 @@ const OPS = {
       decoders.set(streamId, {
         recognizer: held.session, stream, lastPartial: '', peak: 0, samples: 0,
         offlineFinal: offlineFinal === true, utterance: [], uSamples: 0,
+        seg, streamAcc: '', chain: Promise.resolve(),
       });
       reportState();
-      send({ reqId, ok: true, streamId, sampleRate: 16000 });
+      send({ reqId, ok: true, streamId, sampleRate: 16000, vad: Boolean(seg), ...(vadNote ? { vadNote } : {}) });
     } catch (err) {
       send({ reqId, ok: false, reason: 'asr-open-failed', detail: String(err?.message ?? err) });
     }
@@ -776,6 +819,28 @@ const OPS = {
       const tail = dec.recognizer.getResult(dec.stream).text.trim();
       const peak = Number(dec.peak.toFixed(4));
       const seconds = Number((dec.samples / 16000).toFixed(2));
+      if (dec.seg) {
+        // Finish the piece in progress; earlier pieces finish their reads first.
+        const { pieces, fallback } = dec.seg.flush();
+        decoders.delete(streamId);
+        reportState();
+        await dec.chain;
+        let clip = null, streamingText = '', extra = {};
+        if (pieces.length) {
+          clip = joinClips(pieces.map((p) => p.clip), 3200);   // 0.2 s between pieces
+          streamingText = `${dec.streamAcc} ${tail}`.trim();
+          extra = { speechSec: Number(pieces.reduce((n, p) => n + p.speechSec, 0).toFixed(2)) };
+        } else if (fallback && fallback.length >= 8000) {
+          // The detector heard no speech in this whole stretch. The accurate
+          // model still reads it (a missed voice is never dropped unread); the
+          // live recogniser's guess is NOT kept, since in noise it's junk.
+          clip = fallback;
+          extra = { speechSec: 0, vadMissed: true };
+        }
+        await emitFinal(streamId, dec, streamingText, clip, { peak, seconds, ...extra });
+        send({ reqId, ok: true, streamId, wasOpen: true, peak, seconds });
+        return;
+      }
       // Capture the utterance clip before dropping the session.
       const clip = dec.offlineFinal ? joinUtterance(dec.utterance, dec.uSamples) : null;
       decoders.delete(streamId);

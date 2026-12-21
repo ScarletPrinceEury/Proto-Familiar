@@ -352,6 +352,16 @@
             <button type="button" id="voice-offline-asr-remove" class="btn-secondary" style="font-size:0.8em" hidden>Remove download</button>
           </div>
           <p class="field-hint" id="voice-offline-asr-model-state" style="margin-top:6px" aria-live="polite"></p>
+          <div id="voice-offline-asr-precision-row" hidden>
+            <div class="action-row" style="margin-top:6px; align-items:center; gap:8px; flex-wrap:wrap">
+              <label for="voice-offline-asr-precision" style="font-size:0.85em">Whisper copy</label>
+              <select id="voice-offline-asr-precision" aria-label="Which Whisper copy to use">
+                <option value="compact">Compact: faster, lighter on memory</option>
+                <option value="full">Full: slower, can be a little more accurate</option>
+              </select>
+            </div>
+            <p class="field-hint" style="margin-top:4px">Both copies stay downloaded. A switch takes effect on the next call.</p>
+          </div>
 
           <h4 class="section-label" style="margin-top:16px; font-size:0.9em; opacity:0.85">Who's speaking (voiceprint)</h4>
           <p class="field-hint">If I learn your voice, I can tell on a call when someone else is in the room and keep our private things private until we're alone again. Your voiceprint stays on this machine and is never synced.</p>

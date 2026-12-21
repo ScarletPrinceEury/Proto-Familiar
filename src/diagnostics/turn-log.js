@@ -13,14 +13,13 @@
 // never touches the turn. Hard off-switch PROTO_FAMILIAR_TURN_LOG_DISABLED=1.
 
 import path from 'path';
-import { mkdirSync, promises as fsp } from 'fs';
 import { REPO_ROOT } from '../../repo-root.js';
+import { appendJsonl, readJsonlTail } from '../util/jsonl-log.js';
 import { findTextToolCalls } from '../../message-sanitize.mjs';
 import { effectiveName, effectiveCall } from '../util/effective-call.js';
 
 const LOG_DIR   = path.join(REPO_ROOT, 'logs');
 const LOG_FILE  = path.join(LOG_DIR, 'turn-tools.jsonl');
-const OLD_FILE  = path.join(LOG_DIR, 'turn-tools.1.jsonl');
 export const TURN_LOG_MAX_BYTES = 2 * 1024 * 1024;
 
 export function turnLogEnabled() {
@@ -69,24 +68,10 @@ export function toolNames(tools) {
 /** Append one turn's record. Best-effort; never throws. */
 export async function logTurn(entry) {
   if (!turnLogEnabled()) return;
-  try {
-    mkdirSync(LOG_DIR, { recursive: true });
-    try {
-      const st = await fsp.stat(LOG_FILE);
-      if (st.size > TURN_LOG_MAX_BYTES) await fsp.rename(LOG_FILE, OLD_FILE);
-    } catch { /* no file yet */ }
-    await fsp.appendFile(LOG_FILE, JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n', 'utf8');
-  } catch (err) {
-    console.warn('[turn-log] append failed (non-fatal):', err?.message ?? err);
-  }
+  await appendJsonl(LOG_FILE, entry, { maxBytes: TURN_LOG_MAX_BYTES });
 }
 
 /** Most recent turns first. Never throws. */
 export async function readTurns({ limit = 100 } = {}) {
-  try {
-    const raw = await fsp.readFile(LOG_FILE, 'utf8');
-    return raw.split('\n').filter(Boolean).slice(-limit).reverse()
-      .map(l => { try { return JSON.parse(l); } catch { return null; } })
-      .filter(Boolean);
-  } catch { return []; }
+  return readJsonlTail(LOG_FILE, { limit });
 }

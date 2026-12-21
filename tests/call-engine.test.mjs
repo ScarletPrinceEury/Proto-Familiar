@@ -1006,3 +1006,129 @@ test('thinking sound: a FAST turn never starts the filler (no dead-air whimsy on
     await engine.endCall();
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+// ── Hearing my human over street noise (0.14.167) ───────────────────────────
+import { unheardNote, UNHEARD_EARLIER_NOTE, UNHEARD_NOTE_GAP_MS } from '../src/voice/call-engine.js';
+
+async function hearingCall({ offlineFinal = true, vad = '/models/vad', clock } = {}) {
+  const dir = await tmp();
+  const rec = { played: [] };
+  const worker = fakeWorker();
+  const turns = [];
+  const events = [];
+  const engine = createCallEngine({
+    worker,
+    onTurn: async (t) => { turns.push(t); return 'ok'; },
+    streamingModelDir: '/models/stream',
+    offlineModelDir: '/models/offline', offlineModelKind: 'whisper',
+    offlineLanguage: () => 'en', offlinePrecision: () => 'full',
+    offlineFinal: () => offlineFinal,
+    vadModelDir: () => vad,
+    recordEvent: (e) => events.push(e),
+    tomesDir: dir,
+    ...(clock ? { now: () => clock.t } : {}),
+  });
+  engine.registerCallAdapter(fakeAdapterFactory(rec));
+  await engine.startCall('fake', 'room');
+  return { dir, rec, worker, turns, events, engine };
+}
+async function openStream(h, speakerRef = 'ward') {
+  await h.rec.hooks.pushAudio({ callId: 'c1', speakerRef, pcm: Buffer.alloc(320) });
+  return h.worker.calls.requests.filter((r) => r.op === 'asrStream').at(-1).streamId;
+}
+async function final(h, msg) { h.worker.emit({ op: 'asr-final', ...msg }); await tick(30); }
+
+test('the accurate model loads with the call language and the chosen copy; streams get the speech detector', async () => {
+  const h = await hearingCall();
+  try {
+    const load = h.worker.calls.requests.find((r) => r.op === 'load' && r.role === 'asr-offline');
+    assert.equal(load.language, 'en');
+    assert.equal(load.precision, 'full');
+    assert.equal(load.kind, 'whisper');
+    await openStream(h);
+    const open = h.worker.calls.requests.find((r) => r.op === 'asrStream');
+    assert.equal(open.vadModelDir, '/models/vad');
+    assert.equal(open.offlineFinal, true);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});
+
+test('no speech detector when the accurate model is off (pieces only matter when it re-reads them)', async () => {
+  const h = await hearingCall({ offlineFinal: false });
+  try {
+    await openStream(h);
+    const open = h.worker.calls.requests.find((r) => r.op === 'asrStream');
+    assert.equal(open.vadModelDir, undefined);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});
+
+test('noise captions are not my human\'s words; a piece of only noise makes no turn', async () => {
+  const h = await hearingCall();
+  try {
+    const sid = await openStream(h);
+    await final(h, { streamId: sid, text: '[static] (air whooshing)', vad: true, speechSec: 0, asrEngine: 'offline' });
+    await final(h, { streamId: sid, text: '(wind blowing) we went the quiet way (wind blowing)', vad: true, speechSec: 2.1, asrEngine: 'offline' });
+    assert.deepEqual(h.turns, ['we went the quiet way']);
+    assert.deepEqual(h.events.map((e) => e.outcome), ['silence', 'turn']);
+    assert.deepEqual(h.events[0].captions, ['static', 'air whooshing']);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});
+
+test('speech with no words out of it: one plain note, repeats fold into the next turn with words', async () => {
+  const clock = { t: 1_000_000 };
+  const h = await hearingCall({ clock });
+  try {
+    const sid = await openStream(h);
+    await final(h, { streamId: sid, text: '(car passing)', vad: true, speechSec: 1.8 });
+    assert.deepEqual(h.turns, [unheardNote('ward')]);
+    clock.t += 20_000;
+    await final(h, { streamId: sid, text: '', vad: true, speechSec: 2.4 });
+    assert.equal(h.turns.length, 1, 'a second noisy piece right after doesn\'t get its own turn');
+    clock.t += 5_000;
+    await final(h, { streamId: sid, text: 'okay can you hear me now', vad: true, speechSec: 1.5 });
+    assert.equal(h.turns[1], `${UNHEARD_EARLIER_NOTE} okay can you hear me now`);
+    // Words got through, so a later noisy stretch is told about again.
+    clock.t += 5_000;
+    await final(h, { streamId: sid, text: '[traffic]', vad: true, speechSec: 1.2 });
+    assert.equal(h.turns[2], unheardNote('ward'));
+    assert.deepEqual(h.events.map((e) => e.outcome), ['unheard', 'unheard-folded', 'turn', 'unheard']);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});
+
+test('a run of noisy pieces gets a fresh note once the gap has passed', async () => {
+  const clock = { t: 5_000_000 };
+  const h = await hearingCall({ clock });
+  try {
+    const sid = await openStream(h);
+    await final(h, { streamId: sid, text: '', vad: true, speechSec: 1 });
+    clock.t += UNHEARD_NOTE_GAP_MS + 1;
+    await final(h, { streamId: sid, text: '', vad: true, speechSec: 1 });
+    assert.equal(h.turns.length, 2);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});
+
+test('the note names who it was: my human, or someone else in the call', () => {
+  assert.match(unheardNote('ward'), /^\[My human/);
+  assert.match(unheardNote('sam-x2'), /Someone in the call/);
+});
+
+test('a short noisy blip, or a stretch the detector heard no speech in, makes no note', async () => {
+  const h = await hearingCall();
+  try {
+    const sid = await openStream(h);
+    await final(h, { streamId: sid, text: '(rustling)', vad: true, speechSec: 0.3 });
+    await final(h, { streamId: sid, text: 'Thank you.', vad: true, vadMissed: true, speechSec: 0 });
+    assert.deepEqual(h.turns, []);
+    // …but real words in such a stretch still count: a missed voice is never dropped.
+    await final(h, { streamId: sid, text: 'I need to sit down for a bit', vad: true, vadMissed: true, speechSec: 0 });
+    assert.deepEqual(h.turns, ['I need to sit down for a bit']);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});
+
+test('a laugh is something my human did: it stays a turn', async () => {
+  const h = await hearingCall();
+  try {
+    const sid = await openStream(h);
+    await final(h, { streamId: sid, text: '[static] (laughs)', vad: true, speechSec: 0.9 });
+    assert.deepEqual(h.turns, ['(laughs)']);
+  } finally { await h.engine.endCall(); await fs.rm(h.dir, { recursive: true, force: true }); }
+});

@@ -80,7 +80,11 @@ function offlineModelPresent() {
 }
 
 const AUDIO_MODELS_DIR = path.join(REPO_ROOT, 'models', 'audio');
-function dirForChoice(choice) { return path.join(AUDIO_MODELS_DIR, choice.dir); }
+// `audioDir` lets a test point the resolver at a temp folder. A test that wrote
+// fake model files into the real models/audio and wiped it afterwards deleted
+// the ward's installed Whisper and SenseVoice when the suite ran in the main
+// checkout (2026-10-29); tests/no-real-models-dir.test.mjs now fails on that.
+function dirForChoice(choice, audioDir = AUDIO_MODELS_DIR) { return path.join(audioDir, choice.dir); }
 
 /** Is a given offline model actually unpacked (its files on disk), not just its
  *  folder? Whisper/Parakeet ship encoder(+joiner) files; SenseVoice ships one
@@ -98,18 +102,18 @@ function modelUnpacked(dir, kind) {
 }
 
 /** Whether the ward's currently-selected offline model is downloaded. */
-export function offlineAsrModelPresent(settings) {
+export function offlineAsrModelPresent(settings, { audioDir } = {}) {
   const c = offlineAsrChoice(settings);
-  return modelUnpacked(dirForChoice(c), c.kind);
+  return modelUnpacked(dirForChoice(c, audioDir), c.kind);
 }
 
 /** Which offline ASR options are actually unpacked on disk — keyed by model
  *  key ({sensevoice:bool, whisper:bool, parakeet:bool}). Lets the settings UI
  *  show what's downloaded and offer to remove it. Pure over the filesystem. */
-export function offlineAsrInstallState() {
+export function offlineAsrInstallState({ audioDir } = {}) {
   const out = {};
   for (const c of Object.values(OFFLINE_ASR_MODELS)) {
-    out[c.key] = modelUnpacked(dirForChoice(c), c.kind);
+    out[c.key] = modelUnpacked(dirForChoice(c, audioDir), c.kind);
   }
   return out;
 }
@@ -122,16 +126,16 @@ export function offlineAsrInstallState() {
  * the final). Pure over the filesystem, never throws.
  * Returns { dir, kind, selectedKey, usingKey, present, fellBack }.
  */
-export function resolveOfflineAsr(settings) {
+export function resolveOfflineAsr(settings, { audioDir } = {}) {
   const sel = offlineAsrChoice(settings);
-  if (modelUnpacked(dirForChoice(sel), sel.kind)) {
-    return { dir: dirForChoice(sel), kind: sel.kind, selectedKey: sel.key, usingKey: sel.key, present: true, fellBack: false };
+  if (modelUnpacked(dirForChoice(sel, audioDir), sel.kind)) {
+    return { dir: dirForChoice(sel, audioDir), kind: sel.kind, selectedKey: sel.key, usingKey: sel.key, present: true, fellBack: false };
   }
   const sv = OFFLINE_ASR_MODELS.sensevoice;
-  if (sel.key !== 'sensevoice' && modelUnpacked(dirForChoice(sv), sv.kind)) {
-    return { dir: dirForChoice(sv), kind: sv.kind, selectedKey: sel.key, usingKey: sv.key, present: true, fellBack: true };
+  if (sel.key !== 'sensevoice' && modelUnpacked(dirForChoice(sv, audioDir), sv.kind)) {
+    return { dir: dirForChoice(sv, audioDir), kind: sv.kind, selectedKey: sel.key, usingKey: sv.key, present: true, fellBack: true };
   }
-  return { dir: dirForChoice(sel), kind: sel.kind, selectedKey: sel.key, usingKey: sel.key, present: false, fellBack: false };
+  return { dir: dirForChoice(sel, audioDir), kind: sel.kind, selectedKey: sel.key, usingKey: sel.key, present: false, fellBack: false };
 }
 
 let _offlineFetchInFlight = null;

@@ -30,6 +30,20 @@ export const OFFLINE_ASR_MODELS = {
 
 export const DEFAULT_OFFLINE_ASR = 'sensevoice';
 
+/**
+ * Which copy of a model to load when its archive ships two (Whisper does: an
+ * int8 "compact" copy and an fp32 "full" one). Compact is smaller in RAM and
+ * faster; full is slower and can be a little more accurate. Both stay on disk,
+ * so switching is a reload, never a download (ward decision 2026-12-21).
+ */
+export const OFFLINE_ASR_PRECISIONS = Object.freeze(['compact', 'full']);
+export function offlineAsrPrecision(settings) {
+  return String(settings?.voiceOfflineAsrPrecision ?? '').trim().toLowerCase() === 'full' ? 'full' : 'compact';
+}
+
+// SenseVoice only knows these; any other call language leaves it to detect.
+const SENSEVOICE_LANGS = new Set(['zh', 'en', 'ja', 'ko', 'yue']);
+
 /** The chosen offline model from settings, falling back to the default on any
  *  unknown/absent value. Pure. */
 export function offlineAsrChoice(settings) {
@@ -46,13 +60,18 @@ export function offlineAsrChoice(settings) {
  * message when a required file is absent. An unknown kind builds SenseVoice, so
  * a mis-threaded value degrades to the working default rather than throwing.
  */
-export function offlineRecognizerConfig({ kind = 'sensevoice', files = [], at, numThreads = 1 }) {
+export function offlineRecognizerConfig({ kind = 'sensevoice', files = [], at, numThreads = 1, language = '', precision = 'compact' }) {
   const find = (re) => files.find((f) => re.test(f)) ?? null;
-  // Prefer an int8 build when the archive ships both precisions (whisper does:
-  // small-encoder.onnx AND small-encoder.int8.onnx) — int8 is smaller + faster,
-  // the point of the offline pass. Fall back to the fp32 file when there's no int8.
-  const findPart = (part) =>
-    find(new RegExp(`${part}[^/]*int8[^/]*\\.onnx$`, 'i')) ?? find(new RegExp(`${part}[^/]*\\.onnx$`, 'i'));
+  // When the archive ships both precisions (whisper does: small-encoder.onnx AND
+  // small-encoder.int8.onnx), `precision` picks: compact → int8 (smaller, faster),
+  // full → fp32. Either falls back to the other copy when its own isn't there.
+  const int8Of = (part) => find(new RegExp(`${part}[^/]*int8[^/]*\\.onnx$`, 'i'));
+  const fullOf = (part) => files.find((f) => new RegExp(`${part}[^/]*\\.onnx$`, 'i').test(f) && !/int8/i.test(f)) ?? null;
+  const findPart = (part) => (precision === 'full' ? (fullOf(part) ?? int8Of(part)) : (int8Of(part) ?? fullOf(part)));
+  // The ward's call language (the same picker that chooses the live model). An
+  // empty value means "detect per clip" — what every recogniser did before, and
+  // in street noise Whisper's guess wandered (one call came back as French).
+  const lang = /^[a-z]{2,3}$/.test(String(language ?? '')) ? String(language) : '';
   // tokens.txt is named plainly (SenseVoice, Parakeet) OR prefixed (whisper:
   // `small-tokens.txt`), so discover it by shape rather than assuming the exact
   // name — the same "discover, don't assume the filename" discipline as the
@@ -65,8 +84,8 @@ export function offlineRecognizerConfig({ kind = 'sensevoice', files = [], at, n
   if (kind === 'whisper') {
     const encoder = findPart('encoder'), decoder = findPart('decoder');
     if (!encoder || !decoder) throw new Error('whisper: encoder/decoder .onnx not found');
-    // language:'' → detect per clip (keeps both languages); transcribe, never translate.
-    return { featConfig, modelConfig: { whisper: { encoder: at(encoder), decoder: at(decoder), language: '', task: 'transcribe' }, ...common } };
+    // transcribe, never translate; language '' → detect per clip.
+    return { featConfig, modelConfig: { whisper: { encoder: at(encoder), decoder: at(decoder), language: lang, task: 'transcribe' }, ...common } };
   }
   if (kind === 'parakeet') {
     const encoder = findPart('encoder'), decoder = findPart('decoder'), joiner = findPart('joiner');
@@ -74,5 +93,5 @@ export function offlineRecognizerConfig({ kind = 'sensevoice', files = [], at, n
     return { featConfig, modelConfig: { transducer: { encoder: at(encoder), decoder: at(decoder), joiner: at(joiner) }, ...common } };
   }
   const model = findPart('model') ?? 'model.int8.onnx';
-  return { featConfig, modelConfig: { senseVoice: { model: at(model), language: '', useInverseTextNormalization: 1 }, ...common } };
+  return { featConfig, modelConfig: { senseVoice: { model: at(model), language: SENSEVOICE_LANGS.has(lang) ? lang : '', useInverseTextNormalization: 1 }, ...common } };
 }
