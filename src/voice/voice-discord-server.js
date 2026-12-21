@@ -53,8 +53,8 @@ import { recordThreat, getThreat, THREAT_TIERS } from '../safety/threat-tracker.
 import { enqueueSessionByDay } from '../memory/memorization.js';
 import { writeSessionLog, stampMessages } from '../sessions/session-log.js';
 import { slugifyLabel, sessionSlugId } from '../../slug-ids.js';
-import { MODELS_SUBDIR } from './voice-fetch.js';
-import { voiceOfflineAsrEnabled, ensureOfflineAsrModel, voiceCallSettleMs, resolveOfflineAsr } from './voice-transcribe.js';
+import { voiceCallSettleMs } from './voice-transcribe.js';
+import { callAsrOptions, callAsrLanguage } from './call-asr-options.js';
 
 /** Hard off-switch — same pattern as every other loop/feature. */
 function discordVoiceDisabled() {
@@ -71,10 +71,7 @@ function voiceTextInterleaveDisabled() {
   return process.env.PROTO_FAMILIAR_VOICE_TEXT_INTERLEAVE_DISABLED === '1';
 }
 
-function asrLang(settings) {
-  const l = String(settings?.voiceAsrLanguage ?? 'en').toLowerCase().trim();
-  return /^[a-z]{2}$/.test(l) ? l : 'en';
-}
+const asrLang = callAsrLanguage;
 
 /**
  * @param {object}   deps
@@ -478,13 +475,9 @@ export function attachDiscordVoice(deps) {
     },
     onTurn,
     onReplyInterrupted,
-    streamingModelDir: path.join(rootDir, MODELS_SUBDIR, `asr-streaming-${asrLang(readSettings())}`),
-    // The ward's selected offline model, resolved at call start; falls back to
-    // SenseVoice when the chosen upgrade isn't downloaded yet (deferred opt-in).
-    offlineModelDir:  () => resolveOfflineAsr(readSettings()).dir,
-    offlineModelKind: () => resolveOfflineAsr(readSettings()).kind,
-    offlineFinal: () => voiceOfflineAsrEnabled(readSettings()),
-    ensureOffline: () => ensureOfflineAsrModel({ rootDir, log }),
+    // The live + accurate recognisers, the speech detector and the call log
+    // (call-asr-options.js — shared with the web call).
+    ...callAsrOptions({ rootDir, readSettings, log, surface: 'discord' }),
     // Coalesce sentences into one turn (don't reply over a longer thought) and
     // drop ambient-noise transcripts (traffic the recogniser heard as Chinese).
     turnSettleMs: () => voiceCallSettleMs(readSettings()),

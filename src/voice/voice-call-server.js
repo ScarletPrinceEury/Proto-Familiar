@@ -34,8 +34,8 @@ import { speakableText, isLikelyNoiseTranscript } from './voice-speech.js';
 import { createSynthesizer } from './voice-synthesize.js';
 import { scoreThreatMessage } from '../safety/crisis-classifier.js';
 import { recordThreat } from '../safety/threat-tracker.js';
-import { MODELS_SUBDIR } from './voice-fetch.js';
-import { voiceOfflineAsrEnabled, ensureOfflineAsrModel, voiceCallSettleMs, resolveOfflineAsr } from './voice-transcribe.js';
+import { voiceCallSettleMs } from './voice-transcribe.js';
+import { callAsrOptions, callAsrLanguage } from './call-asr-options.js';
 import { enqueueSessionByDay } from '../memory/memorization.js';
 import { writeSessionLog, stampMessages } from '../sessions/session-log.js';
 import { sessionSlugId } from '../../slug-ids.js';
@@ -372,13 +372,9 @@ export function attachVoiceCall(deps) {
     },
     onTurn,
     onReplyInterrupted,
-    streamingModelDir: path.join(rootDir, MODELS_SUBDIR, `asr-streaming-${asrLang(readSettings())}`),
-    // The ward's selected offline model, resolved at call start; falls back to
-    // SenseVoice when the chosen upgrade isn't downloaded yet (deferred opt-in).
-    offlineModelDir:  () => resolveOfflineAsr(readSettings()).dir,
-    offlineModelKind: () => resolveOfflineAsr(readSettings()).kind,
-    offlineFinal: () => voiceOfflineAsrEnabled(readSettings()),
-    ensureOffline: () => ensureOfflineAsrModel({ rootDir, log }),
+    // The live + accurate recognisers, the speech detector and the call log
+    // (call-asr-options.js — shared with Discord voice).
+    ...callAsrOptions({ rootDir, readSettings, log, surface: 'web' }),
     // Settle only in open-mic mode — push-to-talk's release IS the definitive end,
     // so it replies immediately. Noise filter applies in both modes.
     turnSettleMs: () => (readSettings()?.voiceCallMode === 'open' ? voiceCallSettleMs(readSettings()) : 0),
@@ -491,7 +487,4 @@ export function attachVoiceCall(deps) {
  * the voice pane. (An earlier `voiceLanguage` fallback was dropped: nothing
  * ever wrote it, so it only invited a second, drifting source of truth.)
  */
-function asrLang(settings) {
-  const l = String(settings?.voiceAsrLanguage ?? 'en').toLowerCase().trim();
-  return /^[a-z]{2}$/.test(l) ? l : 'en';
-}
+const asrLang = callAsrLanguage;

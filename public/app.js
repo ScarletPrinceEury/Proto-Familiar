@@ -604,6 +604,9 @@ const state = {
   // 'sensevoice' (default, bundled) | 'whisper' | 'parakeet' (opt-in upgrades,
   // downloaded separately; falls back to SenseVoice until installed).
   voiceOfflineAsrModel: 'sensevoice',
+  // Which copy of Whisper to load: 'compact' (int8, faster) | 'full' (fp32).
+  // Both stay on disk, so switching is a reload on the next call (0.14.167).
+  voiceOfflineAsrPrecision: 'compact',
   // Transient (never synced/saved): images picked in the composer, awaiting send.
   pendingAttachments: [],
 
@@ -668,7 +671,7 @@ const SERVER_SYNCED_KEYS = [
   'voiceEnabled', 'readAloudByDefault', 'voiceThreatScoring', 'voiceAsrLanguage', 'voiceCallMode', 'voiceCallOfflineTranscribe', 'voiceCallSettleMs', 'voiceCallToolsEnabled', 'voiceCallSoundEffects', 'voiceCallSoundEffectPath',
   'mediaRetentionEnabled', 'voiceNoteRetentionDays', 'voiceEscalationFactor',
   'voiceGuestPolicy', 'voiceGuestThreshold', 'voiceGuestEnterSegments', 'voiceGuestExitSegments', 'voiceGuestExitQuietSec',
-  'voiceAudioTaggingEnabled', 'voiceProactiveJoin', 'voiceProactiveGreetings', 'voiceKeepAudio', 'voiceSpeakerModel', 'voiceOfflineAsrModel',
+  'voiceAudioTaggingEnabled', 'voiceProactiveJoin', 'voiceProactiveGreetings', 'voiceKeepAudio', 'voiceSpeakerModel', 'voiceOfflineAsrModel', 'voiceOfflineAsrPrecision',
 ];
 function extractServerSettings(s) {
   const out = {};
@@ -1328,6 +1331,7 @@ function loadPersisted() {
   if (!['sensevoice', 'whisper', 'parakeet'].includes(state.voiceOfflineAsrModel)) {
     state.voiceOfflineAsrModel = 'sensevoice';
   }
+  if (state.voiceOfflineAsrPrecision !== 'full') state.voiceOfflineAsrPrecision = 'compact';
   migrateLegacyConnection();
 }
 
@@ -5168,6 +5172,7 @@ function readSettingsFromUI() {
     state.voiceOfflineAsrModel = ['sensevoice', 'whisper', 'parakeet'].includes($('voice-offline-asr-model').value)
       ? $('voice-offline-asr-model').value : 'sensevoice';
   }
+  if ($('voice-offline-asr-precision')) state.voiceOfflineAsrPrecision = $('voice-offline-asr-precision').value === 'full' ? 'full' : 'compact';
   if ($('voice-call-mode')) state.voiceCallMode = $('voice-call-mode').value === 'open' ? 'open' : 'push';
   if ($('voice-call-offline-toggle')) state.voiceCallOfflineTranscribe = $('voice-call-offline-toggle').checked;
   if ($('voice-call-tools-toggle')) state.voiceCallToolsEnabled = $('voice-call-tools-toggle').checked;
@@ -5409,6 +5414,7 @@ function writeSettingsToUI() {
   if ($('voice-call-threat-toggle')) setIfNotFocused($('voice-call-threat-toggle'), 'checked', state.voiceThreatScoring !== false);
   if ($('voice-call-lang')) setIfNotFocused($('voice-call-lang'), 'value', state.voiceAsrLanguage ?? 'en');
   if ($('voice-offline-asr-model')) setIfNotFocused($('voice-offline-asr-model'), 'value', state.voiceOfflineAsrModel ?? 'sensevoice');
+  if ($('voice-offline-asr-precision')) setIfNotFocused($('voice-offline-asr-precision'), 'value', state.voiceOfflineAsrPrecision === 'full' ? 'full' : 'compact');
   if ($('voice-call-mode')) setIfNotFocused($('voice-call-mode'), 'value', state.voiceCallMode === 'open' ? 'open' : 'push');
   if ($('voice-call-offline-toggle')) setIfNotFocused($('voice-call-offline-toggle'), 'checked', state.voiceCallOfflineTranscribe !== false);
   if ($('voice-call-tools-toggle')) setIfNotFocused($('voice-call-tools-toggle'), 'checked', state.voiceCallToolsEnabled !== false);
@@ -7053,7 +7059,7 @@ function init() {
     'gcal-source', 'gcal-cli-command', 'gcal-cli-format', 'gcal-lookahead',
     'event-alerts-toggle', 'event-alerts-lead', 'elapsed-stamp-hours',
     'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'crisis-classifier-toggle',
-    'voice-call-threat-toggle', 'voice-call-lang', 'voice-call-mode', 'voice-offline-asr-model',
+    'voice-call-threat-toggle', 'voice-call-lang', 'voice-call-mode', 'voice-offline-asr-model', 'voice-offline-asr-precision',
     'voice-call-offline-toggle', 'voice-call-tools-toggle', 'voice-call-sfx-toggle', 'voice-call-sfx-path', 'voice-call-settle', 'voice-proactive-join-toggle', 'voice-greetings-toggle', 'audio-tagging-toggle',
     'gcal-write-toggle', 'gcal-write-command',
     'gcal-ical-urls', 'gcal-cli-calendars',
@@ -9811,6 +9817,10 @@ async function refreshOfflineAsrModelUi() {
     const want = state.voiceOfflineAsrModel ?? 'sensevoice';
     sel.value = r.options?.some(o => o.key === want) ? want : (r.selected || 'sensevoice');
     const opt = (r.options || []).find(o => o.key === sel.value);
+    // The compact/full switch only means something for Whisper, the one model
+    // whose download carries both copies.
+    const precRow = $('voice-offline-asr-precision-row');
+    if (precRow) precRow.hidden = !(sel.value === 'whisper' && opt?.installed);
     const usingName = OFFLINE_ASR_SHORT_NAME[r.using] || r.using;
     const selectedName = OFFLINE_ASR_SHORT_NAME[r.selected] || r.selected;
     // Remove button: only for an installed, removable upgrade that's the pick,

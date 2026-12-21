@@ -446,3 +446,43 @@ export function isLikelyNoiseTranscript(text, { language = 'en' } = {}) {
   }
   return cjk / letters.length > 0.5;
 }
+
+// ── Whisper's sound captions (0.14.167) ─────────────────────────────────────
+// Whisper writes what it hears when there are no words: "[static]", "(air
+// whooshing)", "[BLANK_AUDIO]", and on a short clip a caption cut off half-way
+// ("[b", "(saw"). On the October calls these reached me as if my human had
+// said them, and every passing car became a turn. A caption of the
+// surroundings is removed; a caption of a human sound stays, because a laugh,
+// a sigh or crying is something my human did, and crying can matter.
+const HUMAN_SOUND = /\b(?:laugh\w*|chuckl\w*|giggl\w*|sigh\w*|cry|cries|crying|sob\w*|weep\w*|scream\w*|gasp\w*|sniff\w*|groan\w*|moan\w*|whimper\w*|yell\w*|shout\w*)\b/i;
+// A caption: an opening bracket, then anything up to the next bracket of
+// either kind, then its closer if there is one.
+const CAPTION = /[[(]([^[\]()]*)[\])]?/g;
+// What Whisper says to near-silence or noise when it hears no speech at all.
+// Only dropped when the speech detector heard none either (vadMissed), so
+// my human saying "thank you" in a normal piece is never touched.
+const EMPTY_AUDIO_PHRASES = new Set(['thank you', 'thanks', 'thank you very much', 'thanks for watching', 'you', 'bye', 'okay', 'ok', 'so']);
+
+/**
+ * Remove Whisper's sound captions from a transcript, keeping human sounds.
+ * @param {string} text
+ * @param {{vadMissed?: boolean}} [opts]  the speech detector heard no speech in this clip
+ * @returns {{text: string, captions: string[]}} the words left, and the captions removed
+ */
+export function cleanTranscriptCaptions(text, { vadMissed = false } = {}) {
+  const captions = [];
+  let out = String(text ?? '').replace(CAPTION, (whole, inner) => {
+    const said = String(inner).trim();
+    if (said && HUMAN_SOUND.test(said)) return ` (${said.toLowerCase()}) `;
+    if (said) captions.push(said.toLowerCase());
+    return ' ';
+  });
+  out = out.replace(/[♪♫*]+/g, ' ').replace(/\s+/g, ' ').trim();
+  // Nothing but punctuation left over is no words.
+  if (!/[\p{L}\p{N}]/u.test(out)) out = '';
+  if (vadMissed && out && EMPTY_AUDIO_PHRASES.has(out.toLowerCase().replace(/[^\p{L}\s]/gu, '').trim())) {
+    captions.push(out.toLowerCase());
+    out = '';
+  }
+  return { text: out, captions };
+}

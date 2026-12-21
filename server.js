@@ -170,6 +170,7 @@ import {
 import { expandWindow } from './src/schedule/recurrence.js';
 import { selectModules, explainSelection, stickyModulesFor, tickSticky, TOOL_MODULES, shouldSurface, toolCeiling, enforceToolCeiling, anchorWithToolRoster } from './tool-surfacing.js';
 import { logTurn, readTurns, describeRound, toolNames, turnLogEnabled } from './src/diagnostics/turn-log.js';
+import { readCallEvents } from './src/voice/call-events.js';
 import { catchPromisesAfterTurn } from './src/schedule/promise-catch.js';
 import { readStewardshipState, recordRoutineReview } from './src/schedule/stewardship.js';
 import { buildNeedsLedger, isRoutineReviewDue, buildRoutineReviewSection, routineReviewHardDisabled } from './src/schedule/routine-review.js';
@@ -364,7 +365,7 @@ import { measureFootprint } from './src/voice/voice-footprint.js';
 import { listClips, measureClip, cachedFeatures, catalogueSummary } from './src/voice/voice-clips.js';
 import { currentAudioWorker as currentAudioWorkerShared, listeningWorker, stopAudioWorker, VOICE_HARD_DISABLED } from './src/voice/audio-worker-current.js';
 import { hearVoiceNotes, transcribeAsset, transcriptionAllowed, correctTranscript, resolveOfflineAsr, offlineAsrInstallState } from './src/voice/voice-transcribe.js';
-import { OFFLINE_ASR_MODELS, DEFAULT_OFFLINE_ASR } from './src/voice/offline-asr-models.js';
+import { OFFLINE_ASR_MODELS, DEFAULT_OFFLINE_ASR, offlineAsrPrecision } from './src/voice/offline-asr-models.js';
 import { enrollWard, enrollVillager, speakerModelPresent, speakerModelDir } from './src/voice/voice-enroll.js';
 import { pinAndInstallModel } from './src/voice/voice-pin.js';
 import { readVoiceprints, listVillagerPrints, deleteWardPrint, deleteVillagerPrint } from './src/voice/voiceprints.js';
@@ -2978,8 +2979,15 @@ app.get('/api/voice/asr-model', (_req, res) => {
       pinned: isPinned(modelById(m.catalogueId)),
       removable: m.key !== DEFAULT_OFFLINE_ASR,
     }));
-    res.json({ ok: true, options, selected: r.selectedKey, using: r.usingKey, present: r.present, fellBack: r.fellBack, installed });
+    res.json({ ok: true, options, selected: r.selectedKey, using: r.usingKey, present: r.present, fellBack: r.fellBack, installed, precision: offlineAsrPrecision(s) });
   } catch (err) { res.json({ ok: false, error: String(err?.message ?? err) }); }
+});
+
+// One line per finished piece of a call (call-events.js): how long it was, how
+// much was speech, which recogniser read it, the outcome. Newest first; no words.
+app.get('/api/voice/call-events', async (req, res) => {
+  const limit = Math.max(1, Math.min(1000, parseInt(req.query?.limit, 10) || 200));
+  res.json(await readCallEvents({ limit }));
 });
 
 // ── Voiceprint enrolment (voice Pass 4, §8) ────────────────────────────────

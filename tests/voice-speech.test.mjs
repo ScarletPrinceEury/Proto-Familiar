@@ -361,3 +361,29 @@ test('a short message stays a single piece, and junk yields none', () => {
   assert.deepEqual(splitForUtterances(''), []);
   assert.deepEqual(splitForUtterances(null), []);
 });
+
+// ── Whisper's sound captions (0.14.167) ─────────────────────────────────────
+import { cleanTranscriptCaptions } from '../src/voice/voice-speech.js';
+
+test('cleanTranscriptCaptions: captions of the surroundings go, words stay', () => {
+  // Shapes from the October Discord calls.
+  assert.deepEqual(cleanTranscriptCaptions('[static] [static] (static)').text, '');
+  assert.deepEqual(cleanTranscriptCaptions('[static (gun fires) [b [b (static buzzing) [b (clippers buzzing) (saw [static]').text, '');
+  assert.equal(cleanTranscriptCaptions('[blank (static) (air whooshing) we went the quiet way (air whooshing)').text, 'we went the quiet way');
+  assert.equal(cleanTranscriptCaptions('[BLANK_AUDIO]').text, '');
+  assert.equal(cleanTranscriptCaptions('Maybe that helps.').text, 'Maybe that helps.');
+  assert.deepEqual(cleanTranscriptCaptions('(wind blowing) hi').captions, ['wind blowing']);
+});
+
+test('cleanTranscriptCaptions: human sounds stay, crying included', () => {
+  assert.equal(cleanTranscriptCaptions('(c (laughs').text, '(laughs)');
+  assert.equal(cleanTranscriptCaptions('I was [Crying] earlier').text, 'I was (crying) earlier');
+  assert.equal(cleanTranscriptCaptions('(sighs) okay').text, '(sighs) okay');
+});
+
+test('cleanTranscriptCaptions: Whisper\'s empty-audio phrases go only when no speech was detected', () => {
+  assert.equal(cleanTranscriptCaptions('Thank you.').text, 'Thank you.');
+  assert.equal(cleanTranscriptCaptions('Thank you.', { vadMissed: true }).text, '');
+  assert.equal(cleanTranscriptCaptions('I need a minute', { vadMissed: true }).text, 'I need a minute');
+  assert.equal(cleanTranscriptCaptions('...').text, '');
+});

@@ -446,6 +446,7 @@ multi-calendar panel.
 - `POST /api/bridge/claude-code {message, newConversation?}` → `{ok, reply, toolsUsed, sessionId, notes, usage}` (0.14.88, `src/bridge/claude-code-bridge.js`): a Claude Code session's direct line to the Familiar. One ongoing conversation (id in `tomes/.claude-code-bridge.json`, `newConversation` starts another), stored as an ordinary session log (`location: {platform:'bridge', label:'Claude Code bridge'}`) with tool rounds in the web client's shape. Each turn goes through the real `/api/chat` (tools, enrichment, `[Now]`, turn log) with `speaker: 'Claude Code'`, `injectCorePrompts`, ward-private audience, the chat connection's own reasoning effort, max_tokens = the ward's own reply cap (`bridgeMaxTokens`, floor 8000: a fixed 8000 starved an always-on-thinking model at max effort into empty "length" turns, 0.14.96, and that failure now says what ran out), a 9-minute bound. 403 unless "Claude Code" is on `webSpeakers`.
 - `GET /api/identity-canaries` — the Familiar's canary stamps (0.14.79), read-only for the ward: each registered stamp with its state right now (checked against its file and against a ward-context `enrich('', {staticOnly:true})` identity block) plus recent state changes from `logs/identity-canary-events.jsonl`. The Familiar registers and retires stamps with its own tools.
 - `GET /api/turn-diagnostics?limit=N` — per-turn tool-loop diagnostics (each entry carries `tokens`, the turn's whole token cost summed over every round by `addUsage`, 0.14.96) (`src/diagnostics/turn-log.js` → `logs/turn-tools.jsonl`, rotated past 2 MB, 0.14.74): per live turn (web, voice, Discord) the tools offered and surfaced/requested modules, per round the finish reason, the calls the model sent, whether they ran or were **dropped** (calls on a round that didn't end with `finish_reason: 'tool_calls'`), and whether the web client was retrying after tools had already run (`clientAttempt` in the `/api/chat` body). Newest first. Diagnostics only; off-switch `PROTO_FAMILIAR_TURN_LOG_DISABLED=1`.
+- `GET /api/voice/call-events?limit=N` — one line per finished piece of a call (`src/voice/call-events.js` → `logs/voice-call-events.jsonl`, 0.14.167): outcome, engine, clip/speech seconds, captions removed; no words.
 - `GET /api/discord-writes` — the villager-write audit trail (`discord-write-log.js` → `logs/discord-writes.jsonl`): every state-mutating tool a villager triggered through the Familiar on Discord, with who caused it. Newest first.
 
 **Web search (the Settings "Configure search backend" modal):**
@@ -4503,3 +4504,54 @@ recogniser config.
   reports `{options:[{key,label,installed,pinned,removable}], selected, using, present, fellBack, installed}`
   for the picker (the ✓/remove/status). Setting: `voiceOfflineAsrModel` (synced, default `sensevoice`).
   (`npm run pin:whisper` / `pin:parakeet` remain the maintainer re-pin path.)
+- **Tests never touch the real models folder (0.14.167).** `resolveOfflineAsr` / `offlineAsrModelPresent`
+  / `offlineAsrInstallState` take an optional `{ audioDir }`. A test that placed fake model files in
+  the real `models/audio` and wiped them afterwards deleted the ward's installed Whisper and
+  SenseVoice when the suite ran in the main checkout (2026-10-29); calls fell back to the 20 M live
+  recogniser for weeks. `tests/no-real-models-dir.test.mjs` fails on any test that builds a path into
+  the real folder.
+
+## How a call hears over street noise (0.14.167)
+
+Reported: on Discord calls during walks, Eury heard "(static)", "(air whooshing)" or a stray "[b"
+in place of the ward's words, and every passing car became a turn. Cause: the piece the accurate
+model re-read was cut wherever the 20 M streaming zipformer's trailing-silence endpoint fired. That
+model hears speech under noise as silence, so it cut mid-sentence and handed Whisper clips that were
+mostly noise, which Whisper captioned instead of transcribing; language detection per clip drifted
+too (French in a call, Russian on the bench).
+
+- **Pieces are cut by the Silero speech detector (`src/voice/call-vad.js`).** Each call stream
+  opened with `offlineFinal` and a `vadModelDir` gets its own detector in the worker
+  (`buildCallSegmenter`). `createCallSegmenter({vad})` feeds whole 512-sample windows, keeps the last
+  28 s of raw audio in a ring, and returns each finished piece padded 0.25 s from that ring; the
+  worker reads pieces in order (`dec.chain`). The live recogniser's endpoint then only keeps its
+  partials fresh (barge-in still uses them). At a stop (Discord speaking-end, push-to-talk release,
+  hang-up) the piece in progress finishes; if the detector found no speech since the previous stop,
+  the whole stretch is still read (`vadMissed`), so a voice it missed is never dropped unread. An
+  empty Whisper read of a speech piece stays empty (the zipformer's guess at the same noise isn't
+  used). Detector model absent → the old endpoint cuts, logged.
+- **Call language and the Whisper copy.** `offlineRecognizerConfig` takes `language` (the call
+  language picker, `voiceAsrLanguage`; SenseVoice only pins one it knows) and `precision`
+  (`voiceOfflineAsrPrecision`: `compact` = int8, default; `full` = fp32). Both copies stay on disk;
+  the worker's `load` reloads `asr-offline` when kind/language/precision change. The voice pane shows
+  the switch when Whisper is picked and installed.
+- **What reaches me (`call-engine.js` `handleAsrFinal`).** `cleanTranscriptCaptions` (voice-speech.js)
+  removes Whisper's captions of the surroundings and keeps human sounds ("(laughs)", "(crying)");
+  Whisper's empty-audio phrases ("Thank you.") are dropped only on a `vadMissed` stretch. A piece the
+  detector heard ≥0.5 s of speech in but no words came out of becomes one plain note
+  (`unheardNote`: "[My human said something here, but it was too noisy for me to make out the words.]");
+  more such pieces within 60 s with no words between fold into the next turn that has words
+  (`UNHEARD_EARLIER_NOTE`). Noise with no speech makes no turn.
+- **One source for both surfaces (`src/voice/call-asr-options.js`).** `callAsrOptions` gives the engine
+  the live/accurate model dirs, language, precision, detector dir and the call log for Discord voice
+  and the web call alike; `callAsrLanguage` replaced the two copies of `asrLang`. Off-switch:
+  `PROTO_FAMILIAR_VOICE_CALL_VAD_DISABLED=1` (back to endpoint cuts).
+- **Call log (`src/voice/call-events.js`).** One line per finished piece in `logs/voice-call-events.jsonl`
+  (rotated past 2 MB through the shared `src/util/jsonl-log.js`, which `turn-log.js` now uses too):
+  surface, outcome (turn / silence / noise / unheard / unheard-folded), engine, clip and speech
+  seconds, peak, captions removed, word count. No words. `GET /api/voice/call-events?limit=N`. Off with
+  `PROTO_FAMILIAR_VOICE_CALL_LOG_DISABLED=1`.
+- **Bench and the real-model test.** `tests/call-hearing-real.test.mjs` runs speech with a car through
+  it, then a car alone, through the real worker; it runs only with `PF_REAL_MODELS_DIR` pointing at an
+  installed `models/audio` (read-only). On a 48 s synthetic walk at 0 dB broadband noise, endpoint cuts
+  kept 54 of 96 reference words and lost a 17 s sentence entirely; detector cuts kept 92.

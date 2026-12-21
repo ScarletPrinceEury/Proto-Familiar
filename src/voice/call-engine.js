@@ -38,12 +38,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pcm16ToFloat } from './voice-audio-features.js';
 import { readJsonStateSync } from '../util/json-state.js';
-import { normalizeTranscriptCase } from './voice-speech.js';
+import { normalizeTranscriptCase, cleanTranscriptCaptions } from './voice-speech.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_TOMES_DIR = path.join(REPO_ROOT, 'tomes');
 const CALL_STATE_FILE = '.call-state.json';
+
+// ── Speech no words came out of (0.14.167) ──────────────────────────────────
+// When the speech detector heard someone talking in a piece but the accurate
+// model found no words (street noise), I get one plain note so I know words
+// were lost and can ask. A run of such pieces with no words between gets one
+// note; the rest fold into the next turn that has words.
+export const UNHEARD_MIN_SPEECH_SEC = 0.5;
+export const UNHEARD_NOTE_GAP_MS = 60_000;
+export const UNHEARD_EARLIER_NOTE = '[Before this, a bit more of what my human said was too noisy to make out.]';
+export function unheardNote(speakerRef) {
+  return speakerRef === 'ward'
+    ? '[My human said something here, but it was too noisy for me to make out the words.]'
+    : '[Someone in the call said something here, but it was too noisy for me to make out the words.]';
+}
 
 // A speaker embedding needs only a few seconds; cap the per-utterance capture so
 // a long press can't grow the buffer without bound. 16 kHz mono PCM16 ⇒ ~15 s.
@@ -95,6 +109,10 @@ export function createCallEngine({
   streamingModelDir = '', // asr-streaming model dir; loaded once on call start
   offlineModelDir = '',   // asr-offline model dir; string OR () => string (the ward's selected model, resolved at call start)
   offlineModelKind = 'sensevoice', // model family for the recogniser config; string OR () => string
+  offlineLanguage = '',   // the ward's call language for the accurate model ('' = detect); string OR () => string
+  offlinePrecision = 'compact', // which copy of the accurate model: 'compact' (int8) | 'full'; string OR () => string
+  vadModelDir = '',       // Silero speech detector dir: cuts pieces where speech is; string OR () => string ('' = old endpoint cuts)
+  recordEvent = null,     // (entry) => void — one line per finished piece for the call log (call-events.js); null = off
   offlineFinal = () => false, // hybrid ASR: re-transcribe each utterance with the offline model
   ensureOffline = null,   // async () => fetch the offline model if missing (no-op if present)
   turnSettleMs = () => 0, // coalesce utterances within this gap into one turn (0 = reply per utterance)
@@ -133,6 +151,10 @@ export function createCallEngine({
   let heardWhileSpeaking = 0;  // partials that landed during my current playback — the barge window's signal
   let bargeSkip = null;        // why the last in-window partial did NOT stop me (too-short / filtered-as-noise)
   let lastUserAudioAt = 0;     // last inbound audio frame — tells us my human is mid-utterance
+  // Speech the detector heard but no words came out of (street noise). One
+  // note per stretch; repeats fold into the next turn that has words.
+  let lastUnheardNoteAt = 0;
+  let unheardSinceNote = 0;
   let proactiveTimer = null;
   const PROACTIVE_QUIET_MS = 1500;   // this much quiet from my human before it counts as a gap
 
@@ -287,7 +309,12 @@ export function createCallEngine({
     // Un-shout the streaming zipformer's ALL-CAPS output before it drives a
     // turn — a wall of capitals confuses the LLM (reads as shouting/acronyms).
     // A no-op on already-cased text (SenseVoice ITN, the hybrid final).
-    const text = normalizeTranscriptCase(String(msg.text ?? '').trim());
+    // Whisper's captions of the surroundings ("[static]", "(air whooshing)") are
+    // not my human's words; human sounds ("(laughs)") stay (voice-speech.js).
+    const { text: spoken, captions } = cleanTranscriptCaptions(String(msg.text ?? '').trim(), { vadMissed: msg.vadMissed === true });
+    const text = normalizeTranscriptCase(spoken);
+    // The speech detector heard someone talking in this piece.
+    const heardSpeech = msg.vad === true && msg.vadMissed !== true && Number(msg.speechSec) >= UNHEARD_MIN_SPEECH_SEC;
     // The peak + duration make an empty result diagnosable: a low peak means
     // silence (a dead/muted mic or the wrong input device); a healthy peak with
     // no words means real sound the model did not recognise (format, accent,
@@ -299,13 +326,43 @@ export function createCallEngine({
     // guessed as words — traffic heard as Chinese) is treated like silence: no
     // turn, no memory. Named in the log so a real drop is diagnosable.
     const noise = Boolean(text) && !transcriptFilter(text);
-    const metaStr = `peak=${msg.peak ?? '?'} ${msg.seconds ?? '?'}s${eng}${noise ? ' DROPPED-noise' : ''}`;
+    const vadStr = msg.vad ? ` speech=${msg.speechSec ?? 0}s${msg.vadMissed ? ' detector-heard-none' : ''}` : '';
+    const capStr = captions.length ? ` captions-removed=${captions.length}` : '';
+    const metaStr = `peak=${msg.peak ?? '?'} ${msg.seconds ?? msg.clipSec ?? '?'}s${vadStr}${eng}${capStr}${noise ? ' DROPPED-noise' : ''}`;
     log(`asr-final on stream ${msg.streamId}: ${text ? `"${text}"` : '(empty — no words recognised)'} [${metaStr}]`);
 
     const adapterRef = speakerForStream(msg.streamId);
     const s = adapterRef ? call.streams.get(adapterRef) : null;
+    const record = (outcome) => {
+      if (!recordEvent) return;
+      try {
+        recordEvent({
+          callId: call?.callId ?? null, adapter: call?.adapter?.id ?? null, speaker: adapterRef ?? null, outcome,
+          engine: msg.asrEngine ?? null, ...(msg.asrOfflineNote ? { engineNote: msg.asrOfflineNote } : {}),
+          clipSec: msg.clipSec ?? null, ...(msg.seconds != null ? { streamSec: msg.seconds } : {}),
+          ...(msg.peak != null ? { peak: msg.peak } : {}),
+          vad: msg.vad === true, ...(msg.vad ? { speechSec: msg.speechSec ?? 0 } : {}), ...(msg.vadMissed ? { vadMissed: true } : {}),
+          words: text ? text.split(/\s+/).length : 0, captions,
+        });
+      } catch { /* the log never touches the call */ }
+    };
+
+    if ((!text || noise) && heardSpeech && adapterRef) {
+      // Someone was talking, and no words came out (street noise). I'm told
+      // once, plainly; more of the same before any words fold into the next turn.
+      if (!lastUnheardNoteAt || now() - lastUnheardNoteAt >= UNHEARD_NOTE_GAP_MS) {
+        lastUnheardNoteAt = now();
+        record('unheard');
+        queueUtterance(adapterRef, unheardNote(adapterRef), { unheard: true });
+      } else {
+        unheardSinceNote++;
+        record('unheard-folded');
+      }
+      return;
+    }
 
     if (!text || noise) {
+      record(noise ? 'noise' : 'silence');
       // Silence or dropped noise. Clear any embedding buffer so it never spans
       // into the next utterance on a mixed stream, and — when nothing is settling
       // — release my human from "Thinking…" so the call is usable again.
@@ -341,7 +398,11 @@ export function createCallEngine({
         } catch (err) { log(`diarize failed (attributing to ${ref}): ${err?.message ?? err}`); }
       }
     }
-    if (call) queueUtterance(ref, text, speakerInfo);   // settle → serialised dispatcher
+    record('turn');
+    let turnText = text;
+    if (unheardSinceNote > 0) { turnText = `${UNHEARD_EARLIER_NOTE} ${text}`; }
+    unheardSinceNote = 0; lastUnheardNoteAt = 0;   // words got through; a later noisy stretch gets its own note
+    if (call) queueUtterance(ref, turnText, speakerInfo);   // settle → serialised dispatcher
   }
 
   async function handleAudio({ callId, speakerRef, pcm } = {}) {
@@ -351,8 +412,9 @@ export function createCallEngine({
     let s = call.streams.get(speakerRef);
     if (!s) {
       const streamId = nextStreamId++;
-      const r = await worker.request({ op: 'asrStream', streamId, offlineFinal: call.offlineFinal === true });
+      const r = await worker.request({ op: 'asrStream', streamId, offlineFinal: call.offlineFinal === true, ...(call.vadModelDir ? { vadModelDir: call.vadModelDir } : {}) });
       if (!r?.ok) { log(`asrStream open failed for ${speakerRef}: ${r?.reason ?? '?'}`); return; }
+      if (call.vadModelDir) log(r.vad ? `speech detector on for ${speakerRef} — pieces are cut where the speech is` : `speech detector off for ${speakerRef} (${r.vadNote ?? 'not available'}) — pieces are cut by the live recogniser`);
       s = { streamId, frames: 0, bytes: 0 };
       call.streams.set(speakerRef, s);
       // The first audio frame of a press — proof the capture path works end to
@@ -580,6 +642,8 @@ export function createCallEngine({
     // streaming-only rather than failing the call (graceful degradation).
     const offDir  = typeof offlineModelDir  === 'function' ? offlineModelDir()  : offlineModelDir;
     const offKind = typeof offlineModelKind === 'function' ? offlineModelKind() : offlineModelKind;
+    const offLang = String((typeof offlineLanguage === 'function' ? offlineLanguage() : offlineLanguage) ?? '');
+    const offPrec = (typeof offlinePrecision === 'function' ? offlinePrecision() : offlinePrecision) === 'full' ? 'full' : 'compact';
     const useOffline = Boolean(offlineFinal()) && Boolean(offDir);
     let offlineReady = false;
     if (useOffline) {
@@ -589,9 +653,9 @@ export function createCallEngine({
       // model. This is what makes the hybrid setting a real capability instead of
       // a switch with no model behind it.
       if (ensureOffline) ensureOffline().catch(() => {});
-      const off = await worker.request({ op: 'load', role: 'asr-offline', modelDir: offDir, kind: offKind }, { timeoutMs: 60000 }).catch((e) => ({ ok: false, reason: String(e?.message ?? e) }));
+      const off = await worker.request({ op: 'load', role: 'asr-offline', modelDir: offDir, kind: offKind, language: offLang, precision: offPrec }, { timeoutMs: 120000 }).catch((e) => ({ ok: false, reason: String(e?.message ?? e) }));
       offlineReady = Boolean(off?.ok);
-      if (offlineReady) log(`hybrid ASR on — the accurate offline model is loaded (${offKind})${off?.alreadyLoaded ? ' (already resident)' : ''}`);
+      if (offlineReady) log(`hybrid ASR on — the accurate offline model is loaded (${offKind}, ${offPrec}, language ${offLang || 'detect'})${off?.alreadyLoaded ? ' (already resident)' : ''}`);
       else log(`accurate transcription model not ready (${off?.reason ?? 'unknown'}) — this call uses streaming transcripts (the model may be downloading; the next call will use it)`);
     }
 
@@ -599,7 +663,9 @@ export function createCallEngine({
     try { joined = await adapter.joinCall(target); }
     catch (err) { return { ok: false, reason: 'join-failed', detail: String(err?.message ?? err) }; }
 
-    call = { callId: joined?.callId ?? `call-${now()}`, adapter, startedAt: now(), streams: new Map(), offlineFinal: offlineReady };
+    const vadDir = offlineReady ? String((typeof vadModelDir === 'function' ? vadModelDir() : vadModelDir) ?? '') : '';
+    lastUnheardNoteAt = 0; unheardSinceNote = 0;
+    call = { callId: joined?.callId ?? `call-${now()}`, adapter, startedAt: now(), streams: new Map(), offlineFinal: offlineReady, vadModelDir: vadDir };
     unsub = worker.on(onWorkerFrame);
     await writeCallState(true);
     log(`call ${call.callId} started on ${adapter.id}`);

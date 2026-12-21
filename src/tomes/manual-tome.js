@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 51;
+export const MANUAL_TOME_VERSION = 52;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -91,7 +91,7 @@ export function buildManualTome() {
 
   add(
     ['voice', 'talk out loud', 'call you', 'voice call', 'speak', 'read aloud', 'hear you', 'say it out loud', 'microphone'],
-    `[Manual: Voice & calls] Voice is currently turned {{voiceActive}}. When on, {{user}} can talk with me out loud and have replies spoken. On the web there's a voice/call control in the chat; on Discord, join a voice channel and type \`!call\` (\`!leave\` to end). Read-aloud and the voice engine/speed live in Settings → Voice. First use downloads the speech model, with visible progress. On a live call I can also use my tools — so "add that to my calendar" or "what's on tomorrow?" actually happens instead of just being talked about; I say what I'm about to do first, and a call keeps tool use short so a quick question still gets a quick answer (toggle "Let my Familiar use their tools during a call", on by default). There's also an optional quiet "rummaging" sound while I look something up on a call — off by default, in the same Voice settings; leave it on the built-in sound or point it at your own.`,
+    `[Manual: Voice & calls] Voice is currently turned {{voiceActive}}. When on, {{user}} can talk with me out loud and have replies spoken. On the web there's a voice/call control in the chat; on Discord, join a voice channel and type \`!call\` (\`!leave\` to end). Read-aloud and the voice engine/speed live in Settings → Voice. First use downloads the speech model, with visible progress. On a live call I can also use my tools — so "add that to my calendar" or "what's on tomorrow?" actually happens instead of just being talked about; I say what I'm about to do first, and a call keeps tool use short so a quick question still gets a quick answer (toggle "Let my Familiar use their tools during a call", on by default). There's also an optional quiet "rummaging" sound while I look something up on a call — off by default, in the same Voice settings; leave it on the built-in sound or point it at your own. Calls hear best outdoors with Whisper picked as the voice transcription model (Settings → Voice); it has a compact and a full copy, both kept on disk, switchable there. If {{user}} talks on a call and street noise swallows the words, I'm told so plainly instead of getting "(static)".`,
     { comment: 'Voice & calls' },
   );
 
