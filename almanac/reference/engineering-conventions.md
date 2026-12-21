@@ -131,6 +131,9 @@ sources:
   - id: excerpt-cases-fixture
     type: file
     path: tests/fixtures/excerpt-cases.json
+  - id: no-real-models-dir-test
+    type: file
+    path: tests/no-real-models-dir.test.mjs
 ---
 
 # Engineering Conventions
@@ -1064,3 +1067,27 @@ form: a test with an assertion that is a tautology (asserting a literal, or asse
 test itself just set) is indistinguishable from a comment at review time, and it rots exactly like
 an unasserted narration does — it just takes longer to notice because the test suite stays green, rather than reading plainly as
 a no-op on review.
+
+## A test fixture in the real on-disk state directory is a live hazard, not a sandbox
+
+A test that needs real files to exist (model weights, a settings file, an installed asset) must
+create them in a temp directory and pass that path in, never write them into the actual
+repo-relative directory the running app reads at runtime — even "cleans up after itself"
+afterward is not enough, because the test run and a ward's live app can address the same path.
+On 2026-10-29, a test for the voice offline-ASR picker placed fake model files directly in the
+real `models/audio` and deleted them once it finished; run in the main checkout rather than an
+isolated copy, it deleted the ward's actually-installed Whisper and SenseVoice models instead of
+only its own fakes. Calls silently fell back to the tiny 20 M live recogniser for weeks, because
+nothing about a passing test suite says "and by the way, it also deleted your installed models."
+See [Voice](../architecture/voice)'s speech-detector section for the feature work this surfaced
+during.
+
+The fix generalizes past that one test: `tests/no-real-models-dir.test.mjs` scans every test
+file's source for a path built from the repo's real model-directory constants or a
+`path.join(ROOT, 'models')` shape, and fails the suite if any test outside itself contains one
+[@no-real-models-dir-test]. This is a structural gate rather than a one-off cleanup of the
+offending test — it fails a *future* test that makes the same mistake, not just the one that
+already did. The general rule: a test's dependency on on-disk state must be injectable (a
+directory parameter, an env override, a constructor argument), and a repo-wide grep-shaped check
+is a cheap way to enforce "never touch the real one" for any directory where the running app's
+own data and the test's throwaway fixtures could otherwise collide.
