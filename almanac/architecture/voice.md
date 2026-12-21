@@ -110,6 +110,21 @@ sources:
   - id: llm-call-js
     type: file
     path: llm-call.js
+  - id: call-vad-js
+    type: file
+    path: src/voice/call-vad.js
+  - id: call-asr-options-js
+    type: file
+    path: src/voice/call-asr-options.js
+  - id: call-events-js
+    type: file
+    path: src/voice/call-events.js
+  - id: audio-worker-mjs
+    type: file
+    path: src/voice/audio-worker.mjs
+  - id: no-real-models-dir-test
+    type: file
+    path: tests/no-real-models-dir.test.mjs
 ---
 
 # Voice
@@ -137,10 +152,13 @@ that curates aged voice-clip sounds without ever touching their transcripts
 into a live Discord call's attached text chat become a spoken turn in that same call
 [@call-engine-js]; making the Whisper/Parakeet offline-ASR upgrades actually installable
 in-app (0.11.117-alpha), after the opt-in download path had shipped scaffolded but unfinished
-[@offline-asr-models]; and an empty-turn retry on the live call path (0.14.47-alpha) that
+[@offline-asr-models]; an empty-turn retry on the live call path (0.14.47-alpha) that
 tells a transient provider hiccup apart from exhausted quota, built on top of a fix that
 stops a budget-exhausted reasoning turn from being spoken aloud as raw chain-of-thought
-[@voice-chat-turn-js]. See [Vision and media](vision-and-media) for the sibling
+[@voice-chat-turn-js]; and a per-call Silero speech detector (0.14.167-alpha) that replaced
+the live recogniser's trailing-silence endpoint as the thing that decides where a spoken piece
+is cut, after street noise on Discord walk calls was getting captioned by Whisper as if it were
+the ward's words [@call-vad-js]. See [Vision and media](vision-and-media) for the sibling
 multimodal-input milestone that voice's media storage reuses.
 
 ## The footprint budget: disk as an accessibility constraint
@@ -791,6 +809,74 @@ ever came back [@offline-asr-resolve-test]. The fix as a whole was verified
 the same way the bug was found — by downloading and extracting both real
 archives with the repo's own `extractArchive` and reading the result, rather
 than trusting the catalogue's assumed filenames.
+
+## Hearing over street noise: a speech detector replaces the endpoint (0.14.167-alpha)
+
+On Discord calls during walks, Whisper's final transcript came back as a caption of the
+surroundings — `"(static)"`, `"(air whooshing)"`, or a caption cut off mid-word like `"[b"` —
+in place of the ward's actual words, and every passing car became a turn
+[@call-vad-js]. The cause was upstream of Whisper: the piece Whisper re-read was cut wherever
+the live 20 M streaming zipformer's trailing-silence endpoint decided an utterance had ended,
+and that small model hears speech under noise as silence. It cut mid-sentence and handed
+Whisper a clip that was mostly wind and traffic; Whisper dutifully captioned the noise, and its
+per-clip language guess drifted with it (French mid-call, Russian on a bench run)
+[@call-vad-js]. A 48 s synthetic walk at 0 dB broadband noise, run through the real worker, made
+the size of the loss concrete: endpoint-driven cuts kept 54 of 96 reference words and lost a
+17-second sentence entirely; detector-driven cuts kept 92 of 96 [@architecture-doc].
+
+**`call-vad.js`'s `createCallSegmenter` cuts pieces where the speech actually is, not where the
+live model guesses it ends.** Each call stream that has an offline (accurate) pass enabled and a
+detector model available gets its own Silero v5 segmenter, built once per stream by the audio
+worker's `buildCallSegmenter` [@audio-worker-mjs], fed whole 512-sample windows; it
+keeps the last 28 seconds of raw audio in a ring buffer (`CALL_VAD.holdSec`) and returns each
+finished piece padded 0.25 s on either side from that ring, so Whisper gets a little context
+around the speech rather than a hard cut at the detector's own boundary [@call-vad-js]. Pieces
+are read in order as the detector finishes them; the live streaming recogniser's endpoint still
+fires, but only to keep barge-in partials fresh — it no longer decides where the accurate pass's
+clip boundary falls [@architecture-doc]. At a stop (Discord speaking-end, push-to-talk release,
+hang-up) the segmenter finishes whatever piece was in progress; if the detector found no speech
+at all since the previous stop, the whole stretch is still handed to the accurate pass as a
+`vadMissed` fallback, so a voice the detector failed to flag is never silently dropped unheard
+[@call-vad-js]. Off-switch: `PROTO_FAMILIAR_VOICE_CALL_VAD_DISABLED=1` reverts to the old
+endpoint-driven cuts [@call-asr-options-js].
+
+**The same change threads the call language and a compact/full precision choice through one
+shared options builder.** `call-asr-options.js`'s `callAsrOptions` is the single source both
+call surfaces (Discord voice and the web call) read for the live model dir, the resolved
+offline (accurate) model, the call language, the detector model dir, and the call-log
+recorder — a change to how a call listens lands on both surfaces by construction, not by
+remembering to update two copies [@call-asr-options-js]. `voiceOfflineAsrPrecision`
+(`offlineAsrPrecision()` in `offline-asr-models.js`) switches Whisper between a `compact`
+(int8, default, faster) and a `full` (fp32, a little more accurate) copy; both stay installed on
+disk at once, so switching the setting is a reload, never a new download — a ward decision dated
+2026-12-21 [@offline-asr-models].
+
+**What reaches the Familiar is shaped, not just transcribed.** `voice-speech.js`'s
+`cleanTranscriptCaptions` strips Whisper's bracketed captions of the surroundings but keeps a
+caption of a human sound — a laugh, a sigh, crying — because that is something the ward did, and
+crying in particular can matter [@voice-speech]. In `call-engine.js`'s `handleAsrFinal`, a piece
+the detector heard real speech in but that produced no words becomes one plain first-person note
+(`unheardNote`, "too noisy for me to make out the words"); further such pieces within 60 seconds
+(`UNHEARD_NOTE_GAP_MS`) fold silently into the next turn that does have words instead of
+repeating the note every time a car passes; a piece with no detected speech and no words makes no
+turn at all [@call-events-js]. `logs/voice-call-events.jsonl` (`call-events.js`,
+`GET /api/voice/call-events`, off with `PROTO_FAMILIAR_VOICE_CALL_LOG_DISABLED=1`) records one
+line per finished piece — surface, outcome, engine, clip/speech seconds, peak, captions removed,
+word count — with no words, so the October incident's blind spot (nothing but the session log's
+text said how a piece was handled) cannot recur unnoticed [@call-events-js].
+
+**The incident that follows from testing this pipeline for real.** Verifying the fix meant
+running real model files through the pipeline rather than only pure-function fakes. A prior test
+had placed fake model files directly in the repo's real `models/audio` and deleted them
+afterward; run in the main checkout, that test deleted the ward's actually-installed Whisper and
+SenseVoice models on 2026-10-29, and calls silently fell back to the tiny 20 M live recogniser
+for weeks with nothing surfacing the regression [@no-real-models-dir-test]. The fix is a
+structural gate, not a one-off cleanup: `tests/no-real-models-dir.test.mjs` scans every test file
+for a path built from the repo's real model-directory constants or a `path.join(ROOT, 'models')`
+shape and fails the suite if one exists outside this file itself; a test that needs real model
+files now takes an injectable temp directory instead [@no-real-models-dir-test]. See
+[Engineering conventions](../reference/engineering-conventions) for this as a general rule about
+tests and real on-disk state, not just this one incident.
 
 ## What Pass 0 flagged for later passes
 
