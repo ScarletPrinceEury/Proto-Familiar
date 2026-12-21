@@ -110,6 +110,9 @@ sources:
   - id: schedule-availability-js
     type: file
     path: src/schedule/schedule-availability.js
+  - id: reminder-text-js
+    type: file
+    path: src/schedule/reminder-text.js
 ---
 
 # Unruh
@@ -486,6 +489,35 @@ are matched per date, and a cancelled date on either side does not count as a st
 stand-in check reads the window itself rather than reusing the alert pass's own read, so the
 existing alert window and its size limit are unaffected, and a failed read is treated as
 covering nothing rather than suppressing alerts it could not actually check [@event-alerts-js].
+
+### A reminder's message keeps up with its own fire time (0.14.164)
+
+Re-timing a reminder moves when it fires but, before this fix, left its message exactly as
+written. A reminder worded "pick this up at 11:45" that got moved to fire at 9:30 still said
+11:45 — the message and the clock it was created against had drifted apart, and nothing
+flagged it. `src/schedule/reminder-text.js` closes this with two small, pure functions, both
+following the exact-values rule (code owns the clock, never the model) [@reminder-text-js]:
+
+- **`fillReminderTime(message, whenIso)`** replaces every literal `{time}` in a reminder's
+  message with its fire time's `HH:MM` when the reminder actually goes out
+  (`reminders-loop.js`'s delivery path), so a reminder authored once can say "it's `{time}`" and
+  always be right, however many times it gets moved [@reminder-text-js] [@reminders-loop-js].
+- **`staleTimeIn(message, oldWhenIso, newWhenIso)`** checks whether a message still names the old
+  clock time (matching "11:45", "11.45", or "11h45" forms) after a move to a different time.
+  `schedule_edit`'s `reminder` branch (`cerebellum.js`) calls it on every `when` change against a
+  reminder, and when it finds a match, appends a note to the edit's own result: the message still
+  says the old hour, `schedule_edit` with a new `message` rewrites it, and `{time}` in a message
+  always shows the real time [@cerebellum-js] [@reminder-text-js].
+
+`schedule_edit` also gained a plain `message` argument for rewording a reminder directly (not
+only via `event_id`), and `schedule_find` now shows a matched reminder's own message — in the
+ward's own room only, the same `wardPrivate` gate that already keeps `schedule_find`'s detail
+search out of a villager's reach — so "what does this reminder actually say" is answered without
+the ward having to wait for it to fire [@cerebellum-js]. Ward decision: a reminder with a set
+fire time keeps being offered among the Familiar's own stewardship surfacing candidates, rather
+than being treated as noise to filter out — the ward routinely relies on several reminders for
+one underlying thing, so more than one live reminder about the same event is expected, not a
+sign of duplication to clean up.
 
 ### Schedule availability used to read less than a day of a week it reported on (0.14.158)
 

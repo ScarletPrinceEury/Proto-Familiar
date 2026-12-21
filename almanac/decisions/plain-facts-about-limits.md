@@ -87,7 +87,11 @@ all landing together in 0.14.83-alpha:
   budget instead of being copy-pasted into each [@cerebellum-js] [@server-js]. See [Engineering
   conventions](../reference/engineering-conventions), RULE B, for the budget-exhaustion-is-never-silence
   rule this note is the reference implementation of; this decision is why the note's *wording*
-  changed, not just its mechanism.
+  changed, not just its mechanism. A third sibling constant in the same voice,
+  `CALL_TIMEOUT_NOTE` (0.14.165), closes a turn the same way when a single model call times out
+  on its own per-call limit after a tool round already ran — see [Stall resilience](../architecture/stall-resilience)'s
+  "A timed-out call after tool rounds ran closes in words, not a throw" section for the
+  `closeOnCallTimeout` opt-in mechanism.
 - **The last-turn line**, `lastTurnRecord` in `message-sanitize.mjs`, which tells the Familiar
   at the start of its next turn what its previous turn actually ran. The mechanism itself is
   older than this decision — it shipped in 0.14.76-alpha to close a gap in `collapseToolTurns`

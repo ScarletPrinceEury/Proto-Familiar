@@ -785,6 +785,18 @@ generated `docs/prompt-catalog.html` is committed as a snapshot (so it opens wit
 and is deliberately a local file, not something published externally, because it surfaces the
 Familiar's own inner-voice and care-related framing verbatim [@build-prompt-catalog].
 
+## A test that passes its own fake must not reach the real store (0.14.164)
+
+A function that takes an injectable dependency (a fake `set`, say) and also has a second step with
+its own default (the real intention list in Unruh) will, in a test that only fakes the first, start
+the real Unruh and Phylactery children through `startThalamus()`. The test still passes, and then
+its process never exits: the full suite hung twice this way, with no failing test to point at. The
+rule: a real store is only the default when the caller uses the real primary path too; when the
+caller injected its own, the extra step is skipped. Two habits catch the class quickly: run the full
+suite with `--test-timeout` and watch for a log that stops growing (the still-running child
+processes name the stuck file), and stage new modules before a route test, because the isolated
+server copy (`tests/helpers/boot-server.mjs`) only copies files git tracks.
+
 ## Test discipline: assert, not narrate
 
 A test file must contain assertions. A passing test that is mostly prose narration

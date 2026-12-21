@@ -315,6 +315,9 @@ Ponderings are not written to Phylactery, the canonical store, because they are 
   why `drawn_to` curiosities exist, and the `related_to` threading behavior detailed above.
 - [Villager proactive context](villager-proactive-context) — Stage 3's full villager-tell
   lifecycle and its other creation path, the `note_to_tell_villager` chat tool.
+- [Noticing](noticing) — the tells-delivery fix (0.14.164) for the ordinary ward tells created
+  here via `storeTellAsIntention`, including how a later ponder on the same thread joins a tell
+  already waiting instead of minting a new one.
 - [Ward Discord console](ward-console) — the `!queue`/`!connection` menu-driven ward commands;
   `!consolidate` above is a simpler, menu-free sibling gated by the same ward-DM-only boundary.
 - [Engineering conventions](../reference/engineering-conventions) — the console↔UI parity rule
