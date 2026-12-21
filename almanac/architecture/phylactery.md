@@ -2,6 +2,10 @@
 title: Phylactery
 topics: [architecture, phylactery, backup]
 sources:
+  - id: snapshot-py
+    type: file
+    path: phylactery/src/phylactery/snapshot.py
+    note: "auto_snapshot coalescing, prune_snapshots keep rule (0.14.166)"
   - id: claude-md
     type: file
     path: CLAUDE.md
@@ -296,6 +300,25 @@ commit shape: a preview call returns a manifest and a `purgeToken`, and the dest
 requires that token [@phylactery-design]. Single-record deletion (`mem_delete(id)`) does not
 need this because the id itself is the confirmation the Familiar already holds a specific
 target, not a wildcard match.
+
+## Undo snapshots are kept by a rule (0.14.166)
+
+Every destructive op (a memory, identity or graph edit or delete) takes a full `VACUUM INTO` copy
+of the database first, so a bad decision can be undone. Nothing ever removed one: by December 2026
+there were 1,121 copies, 14 GB, against a live database of under 20 MB. With the ward, the pile was
+thinned by hand once (keeping all of June's, the copies from right before 0.13 and 0.14, and the
+latest five), and the rule that now runs on its own keeps it from growing back [@snapshot-py]:
+
+- **One copy per burst.** Destructive ops within 60 seconds share the snapshot taken before the
+  first of them, so a batch delete makes one copy, and restoring it undoes the whole burst.
+- **What stays.** After each new copy, `prune_snapshots` keeps the very first, the newest five, and
+  the newest copy made under each 0.X Proto-Familiar version, which is the one from right before the
+  next big update. Each copy records the running version (`app_version`, migration 0009, from
+  `PROTO_FAMILIAR_VERSION`, which thalamus passes at spawn).
+- **What the rule never touches.** Copies from before versions were recorded (the hand-curated set)
+  are never removed automatically.
+- **Honest restore list.** A row whose file is gone is dropped. Pruning never raises; a failure
+  logs and removes nothing.
 
 ## Encrypted backup
 

@@ -38,6 +38,18 @@ sources:
   - id: noticing-reliability-test
     type: file
     path: tests/noticing-reliability.test.mjs
+  - id: next-contact-js
+    type: file
+    path: src/schedule/next-contact.js
+  - id: pondering-js
+    type: file
+    path: src/pondering/pondering.js
+  - id: unruh-intention-py
+    type: file
+    path: unruh/src/unruh/intention.py
+  - id: tells-delivered-test
+    type: file
+    path: tests/tells-delivered.test.mjs
 ---
 
 # Noticing
@@ -224,6 +236,52 @@ the oldest intentions as cuts, because the oldest are often the ones deliberatel
 the ward; it points at duplicates and covered ones, and `intention_list` with `detail` shows
 each one's why so they can be told apart.
 
+## Tells: a delivery problem, not a production problem (0.14.164)
+
+Pondering turns a thought it wants to bring up into a `'said'` on-next-contact intention — a
+"tell" — at a rate the ward-approved fix measured at roughly 27 a day. Almost none of them
+closed. Three gaps compounded: the warm reach-out loop that used to be their main delivery path
+[stands down](autonomous-loops) once threat reaches moderate or higher, a noticing turn's own
+`reach_out_to_ward` knock had no way to mark a tell done when it sent one, and a live chat turn
+only ever showed five waiting tells at a time under `[Next time we talk]` (`NEXT_CONTACT_CAP`,
+`src/schedule/next-contact.js`) [@next-contact-js]. Production kept outpacing delivery. The
+ward's framing, and the fix's scope: the open-intentions cap above stays exactly where it is —
+production was never the problem — and nothing caps or gates how many tells pondering may make.
+The fix is entirely on the delivery side [@tells-delivered-test]:
+
+- **`reach_out_to_ward` takes `tell_ids`.** Its tool schema (`cerebellum.js`) gained an optional
+  `tell_ids` array: the ids of waiting tells the outgoing message actually says. Once the knock
+  sends, `tellsToClose(tell_ids, intentions)` — pure, in `next-contact.js` — checks each id
+  against `pendingTellsFrom()` (the live set of open, unsurfaced, `source: 'pondering'`/
+  `'reflection'`/`'noticing'` tells) before completing it, so a made-up, stale, or
+  already-closed id closes nothing and is reported back rather than silently accepted
+  [@next-contact-js] [@cerebellum-js].
+- **The noticing brief names waiting tells as tells, with their ids.** `buildSituationReport`'s
+  queue section (fed from `nextContactQueueFrom()`) now reads "Things I've been meaning to bring
+  to my human," each line a `(id) what · say/do`, and tells the Familiar directly that naming an
+  id in `tell_ids` closes it once the reach-out sends — context the prompt previously surfaced
+  only as something to wait on, never as something this turn could act on [@noticing-js]
+  [@next-contact-js].
+- **A new tell joins one already waiting from the same pondering thread**, instead of piling up
+  as a separate intention. `storeTellAsIntention()` (`pondering.js`) computes a `thread:` ref from
+  the topic (`threadRefFor(about)`, pulled out into its own module, `src/pondering/thread-ref.js`,
+  so [Batch deletes](../reference/batch-deletes)' `intention_drop_many` can filter on the same
+  ref); if an open tell from the same pondering thread is still waiting, the new thought is
+  appended to its `what` (up to 400 characters, Unruh's `MAX_WHAT_CHARS`) via Unruh's
+  `intention_update`, keeping the original id and queue position rather than minting a second
+  entry for the same train of thought [@pondering-js]. Past that length a new tell starts fresh.
+  The join only runs against the real Unruh store with the real `setIntention`/`listIntentions`/
+  `updateIntention` functions — a caller that supplies its own fakes (a test) skips the join
+  entirely, never reaching Unruh at all [@pondering-js].
+- **Unruh refuses an intention with no real words.** `update_intention()`'s `_HAS_WORDS` check
+  (`unruh/src/unruh/intention.py`) rejects a `what` that is empty or pure punctuation (`"..."`) —
+  closing a path where a join or an edit could otherwise leave an intention with nothing a human
+  could read [@unruh-intention-py].
+
+See [Batch deletes](../reference/batch-deletes) for the `thread`-filtered bulk-drop this same
+`thread:` ref enables, and [Autonomous loops](autonomous-loops) for why warm reach-out's own
+stand-down at elevated threat was the first gap in the delivery chain.
+
 ## Related
 
 - [Tool surfacing](tool-surfacing) — the live-turn module-surfacing and `request_tools` growth mechanism `composeNoticingTools` now reuses, and the module/trigger map it reads.
@@ -242,3 +300,5 @@ each one's why so they can be told apart.
 - [Providers and connection readiness](providers) — the saved-connection model `connection-chain.js`'s fallback walk builds on, and where the classifiers it shares with Discord's failure notes live.
 - [Stall resilience](stall-resilience) — the narrower 180-second/600-second provider and whole-deliberation bounds noticing's reliability fixes above build retries and holds on top of.
 - [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits) — the voice rule the held-intention note and `retired-limits.js` both follow when reporting a provider outage back to the Familiar.
+- [Batch deletes](../reference/batch-deletes) — the `thread`-filtered bulk-drop that reuses `threadRefFor`, the same ref the tells-delivery fix above joins new thoughts onto a waiting tell with.
+- [Pondering](pondering) — where a tell is first created (`storeTellAsIntention`), as a `'said'` on-next-contact intention.

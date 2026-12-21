@@ -36,6 +36,9 @@ sources:
   - id: async-route-errors-test
     type: file
     path: tests/async-route-errors.test.mjs
+  - id: cerebellum-js
+    type: file
+    path: cerebellum.js
 ---
 
 # Stall resilience: no single await can wedge a room, a loop, or the server
@@ -155,6 +158,34 @@ because each has its own fallback contract on expiry:
   the timeout is still acted, otherwise the tick logs `deliberation_failed` with no change to the
   wait-streak counter described in [Autonomous loops](autonomous-loops).
 
+## A timed-out call after tool rounds ran closes in words, not a throw (0.14.165)
+
+The provider-call deadlines above answer "how long can one call take before it is abandoned."
+They don't say what happens to the *turn* when a call hits that limit partway through a multi-round
+tool loop — the default, before this fix, was to let the timeout propagate as a thrown error,
+discarding whatever the turn had already done. `runToolCallLoop`'s (`cerebellum.js`) optional
+`closeOnCallTimeout` flag changes that specifically for the case where real work already
+happened: if a model call times out on its own per-call limit, no cancellation already fired
+(`signal?.aborted` is false), and at least one tool round has already run, the loop does not
+rethrow — it logs the closing round and falls into the same "forced closing round" path used for
+an exhausted tool-round budget or a near-deadline time cap, this time with its own plain-fact
+note, `CALL_TIMEOUT_NOTE`: "My last call to my model took too long and was cut off, so my tools
+are off for this reply. Everything I called before it did run. I answer my human with what I
+have and say what I didn't get to. If they tell me to go on, I carry on in a new turn."
+[@cerebellum-js]. See [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits)
+for the voice rule this note follows, alongside its siblings `ROUND_CAP_NOTE` and `TIME_CAP_NOTE`.
+
+`closeOnCallTimeout` is opt-in per caller, not a global default: `server.js`'s `/api/chat` and
+Discord's non-streaming turn path both pass `closeOnCallTimeout: true` [@server-js]
+[@discord-gateway-js]. Noticing's own tool loop does not — a noticing deliberation's timeout is
+read by its own retry/hold ladder (see [Noticing](noticing)'s reliability section) to decide
+whether to retry, fall back to another connection, or hold the intention for the next live chat;
+converting that timeout into a closed-out reply here would hide the signal noticing's own
+recovery logic depends on. A call that times out before any tool round ran, or that times out for
+a reason other than the call's own limit (an aborted signal, a different error class), still
+throws exactly as before — the new path only ever applies to "real work already happened, then
+this one call ran over."
+
 ## Stuck-tick watchdog
 
 Bounding provider calls does not bound everything else a tick can await — an MCP call to
@@ -265,3 +296,7 @@ silently wedging whatever serialized surface it runs inside of.
 - [Engineering conventions](../reference/engineering-conventions) — RULE A/B/C, the "Graceful
   degradation" rule this whole page is an instance of, and the five-incident postmortem pattern
   these fixes continue.
+- [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits) — the voice
+  rule `CALL_TIMEOUT_NOTE` follows, alongside `ROUND_CAP_NOTE` and `TIME_CAP_NOTE`.
+- [Noticing](noticing) — why its own tool loop opts out of `closeOnCallTimeout`, leaning on its
+  own retry/fallback/hold ladder instead.

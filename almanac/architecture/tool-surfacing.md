@@ -47,9 +47,9 @@ Proto-Familiar's full tool registry contains ~110 tools (~110 KB of schema), a s
 
 Every Familiar-facing tool belongs to exactly one module, defined in `TOOL_MODULES` [@tool-surfacing-js]. The module map covers ~20 modules:
 
-- **core** — always advertised on every turn: time, memory in/out, identity, session info, interests, safety (crisis tools, distress flagging), and `request_tools` (the toolbox-lid mechanism).
+- **core** — always advertised on every turn: time, memory in/out, identity, session info, interests, safety (crisis tools, distress flagging), `request_tools` (the toolbox-lid mechanism), and, by a ward directive recorded in `tool-surfacing.js` (2026-09), every `intention_*` tool (`intention_set`, `intention_list`, `intention_drop`, `intention_drop_many`, `intention_done`, `intention_mark_fired`, `intention_visibility`) — the Familiar's hand on its own open-intentions list is never gated by what a turn's text happens to mention [@tool-surfacing-js]. See [Batch deletes](../reference/batch-deletes) for `intention_drop_many`'s own contract.
 - **Subject modules** — schedule, memory-edit, graph, village, web, weather, trackers, files, etc.
-- **Contextual modules** — schedule-read vs. schedule-write (reads need result-reading; writes trigger differently), acks (acknowledgment tools), stewardship, intentions, and others.
+- **Contextual modules** — schedule-read vs. schedule-write (reads need result-reading; writes trigger differently), acks (acknowledgment tools), stewardship, and others.
 
 The module map is comprehensive: a parity test asserts that every builtin tool has exactly one module assignment, so adding a tool without a module makes the test suite fail rather than silently vanishing [@tool-surfacing-js].
 
@@ -257,6 +257,16 @@ verdict, and [Engineering conventions](../reference/engineering-conventions)'s R
 general rule this is an instance of. Both the live-turn and background tool loops in `cerebellum.js`
 route every round's calls through `runRoundCalls` now, so a future loop that runs tool calls
 inherits the same cap by construction rather than needing its own bound added by hand.
+
+**The held note counts, not just states, the overrun (0.14.164).** The first version of
+`heldCallNote` said only "this didn't run" for every call past the limit, which left the Familiar
+unable to tell, out of a reply that asked for 25 calls, which of them had actually landed without
+reading every result back by hand. `heldCallNote(max, { position, total, ran })` now says which
+call it was out of how many the reply asked for, and how many ran before it, whenever the caller
+has that context (`planRoundCalls` always supplies it) [@round-calls-js]. `anchorWithToolRoster`'s
+tool roster gained a matching line stating the per-reply limit up front — "One reply runs at most
+N calls; past that they don't run, and I can make them in my next reply" — so the budget is known
+before a large batch is attempted, not only discovered afterward in a held note [@tool-surfacing-js].
 
 ## Consequences and constraints
 

@@ -36,6 +36,9 @@ sources:
     type: file
     path: src/gcal/gcal-pushes.js
     note: "the two-step push gate and undo record for native Google Calendar write-back"
+  - id: confirm-codes-js
+    type: file
+    path: src/util/confirm-codes.js
 ---
 
 # Autonomous Loops
@@ -149,7 +152,11 @@ name-bending turned three calls meant for the ordinary `schedule_edit` tool into
 calendar writes in one day; see [A tool that reaches outside the app never rides the fixed tool
 list](../decisions/external-effect-tools-never-fixed) for that incident and the placement rule it
 produced, and [Tool surfacing and provider-safe ceiling](tool-surfacing) for the name-bending
-mechanism itself.
+mechanism itself. The one-time-code primitive this gate introduced (`issueCode`/`takeCode`) was
+pulled out into its own module, `src/util/confirm-codes.js`, in 0.14.165-alpha [@confirm-codes-js]
+and is now the same two-call shape [Batch deletes](../reference/batch-deletes) uses for
+`schedule_delete_many`/`intention_drop_many`/`memory_delete_many`, rather than a second
+hand-rolled code scheme.
 
 ## Loops that defer to crisis handling
 
@@ -255,6 +262,9 @@ added as the other half of that fix.
   normal contact rhythm that rides below the wait-streak line in the same prompt.
 - [Engineering conventions](../reference/engineering-conventions) — the graceful-degradation
   and versioning rules that every loop above is written to follow.
+- [Batch deletes](../reference/batch-deletes) — the two-call confirm shape
+  `confirm-codes.js` generalizes to, shared with `schedule_delete_many`,
+  `intention_drop_many`, and `memory_delete_many`.
 - [Per-feature model routing](../decisions/per-feature-model-routing) — how several of these
   loops (pondering, triage, warm reach-out, tome graduation) each resolve their own LLM
   connection independent of the ward's chat connection.

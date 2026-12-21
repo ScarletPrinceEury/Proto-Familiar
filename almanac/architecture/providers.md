@@ -45,6 +45,9 @@ sources:
   - id: connection-chain-js
     type: file
     path: src/util/connection-chain.js
+  - id: models-gone-js
+    type: file
+    path: src/util/models-gone.js
 ---
 
 # Providers and Connection Readiness
@@ -192,6 +195,42 @@ reliability section for the first feature built on this chain — `noticingFallb
 on by default — including the hold-at-once rule for the case where every connection in the chain
 reports the same usage limit.
 
+## A retired model is passed over for the main connection, not retried forever (0.14.164)
+
+A connection's own fallback chain (above) answers "this call failed, what else can I try right
+now?" It does not answer a longer-lived question: a room or a feature can be pinned to a specific
+saved connection whose *model* the provider has permanently retired, in which case every call
+through it fails identically and forever, not just once. A live incident was exactly this: a
+Discord room was set to a connection whose model the provider had retired, and every message in
+that room failed the same way for days with nothing telling the ward. `src/util/models-gone.js`
+closes this specific case [@models-gone-js]:
+
+- **`isModelGoneError(err)`** classifies a provider response as "the model itself is gone," not a
+  passing failure — an HTTP 410, or wording like "retired," "no longer available," "deprecated and
+  removed," "decommissioned," or `model_not_found`, plus a 404 whose body names a missing model
+  [@models-gone-js].
+- **`markModelGone({provider, model, ...})`** records the pair once, in `tomes/.models-gone.json`,
+  the first time any call hits it, and returns `true` only that first time — the caller tells the
+  ward exactly once, through `noteModelGone()`'s one-time outbox notice, naming the model and
+  where it was being used, and stating plainly that the Familiar is using the ward's main
+  connection there until the ward picks another one in Village (for a room) or Connections (for a
+  feature) [@models-gone-js].
+- **`usableConnection(chosen, primary)`** is the read side: wherever a connection is chosen for
+  something specific — a room's own, a feature's own — a `chosen` connection recorded as gone is
+  passed over for `primary` from then on, without another round-trip to the provider
+  [@models-gone-js]. `connectionForFeature` (`cerebellum.js`) wraps its result in this check
+  [@cerebellum-js]. The **main connection itself is never swapped out this way**: if the primary
+  connection's own model is gone, there is nothing better to fall back to, and the failure stays
+  visible exactly as it is, rather than being silently papered over.
+- **A Discord turn that hits a gone model mid-reply retries immediately on the main connection**,
+  inside the same turn: `discord-gateway.js`'s tool-loop `callUpstream` catches the error, calls
+  `noteModelGone()`, swaps `conn` to `primaryConn`, and re-issues the same call, rather than
+  failing the turn outright [@discord-gateway-js].
+
+`isModelGoneError`/`markModelGone`/`usableConnection` never throw — a recording failure (disk
+error) is logged and the call still proceeds with whatever was already decided for this run
+[@models-gone-js].
+
 ## Safety implication: triage can run on a keyless local model
 
 `cerebellum.decideTriageViaLLM` — the silence-triage deliberation that decides whether the
@@ -214,6 +253,8 @@ of the provider work [@readiness-commit].
 - [Per-feature model routing](../decisions/per-feature-model-routing) — how a saved connection
   gets bound to a specific background job in the first place; this page covers what happens once
   a call site has that connection in hand.
+- [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits) — the voice
+  rule `modelGoneNotice`'s one-time ward note follows.
 - [Ward Discord console](ward-console) — the `!connection` menu that edits `primaryConnectionId`,
   per-feature routing, and `reasoningEffort`, all read back through `providers.js` at call time.
 - [Safety spine](safety-spine) — the triage deliberation this page's readiness gate now covers.
