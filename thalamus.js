@@ -408,9 +408,11 @@ async function connectPhylactery() {
     // PHYLACTERY_DB_PATH relocates the store (the cross-process smoke test sets
     // it to a temp file for isolation). It's not in the SDK's inherited env
     // allowlist, so forward it explicitly when present; unset → default path.
+    // PROTO_FAMILIAR_VERSION: each snapshot records the app version, so the
+    // copy from right before each big update is kept (0.14.166).
     env: process.env.PHYLACTERY_DB_PATH
-      ? { ...phEnv, PHYLACTERY_DB_PATH: process.env.PHYLACTERY_DB_PATH }
-      : phEnv,
+      ? { ...phEnv, PROTO_FAMILIAR_VERSION: PKG_VERSION, PHYLACTERY_DB_PATH: process.env.PHYLACTERY_DB_PATH }
+      : { ...phEnv, PROTO_FAMILIAR_VERSION: PKG_VERSION },
   });
 
   const client = new Client(

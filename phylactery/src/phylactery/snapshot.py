@@ -6,16 +6,34 @@ invariant: a bad model decision is always recoverable.
 
 Snapshots are SQLite database files created with VACUUM INTO — a full
 byte-for-byte copy of the live database at the moment of the snapshot.
+
+Keeping them (ward decision, 0.14.166). Every destructive op used to add a
+full copy and nothing ever removed one: 1,121 copies, 14 GB, by December.
+Now, after each new snapshot:
+  - a burst of destructive ops within COALESCE_SECONDS makes one snapshot,
+    the one from before the burst (a batch delete of 100 memories used to
+    make 100 copies; restoring the one copy undoes the whole burst);
+  - the very first snapshot, the newest KEEP_LAST, and the newest one taken
+    under each Proto-Familiar 0.X version (the one from right before the next
+    big update) stay; other snapshots with a recorded version go;
+  - snapshots from before versions were recorded (app_version NULL) were
+    curated by hand once and are never removed here;
+  - a row whose file is gone is dropped, so the restore list stays honest.
 """
 
 from __future__ import annotations
 
+import os
+import re
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from phylactery.db import get_conn, new_id, now_iso, default_db_path
 
 SNAPSHOTS_DIR_NAME = "snapshots"
+KEEP_LAST = 5
+COALESCE_SECONDS = 60
 
 
 def _snapshots_dir() -> Path:
@@ -38,13 +56,15 @@ def create_snapshot(conn: sqlite3.Connection | None = None) -> dict:
 
         size = snap_path.stat().st_size if snap_path.exists() else 0
         created_at = now_iso()
+        version = (os.environ.get("PROTO_FAMILIAR_VERSION") or "").strip() or "unknown"
 
         with conn:
             conn.execute(
-                "INSERT INTO snapshots(id, file_path, size_bytes, created_at) VALUES (?,?,?,?)",
-                (snap_id, str(snap_path), size, created_at),
+                "INSERT INTO snapshots(id, file_path, size_bytes, created_at, app_version) VALUES (?,?,?,?,?)",
+                (snap_id, str(snap_path), size, created_at, version),
             )
 
+        prune_snapshots(conn)
         return {"id": snap_id, "filePath": str(snap_path), "sizeBytes": size, "createdAt": created_at}
     finally:
         if own_conn:
@@ -99,9 +119,67 @@ def restore_snapshot(snapshot_id: str) -> dict:
     return {"ok": True, "restoredFrom": str(snap_path)}
 
 
-def auto_snapshot(conn: sqlite3.Connection) -> None:
-    """Silently snapshot before a destructive op. Errors are logged, not raised."""
+def _minor(version: str | None) -> str:
+    """'0.14.166-alpha' -> '0.14'; anything else stays as it is."""
+    m = re.match(r"^(\d+\.\d+)", version or "")
+    return m.group(1) if m else (version or "")
+
+
+def _seconds_since(iso: str | None) -> float | None:
     try:
+        t = datetime.fromisoformat(str(iso).replace("Z", "+00:00"))
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - t).total_seconds()
+    except Exception:
+        return None
+
+
+def prune_snapshots(conn: sqlite3.Connection, keep_last: int = KEEP_LAST) -> dict:
+    """Apply the keep rule (module docstring). Never raises; returns what went."""
+    removed, dropped_rows = [], 0
+    try:
+        rows = conn.execute(
+            "SELECT id, file_path, created_at, app_version FROM snapshots ORDER BY created_at ASC"
+        ).fetchall()
+        live = [r for r in rows if Path(r["file_path"]).exists()]
+        gone = [r["id"] for r in rows if not Path(r["file_path"]).exists()]
+        keep = set()
+        if live:
+            keep.add(live[0]["id"])                                 # the very first
+            keep.update(r["id"] for r in live[-keep_last:])         # the newest few
+        newest_per_minor: dict[str, str] = {}
+        for r in live:                                              # ascending: the last one wins
+            if r["app_version"]:
+                newest_per_minor[_minor(r["app_version"])] = r["id"]
+        keep.update(newest_per_minor.values())
+        victims = [r for r in live if r["app_version"] and r["id"] not in keep]
+        with conn:
+            for r in victims:
+                try:
+                    Path(r["file_path"]).unlink(missing_ok=True)
+                except OSError:
+                    continue                                        # file busy: keep its row, try next time
+                conn.execute("DELETE FROM snapshots WHERE id = ?", (r["id"],))
+                removed.append(r["id"])
+            if gone:
+                conn.executemany("DELETE FROM snapshots WHERE id = ?", [(i,) for i in gone])
+                dropped_rows = len(gone)
+    except Exception as e:
+        import sys
+        print(f"[phylactery] snapshot pruning failed (nothing removed): {e}", file=sys.stderr)
+    return {"removed": removed, "droppedRows": dropped_rows}
+
+
+def auto_snapshot(conn: sqlite3.Connection) -> None:
+    """Silently snapshot before a destructive op. Errors are logged, not raised.
+    A burst of destructive ops within COALESCE_SECONDS shares the snapshot taken
+    before its first op."""
+    try:
+        newest = conn.execute("SELECT created_at FROM snapshots ORDER BY created_at DESC LIMIT 1").fetchone()
+        age = _seconds_since(newest["created_at"]) if newest else None
+        if age is not None and 0 <= age < COALESCE_SECONDS:
+            return
         create_snapshot(conn)
     except Exception as e:
         import sys
