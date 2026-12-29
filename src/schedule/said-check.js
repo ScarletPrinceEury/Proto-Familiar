@@ -76,8 +76,14 @@ export async function settleSaidAfterTurn({ reply, shown, to = 'my human', surfa
       if (named) unsure.forEach((i) => verdict.set(i.id, named.includes(i.id) ? 'yes' : 'no'));
       else resting = unsure.map((i) => i.id);
     }
-    const said = items.map((i) => i.id).filter((id) => verdict.get(id) === 'yes');
-    for (const id of said) await d.complete({ id, outcome: 'said' });
+    const said = [];
+    for (const { id } of items.filter((i) => verdict.get(i.id) === 'yes')) {
+      const r = await d.complete({ id, outcome: 'said' });
+      if (r?.ok !== false) { said.push(id); continue; }
+      // Said, but still on the list: it rests, so I don't say it again next line.
+      console.warn(`[said-check] said ${id}, but couldn't close it:`, r.error ?? 'unknown error');
+      resting.push(id);
+    }
     if (resting.length) await d.markSurfaced({ ids: resting, rest: true });
     const left = items.map((i) => i.id).filter((id) => verdict.get(id) === 'no');
     await d.log({ surface, sessionId, said, left, resting, asked: unsure.length });

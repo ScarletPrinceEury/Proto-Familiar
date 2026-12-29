@@ -216,6 +216,13 @@ test('said is done; unsaid rests after two turns and comes back later; a pass do
   assert.deepEqual(dropped, ['kiln-a1']);
 });
 
+test('said, but the store can\'t take it off: it rests instead of being said again', async () => {
+  const shown = [{ id: 'kiln-a1', what: HELD[0].content, closes: 'said' }];
+  const r = await settleHeldThoughts({ reply: 'Did the pottery kiln hold its heat overnight?', shown, name: 'Sam', drop: async () => ({ ok: false, error: 'phylactery unavailable' }), nowMs: NOW, deps: { readSettings: () => ({}), log: async () => {} } });
+  assert.deepEqual([r.said, r.resting], [[], ['kiln-a1']]);
+  assert.equal((await held())[0].id, 'moss-b2');
+});
+
 test('in doubt, the question names who I was talking to', async () => {
   let prompt = '';
   await settleHeldThoughts({ reply: 'How is that pottery kiln these days, still warm?', shown: await held(), name: 'Sam', drop: async () => ({ ok: true }), nowMs: NOW, deps: { readSettings: () => ({}), askModel: async (p) => { prompt = p; return '{"said":[]}'; }, log: async () => {} } });

@@ -24,7 +24,7 @@ const samTurns = [];
 before(async () => {
   model = await startStubModel((p) => {
     const said = String(lastUser(p));
-    if (p.messages?.at(-1)?.role === 'tool') return { content: 'Set aside for Sam.' };
+    if (p.messages?.some((m) => m.role === 'tool')) return { content: 'Set aside for Sam.' };
     if (/SET_ASIDE/.test(said)) return { content: null, toolCalls: [toolCall('use_tool', { name: 'note_to_tell_villager', arguments: { villagerId: 'Sam', what: 'Ask Sam whether the pottery kiln held its heat overnight' } })] };
     if (/morning, tin man|still here/.test(said)) {
       samTurns.push(p);
@@ -65,7 +65,9 @@ async function samSays(content) {
 test('what I set aside for Sam comes up when Sam writes in our room, and is done once said', async (t) => {
   if (skipReason) return t.skip(skipReason);
   discord.sendMessage({ channelId: DM, authorId: WARD, username: 'ward', content: 'SET_ASIDE something for Sam' });
-  assert.ok(await waitForValue(() => /note_to_tell_villager ok/.test(srv.log()), 30_000), logTail(/\[tools\]|\[discord\]/));
+  // Its reply, not just the tool: that turn is over before Sam writes.
+  assert.ok(await waitForValue(() => discord.posts.find((p) => p.channelId === DM && /Set aside/.test(p.content)), 30_000), logTail(/\[tools\]|\[discord\]/));
+  assert.equal(srv.log().match(/note_to_tell_villager ok/g)?.length, 1, 'set aside once');
 
   const first = await samSays('morning, tin man');
   assert.ok(first, logTail(/\[discord\]|Error/));
