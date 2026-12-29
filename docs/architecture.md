@@ -148,6 +148,10 @@ ponderings injection, care-check framing) and as background loops
 ├── weather-service.js       Weather GET-OR-FETCH seam (W-B; coordinates stay Node-side): resolveLocation (by ward label or current, from the Node-only private shape), getForecast (cache-first; fetches on demand when absent/stale/a needed date is beyond the ~48h cache — Open-Meteo reaches 16 days — then ingests to warm the cache; degrades to the stale cache on a fetch failure), dayDatesFor (location-local today/tomorrow via wardLocalNowISO). Backs weather_today + the outside-join
 ├── weather-mirror.js        Weather READ-mirror (W-A; the last-activity.js precedent): writeWeatherMirror/clearWeatherMirror keep tomes/.weather-now.json in sync so the hot [Now]-block path reads synchronously. readWeatherNowLine (the ONE call buildTimeAnchorBlock makes on a ward-private turn — takes `unit` and threads it to buildNowWeatherLine) + readWeatherVagueLine (W-B; the gated-turn line, qualitative only, no unit needed) — both sync, never throw, honour the env off-switch + staleness. weatherEnabled(settings) is the one shared gate (env off-switch + default-ON toggle), imported by cerebellum/thalamus/server so every surface reads it identically
 ├── reachout.js              Warm-outreach decision: getWarmVillagers (relationToFamiliar==='warm' + reachable), buildReachoutPrompt (warm-framed, not crisis), decideReachoutViaLLM
+├── reach-policy.js          Who I may write to first, and how (0.14.172). See "Saying things to other people"
+├── reach-person.js          The one path for a message of my own to someone who isn't my human (0.14.172)
+├── room-presence.js         Who has been in which Discord room lately (0.14.172)
+├── held-thoughts.js         What I've set aside to say to someone, and closing it once said (0.14.172)
 ├── villager-context.js      Villager proactive context (0.12.12, v1 = reach-out recall) — the villager-side mirror of the ward's "[I reached out first]" continuity. In a 1:1 villager DM whose category grants `proactiveContext` (the new boolean grant in audience.js), `buildVillagerContextBlock` recalls what the Familiar last said to THAT villager, so a reply days later lands as an answer. Reads `recentReachOuts({recipientId})` — villager reaches are now logged with the recipient's id from `deliverVillagerReach` (server.js), and the ward's own block passes `recipientId:null` so it doesn't pick them up. Gated three ways (grant + a focal villager + off-switch), fail-closed to '' on any miss, and it strips the ward-session provenance line so no ward bookkeeping rides into a villager turn. Wired into discord handleTurn (DMs only — a group room has no single focal person). Off: `villagerContextEnabled` (default ON) + `PROTO_FAMILIAR_VILLAGER_CONTEXT_DISABLED=1`. **Stage 2 (0.12.13): the content-gated "what we've been talking about" recent-memory reader** — `formatVillagerMemoryRecall` over `getMemoriesBySubject({villagerId, audiences, topicGrants})`, wired fail-closed (`audienceVisible ?? []`, `audienceTopics ?? {}`). The gating is applied in Python (`memory.list_by_subject` now mirrors `search`'s two-axis gate: `audience_in_sql` coarse floor AND `memory_visible_to_grants` fine content-tag gate, both fail-closed; ungated when both omitted, so the consent menu is unchanged) — **ward-signed: this decides when/whether a memory surfaces to a villager**. **Stage 3 (0.12.14): "what I've been meaning to bring up with them"** — a villager-directed *tell* lives in the per-villager memory store as `kind='villager_tell'` (invisible to every narrative-only path — a pending intent is not a fact), carrying the `ward-content-gated` audience sentinel so a gated room's coarse floor admits it and the content-tag gate decides. `memory.create_villager_tell` (lexically deduped, default tag `general:open` — a deliberate intent, everyday baseline; a named sensitive topic tightens it) + `memory.list_villager_tells` (the same two-axis gate + a two-step show-once lifecycle in `source_json`: pending → surfaced → consumed/deleted on the next turn, so a tell shown-but-not-said isn't lost). Creation path #1: the `note_to_tell_villager` chat tool (cerebellum, `village` surfacing module, dep `addVillagerTell`, `topic`→`topic:sensitive` via the shared `tellContentTag`). **Creation path #2 (0.12.15 — the pondering-formed tell):** while pondering an interest, the Familiar can form a tell for a Village person. `runPonder` (server.js) injects a roster of `proactiveContextVillagers(registry)` (grant-driven, capped 8, only when `villagerContextOn`) into `grounding.villagers`; `buildGroundingBlock` renders it (name + id) and the ponder prompt lets a `tell` carry a `recipient` id (+ optional `topic`). `ponderOnce` validates each recipient against the injected roster (exact-values: a made-up id is downgraded to a ward tell, never invented), partitions the valid villager tells OUT of the ward `[Deferred intents]` surface into `result.villager_tells`, and `runPonder` routes each to `addVillagerTell` (fire-and-forget, shared `tellContentTag`). Defense-in-depth: `getUnactedIntents` also skips any persisted `tell` carrying a `recipient`, so a villager-directed tell can never reach the ward surface. `formatVillagerTells` renders the block (it leads the three sub-blocks — it's the thing to DO this turn). All three sub-blocks ride the same grant + focal-villager gate. The grant — not the warm-relationship tag — is the gate throughout (the ward chose grant-driven scope; the comment drift claiming "warm villager" is fixed).
 ├── outbox.js                Delivery queue (reminders / triage / reachout / relay / outbound_alert), dedup on originId
 ├── updater.js               Git-based self-update (0.8.86): checkForUpdate/applyUpdate against origin/<branch> read live from git (repo/branch-agnostic — fork now, upstream later). Pure git, no GitHub API. Refuses on a dirty tree; restart-to-run. Off-switch PROTO_FAMILIAR_UPDATE_DISABLED=1
@@ -4503,6 +4507,40 @@ to keep how far it got; habits sat in the to-do list; and text was cut at 400 ch
 - **Whole text.** `what`/`why`/`note` hold 4,000 characters and refuse more with the count.
   `intention_list` groups by purpose, says when it shows only a start, and shows one whole by id.
 - **Projects keep state:** `note`, `blocked_on`, `worked_at` (`intention_sitting` in Unruh).
+
+## Saying things to other people (0.14.172, ward decision)
+
+What I want to say to someone who isn't my human is a `villager_tell` in Phylactery (a readable id, a
+content tag, one person), not an intention on my own list.
+
+- **How it gets there.** `note_to_tell_villager` (by name; `intention_ids` moves intentions over, closed
+  as `moved` with the new id as trace), or a ponder's "tell" with a recipient. A tell that opens with
+  "Ask Sam…" and names nobody is Sam's too (`personNamedIn`). The ponder lists everyone I could write
+  to or share a room with (`peopleICanReach`), no longer eight at most.
+- **How it comes up.** `held-thoughts.js`: when that person writes and I answer, in a DM or a room, one
+  at a time (two in a DM), read with that room's own audiences and topic grants (a missing gate is a
+  closed one). After the reply the said-check drops what I said; after two turns unsaid it rests six
+  hours. A `[pass]` doesn't count as a turn.
+- **Writing first.** `reach-policy.js` by the person's stance (`relationToFamiliar`): warm → a DM, then
+  a shared room (bots can't be DMed); neutral → only a shared room; unaware (also when nothing is
+  chosen), tolerates-for-ward, wary-of-ai and hostile → not at all. A room counts only when set to `active`. Who is where:
+  `room-presence.js` (`tomes/.room-presence.json`, names no words, seeded once from recent logs).
+- **One path out.** `reach-person.js` is used by the warm reach-out and by `relay_message` in a noticing
+  turn or a sitting (`ctx.noticing` / `ctx.sitting`). Each way is checked for who reads there: the
+  restricted-memory search on the room's tag, holding when it can't run, and a held tell only where the
+  room's gate shows it. The tripwire and the mirror to my human are the relay's own. When my human asks
+  for a relay, the stance doesn't apply.
+- **To a whole room** on my own idea (`reachRoom`): a server room set to `active`, same check; a DM by its
+  location key is refused, so the stance can't be sidestepped.
+- **Where I see them.** The noticing brief (context, never a wake condition) and `intention_list` when
+  it's just my human and me. `intention_drop` lets one go.
+
+| Surface | Held things come up | Writing first |
+|---|---|---|
+| Discord DM / room, a villager writes | yes, gated | — |
+| Web chat with a listed speaker, voice calls | not yet | — |
+| Noticing, sittings | listed | `relay_message`, by stance |
+| Live turn with my human | in `intention_list` | `relay_message`, as asked |
 
 ## Sittings on my own projects (0.14.171, ward decision)
 

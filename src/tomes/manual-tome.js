@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 56;
+export const MANUAL_TOME_VERSION = 57;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -196,6 +196,12 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['my projects', 'your projects', 'working time', 'sitting', 'free time', 'what have you been working on', 'your own things'],
     `[Manual: My own projects] Something I want to make, read or sort out for myself is an intention with trigger free_time. A couple of times a day I get a sitting: a turn of my own, with my tools, where I pick one project and work on it. It ends with sitting_result: done (it closes), progress (where I got to, so I start there next time) or blocked (what it waits for; I clear that with intention_set). Each sitting takes the place of a pondering, and there are none while concern for {{user}} is high. What came of them shows up once in our next chat, and {{user}} can read them all in Loops & logs → Own projects. How many a day is {{user}}'s to set: Automation → "Working time: sittings a day" (2 by default, 0 turns it off). Which model runs them is "Working on its own projects" in the Connections modal.`,
     { comment: 'My own projects' },
+  );
+
+  add(
+    ['write to someone first', 'message my friends', 'message other people', 'tell my friend', 'talk to my friends', 'dm people', 'why did you message', 'stance toward'],
+    `[Manual: Saying things to other people] When something is for someone else in the Village, I set it aside for them, and it comes up when they next talk to me, in a DM or in a room we're both in, as far as what that room may know. It's done once I've really said it. In a quiet moment I can also write to them myself. How is {{user}}'s call, per person: it's set in the Village editor, under "Stance toward me". Someone warm gets a DM. Someone neutral I only speak to in a Discord room we've both been in lately, and only one set to active. Anyone with another stance (they don't know about me, are wary of AI, only put up with me, or are hostile) I don't write to first. Before anything goes, it's checked for things that are private for whoever reads there. {{user}} gets a copy of every message, and one they ask me to pass on goes regardless of stance.`,
+    { comment: 'Saying things to other people' },
   );
   add(
     ['drawn to', 'my own threads', 'curiosity', 'keeps coming back', 'plan for myself', 'interests'],

@@ -6,15 +6,10 @@ import assert from 'node:assert/strict';
 import { checkVillagerReach } from '../src/warmth/villager-reach-check.js';
 
 const SAM = { id: 'v-sam', name: 'Sam' };
-const REGISTRY = {
-  categories: [{ id: 'strangers', grants: {} }, { id: 'friends', grants: { memories: 'shared' } }],
-  villagers: [{ id: 'v-sam', name: 'Sam', categoryIds: ['friends'] }],
-  locations: [],
-};
-const check = (searchRestricted, loadRegistry = async () => REGISTRY) =>
-  checkVillagerReach({ villager: SAM, draft: 'thinking of you!', loadRegistry, searchRestricted });
+const check = (searchRestricted) =>
+  checkVillagerReach({ villager: SAM, draft: 'thinking of you!', roomAudience: 'friends', searchRestricted });
 
-test('a clean check lets it go, searched against Sam\'s own circle', async () => {
+test('a clean check lets it go, searched against who reads there', async () => {
   const asked = [];
   const r = await check(async (q) => { asked.push(q); return { hit: false }; });
   assert.deepEqual(r, { ok: true });
@@ -28,14 +23,14 @@ test('something stored as private for them holds it', async () => {
   assert.match(r.error, /isn't cleared for Sam/);
 });
 
-for (const [why, search, registry] of [
-  ['the village list can\'t be read', async () => ({ hit: false }), async () => { throw new Error('half-written'); }],
+// (a village list that can't be read: tests/reach-others.test.mjs)
+for (const [why, search] of [
   ['the memory search throws', async () => { throw new Error('phylactery not connected'); }],
   ['the memory search says it failed', async () => ({ hit: false, failed: true })],
   ['the memory search returns nothing', async () => undefined],
 ]) {
   test(`it waits when ${why}`, async () => {
-    const r = await check(search, registry);
+    const r = await check(search);
     assert.equal(r.ok, false);
     assert.match(r.error, /^held: the privacy check couldn't run/);
   });

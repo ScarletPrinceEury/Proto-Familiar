@@ -1515,15 +1515,45 @@ def create_villager_tell(villager_id: str, content: str, content_tag: str | None
             conn.close()
 
 
+def drop_villager_tell(id: str, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    """A held tell has been said (or let go): take it off. Only ever touches a
+    villager_tell row, never a memory. Returns {ok, deleted}."""
+    own_conn = conn is None
+    if own_conn:
+        conn = get_conn()
+    try:
+        cur = conn.execute("DELETE FROM memories WHERE id=? AND kind='villager_tell'", (id,))
+        conn.commit()
+        return {"ok": True, "deleted": cur.rowcount}
+    finally:
+        if own_conn:
+            conn.close()
+
+
+def all_villager_tells(limit: int = 50, conn: sqlite3.Connection | None = None) -> list[dict]:
+    """Every held tell with who it is for, oldest first. My own overview in a
+    quiet moment (ward-private); a turn with someone uses the gated read."""
+    own_conn = conn is None
+    if own_conn:
+        conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, content, subjects_json, created_at FROM memories WHERE kind='villager_tell' "
+            "ORDER BY created_at ASC LIMIT ?", (max(1, min(200, int(limit))),),
+        ).fetchall()
+        return [{"id": r["id"], "content": r["content"], "created_at": r["created_at"],
+                 "villager_id": (json.loads(r["subjects_json"] or "[]") or [None])[0]} for r in rows]
+    finally:
+        if own_conn:
+            conn.close()
+
+
 def list_villager_tells(villager_id: str, audiences=None, topic_grants=None,
-                        mark_surfaced: bool = False,
                         conn: sqlite3.Connection | None = None) -> list[dict]:
-    """Un-delivered villager tells for a DM turn, gated the same two-axis way as
+    """What I'm holding to say to one person, gated the same two-axis way as
     list_by_subject (coarse audience floor + fine content-tag gate, fail-closed).
-    With mark_surfaced, runs the two-step: a tell shown on a PRIOR turn (state
-    'surfaced') is consumed (deleted) now, and each tell returned this turn is
-    stamped 'surfaced' — so a tell appears in exactly one turn's context and a
-    turn that failed to voice it gets another chance."""
+    Reading changes nothing: a tell leaves with drop_villager_tell once it has
+    really been said."""
     own_conn = conn is None
     if own_conn:
         conn = get_conn()
@@ -1531,34 +1561,13 @@ def list_villager_tells(villager_id: str, audiences=None, topic_grants=None,
     try:
         aud_clause, aud_params = audience_in_sql(audiences)
         rows = conn.execute(
-            "SELECT id, content, content_tag, source_json FROM memories "
+            "SELECT id, content, content_tag FROM memories "
             f"WHERE kind='villager_tell' AND subjects_json LIKE ? AND {aud_clause} "
             "ORDER BY created_at ASC",
             [f'%"{villager_id}"%'] + aud_params,
         ).fetchall()
-        out, to_surface, to_consume = [], [], []
-        for r in rows:
-            if gating and not memory_visible_to_grants(r["content_tag"], topic_grants):
-                continue  # content-tag gate: not shareable with this villager's circle
-            try:
-                state = (json.loads(r["source_json"] or "{}").get("tell") or {}).get("state", "pending")
-            except Exception:
-                state = "pending"
-            if state == "surfaced":
-                to_consume.append(r["id"])   # shown last turn → done
-                continue
-            out.append({"id": r["id"], "content": r["content"]})
-            to_surface.append(r["id"])
-        if mark_surfaced and (to_consume or to_surface):
-            now = now_iso()
-            for cid in to_consume:
-                conn.execute("DELETE FROM memories WHERE id=?", (cid,))
-            surfaced = json.dumps({"tell": {"state": "surfaced", "surfaced_at": now}})
-            for sid in to_surface:
-                conn.execute("UPDATE memories SET source_json=?, updated_at=? WHERE id=?",
-                             (surfaced, now, sid))
-            conn.commit()
-        return out
+        return [{"id": r["id"], "content": r["content"]} for r in rows
+                if not gating or memory_visible_to_grants(r["content_tag"], topic_grants)]
     finally:
         if own_conn:
             conn.close()

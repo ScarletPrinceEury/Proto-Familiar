@@ -93,7 +93,9 @@ export async function probeOrgans() {
 // phylactery` with cwd set to phylactery/ so its ./data/ resolves.
 // PROTO_FAMILIAR_PHYLACTERY_DISABLED=1 hard-kills it; the off-switch is
 // required by the graceful-degradation rule (every loop ships with one).
-const PHYLACTERY_ROOT      = path.resolve(__dirname, 'phylactery');
+// PHYLACTERY_ROOT: like UNRUH_ROOT below, for an isolated copy of the server; it
+// always comes with its own PHYLACTERY_DB_PATH.
+const PHYLACTERY_ROOT      = path.resolve(process.env.PHYLACTERY_ROOT || path.join(__dirname, 'phylactery'));
 const PHYLACTERY_PYPROJECT = path.join(PHYLACTERY_ROOT, 'pyproject.toml');
 const PHYLACTERY_VENV      = path.join(PHYLACTERY_ROOT, '.venv');
 
@@ -3753,14 +3755,28 @@ export async function addVillagerTell({ villagerId, content, contentTag = undefi
   } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
 }
 
-export async function listVillagerTells({ villagerId, audiences = undefined, topicGrants = undefined, markSurfaced = false }) {
+/** Everything I'm holding for other people, with who it's for. Quiet moments only (ward-private). */
+export async function allVillagerTells({ limit = 50 } = {}) {
+  await startThalamus();
+  if (!mcpClient) return { ok: false, items: [] };
+  try { return parseToolText(await mcpClient.callTool({ name: 'memory_all_villager_tells', arguments: { limit } }), { ok: true, items: [] }); }
+  catch (err) { return { ok: false, error: err?.message ?? String(err), items: [] }; }
+}
+/** One of them has been said: take it off. */
+export async function dropVillagerTell({ id }) {
+  await startThalamus();
+  if (!mcpClient) return { ok: false, error: 'phylactery unavailable' };
+  try { return parseToolText(await mcpClient.callTool({ name: 'memory_drop_villager_tell', arguments: { id } }), { ok: false }); }
+  catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
+}
+export async function listVillagerTells({ villagerId, audiences = undefined, topicGrants = undefined }) {
   await startThalamus();
   if (!mcpClient) return { ok: false, items: [] };
   try {
     const r = await mcpClient.callTool({
       name: 'memory_list_villager_tells',
       arguments: {
-        villager_id: villagerId, mark_surfaced: markSurfaced,
+        villager_id: villagerId,
         ...(audiences !== undefined ? { audiences } : {}),
         ...(topicGrants !== undefined ? { topic_grants: topicGrants } : {}),
       },

@@ -51,13 +51,14 @@ function settleExpired(items, now) {
  * Keep a relay for my human to decide on. `reason` is 'shape' (sendable once
  * they okay it) or 'protected' (never sendable as-is). Returns the record.
  */
-export function holdRelay({ targetName, delivery, message, reason, hits = [], now = Date.now(), file = DEFAULT_FILE }) {
+export function holdRelay({ targetName, delivery, message, reason, hits = [], thoughtId = null, now = Date.now(), file = DEFAULT_FILE }) {
   return locked(async () => {
     const items = settleExpired(await readAll(file), now);
     let id;
     do { id = meaningSlugId(`held ${targetName}`, { fallbackKind: 'held' }); } while (items.some(i => i.id === id));
     const rec = {
       id, targetName, delivery, message,
+      ...(thoughtId ? { thoughtId } : {}),       // what I'd set aside to say, done once this goes
       reason, sendable: reason === 'shape',
       hits: reason === 'shape' ? hits : [],      // protected matches are never written back out
       status: 'held', heldAt: new Date(now).toISOString(),
@@ -93,9 +94,10 @@ async function settle(id, { status, now, file, check }) {
 /**
  * My human okayed it: send it as written. Refuses a protected hold, and one
  * whose text now hits the list. `send` is relayToDiscord; `mirror` tells my
- * human (and, through the chat, me) what happened.
+ * human (and, through the chat, me) what happened; `dropThought` closes the
+ * thing I'd set aside to say, when the message was that.
  */
-export async function releaseHeldRelay(id, { send, mirror, privateList = [], now = Date.now(), file = DEFAULT_FILE } = {}) {
+export async function releaseHeldRelay(id, { send, mirror, dropThought, privateList = [], now = Date.now(), file = DEFAULT_FILE } = {}) {
   let delivered = null;
   const res = await settle(id, {
     status: 'sent', now, file,
@@ -106,6 +108,7 @@ export async function releaseHeldRelay(id, { send, mirror, privateList = [], now
     },
   });
   if (res.ok) {
+    if (res.record.thoughtId) await dropThought?.({ id: res.record.thoughtId })?.catch?.(() => {});
     await mirror?.({
       kind: 'relay', originId: `held-sent:${id}`,
       title: `Sent the held message to ${res.record.targetName}`,

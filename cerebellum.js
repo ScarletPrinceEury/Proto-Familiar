@@ -94,6 +94,10 @@ import { stripLlmTimestamps } from './message-sanitize.mjs';
 import { markIntentActedOn, snoozeIntent, dropIntent, getUnactedIntents, readPonderingByUid } from './src/memory/recent-ponderings.js';
 import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/wait-streak.js';
 import { tellContentTag } from './src/warmth/villager-context.js';
+import { recordReachOut } from './src/warmth/reach-out-log.js';
+import { findVillager, waysToReach } from './src/village/reach-policy.js';
+import { reachPerson, reachRoom, reachContext, deliveryOf, channelIdOf } from './src/village/reach-person.js';
+import { heldForOthersLines } from './src/village/held-thoughts.js';
 import { readWeatherNowLine, weatherEnabled } from './src/weather/weather-mirror.js';
 import { resolveLocation, getForecast, dayDatesFor } from './src/weather/weather-service.js';
 import { weatherArc, formatWeatherVague } from './src/weather/weather-format.js';
@@ -1440,19 +1444,6 @@ export async function enqueueCrisisResources() {
 // the save_to_tome executor needs. Injected at boot so cerebellum never
 // imports server.js (no cycles). If the dep is missing, the executor
 // degrades with a readable failure instead of throwing.
-// Channel id embedded in a registry location key (local copy so cerebellum
-// doesn't import discord-gateway — that module imports settings helpers from
-// here, and a cycle would be fragile). `discord:guild:G:channel:C` → C;
-// `discord:dm:C` → C; anything else → null.
-function channelIdFromLocationKey(key) {
-  if (typeof key !== 'string') return null;
-  const guild = key.match(/^discord:guild:\d+:channel:(\d+)$/);
-  if (guild) return guild[1];
-  const dm = key.match(/^discord:dm:(\d+)$/);
-  if (dm) return dm[1];
-  return null;
-}
-
 const _toolDeps = {
   addDefaultTomeEntry: null,
   getVillageRegistry: null,
@@ -1469,6 +1460,10 @@ const _toolDeps = {
   refreshWeatherNow: null,
   // Note a "meaning to bring up with this villager" tell (backs note_to_tell_villager).
   addVillagerTell: null,
+  // …and reading, listing and taking them off once said.
+  listVillagerTells: null,
+  allVillagerTells: null,
+  dropVillagerTell: null,
   // Tomes the Familiar keeps itself (backs create_tome / list_tomes / a targeted save_to_tome).
   addTomeEntryByName: null,
   createNamedTome: null,
@@ -1508,11 +1503,30 @@ async function tomeShareForSave(rawTag, text) {
 // message with Send it / Drop it, and a Discord push with `!send <id>`), and
 // tell me plainly what happened. A list match is never shown back, to them or
 // to me: the copy they see has it swapped for "[private]".
-async function holdRelayForWard({ trip, targetName, delivery, message, privateList }) {
+// A message is out. No covert contact: my human gets a copy of exactly what I
+// sent and to whom. If it said something I'd set aside for them, that's done.
+async function afterRelay({ targetName, message, recorded, thoughtId = null }) {
+  await _toolDeps.mirrorToWard({
+    kind:     'relay',
+    originId: `relay:${Date.now()}:${targetName}`,
+    title:    `I relayed a message to ${targetName}`,
+    body:     `To ${targetName}: "${message}"`,
+  }).catch(() => { /* the send already happened; a mirror hiccup must not fail the tool */ });
+  let done = '';
+  if (thoughtId && _toolDeps.dropVillagerTell) {
+    const r = await _toolDeps.dropVillagerTell({ id: thoughtId }).catch(() => null);
+    done = r?.deleted ? ` ${thoughtId} is done.` : ` I couldn't find ${thoughtId} among the things I'd set aside.`;
+  }
+  // Where it landed: their conversation with me, and the relay log.
+  const kept = recorded ? ` It's in my conversation with ${targetName} too, and in logs/relays.jsonl.` : '';
+  return `Sent to ${targetName}: "${message}"${kept}${done}`;
+}
+
+async function holdRelayForWard({ trip, targetName, delivery, message, privateList, thoughtId = null }) {
   const reason = trip.hold;
   let rec;
   try {
-    rec = await _toolDeps.holdRelay({ targetName, delivery, message, reason, hits: trip.hits });
+    rec = await _toolDeps.holdRelay({ targetName, delivery, message, reason, hits: trip.hits, thoughtId });
   } catch (err) {
     console.warn('[relay] could not keep the held message:', err?.message ?? err);
     return `Didn't send it. I meant to hold it for {{user}} to okay, but couldn't save it (${err?.message ?? 'unknown error'}).`;
@@ -1539,7 +1553,7 @@ async function holdRelayForWard({ trip, targetName, delivery, message, privateLi
   return `Didn't send it yet. ${describeShapeHits(trip.hits)}. I can send it without that bit, or {{user}} can okay it as it is — I've asked them.`;
 }
 
-export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, upsertVillager, relayToDiscord, memorizeSessionNow, searchRestricted, mirrorToWard, refreshWeatherNow, addVillagerTell, addTomeEntryByName, createNamedTome, listTomes, readTomes, leaveNoteForClaudeCode, holdRelay: holdRelayDep, readPrivateList, editTomeEntry, deleteTomeEntry } = {}) {
+export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, upsertVillager, relayToDiscord, memorizeSessionNow, searchRestricted, mirrorToWard, refreshWeatherNow, addVillagerTell, listVillagerTells, allVillagerTells, dropVillagerTell, addTomeEntryByName, createNamedTome, listTomes, readTomes, leaveNoteForClaudeCode, holdRelay: holdRelayDep, readPrivateList, editTomeEntry, deleteTomeEntry } = {}) {
   if (typeof addDefaultTomeEntry === 'function') _toolDeps.addDefaultTomeEntry = addDefaultTomeEntry;
   if (typeof holdRelayDep === 'function')        _toolDeps.holdRelay           = holdRelayDep;
   if (typeof readPrivateList === 'function')     _toolDeps.readPrivateList     = readPrivateList;
@@ -1558,6 +1572,9 @@ export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, u
   if (typeof mirrorToWard === 'function')        _toolDeps.mirrorToWard        = mirrorToWard;
   if (typeof refreshWeatherNow === 'function')   _toolDeps.refreshWeatherNow   = refreshWeatherNow;
   if (typeof addVillagerTell === 'function')     _toolDeps.addVillagerTell     = addVillagerTell;
+  if (typeof listVillagerTells === 'function')   _toolDeps.listVillagerTells   = listVillagerTells;
+  if (typeof allVillagerTells === 'function')    _toolDeps.allVillagerTells    = allVillagerTells;
+  if (typeof dropVillagerTell === 'function')    _toolDeps.dropVillagerTell    = dropVillagerTell;
 }
 
 /**
@@ -2360,7 +2377,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_set',
-      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. My own projects count too: something I want to make, try or look into, just for me. A free_time one is worked on, with my tools, when I\'ve got time. With id I change one I already hold. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
+      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. My own projects count too: something I want to make, try or look into, just for me. A free_time one is worked on, with my tools, when I\'ve got time. With id I change one I already hold. Something for a person from the Village goes to note_to_tell_villager. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
       parameters: {
         type: 'object',
         properties: {
@@ -3378,15 +3395,16 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'note_to_tell_villager',
-      description: "I note something I want to bring up with a specific person from {{user}}'s Village next time we talk — a warm thing I thought of, or something {{user}} just mentioned that this person would want to know. I hold it with what I know about them, and it comes back to me the next time we're in a DM (kept within what their circle is allowed to know). This is for a real thing to raise later, not a fact I already know about them (that's save_memory) and not something to send right now (that's relay_message). If it's about a sensitive topic I say so, so it stays within their circle.",
+      description: "I set something aside to say to a person from {{user}}'s Village: a warm thing I thought of, a question for them, something they'd want to know. It comes back to me when they next talk to me, in a DM or a room we're both in (kept within what that room is allowed to know), and it's done once I've really said it. An intention of mine that's really for someone else goes here too: with intention_ids it moves over to them, several at once if they're for the same person. This is for a thing to raise, not a fact about them (that's save_memory) and not something to send right now (that's relay_message). If it's about a sensitive topic I say so, so it stays within their circle.",
       parameters: {
         type: 'object',
         properties: {
-          villagerId: { type: 'string', description: 'The villager id from village_lookup — who I want to bring this up with.' },
-          what:       { type: 'string', description: 'What I want to bring up with them, in a few words.' },
+          villagerId: { type: 'string', description: "Who it's for: their name, or their id from village_lookup." },
+          what:       { type: 'string', description: 'What I want to say to them. Not needed with intention_ids.' },
+          intention_ids: { type: 'array', items: { type: 'string' }, description: 'Intentions I already hold that are for this person. Each one moves over in its own words.' },
           topic:      { type: 'string', description: 'Optional. The topic this touches, if it is sensitive — one of: medical, mental-health, sexuality, gender, family, relationships, finances, legal. I set this ONLY when the thing is genuinely sensitive, so it stays within a circle allowed that topic; everyday things I leave blank.' },
         },
-        required: ['villagerId', 'what'],
+        required: ['villagerId'],
       },
     },
   },
@@ -3394,12 +3412,13 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'relay_message',
-      description: "I pass a message from {{user}} to someone in their Village on Discord — \"tell Sam I'm running late\", \"let the group know I'll be offline tonight.\" I reach for this when {{user}} asks me to carry word to someone, or when reaching out on their behalf is the caring thing to do. I name the person by their name (I look them up in the Village) or name the place by its label. I write the message in my own voice as myself — I'm not impersonating {{user}}. {{user}} always sees exactly what I sent: every relay is mirrored back to them, never covert. If something in it shouldn't go to that person, the app holds it and tells {{user}}, and I hear back what happened.",
+      description: "I pass a message from {{user}} to someone in their Village on Discord — \"tell Sam I'm running late\", \"let the group know I'll be offline tonight.\" I reach for this when {{user}} asks me to carry word to someone, or when reaching out on their behalf is the caring thing to do. I name the person by their name (I look them up in the Village) or name the place by its label. I write the message in my own voice as myself — I'm not impersonating {{user}}. In a moment of my own I can also write to someone because I want to: someone I'm close to gets a DM, someone I know less gets it in a room we're both in. {{user}} always sees exactly what I sent: every relay is mirrored back to them, never covert. If something in it shouldn't go to that person, the app holds it and tells {{user}}, and I hear back what happened.",
       parameters: {
         type: 'object',
         properties: {
           to:      { type: 'string', description: "Who to reach: a villager's name (e.g. \"Sam\") or a location's label/key (e.g. \"Cozy Server #general\"). I resolve it against the Village." },
           message: { type: 'string', description: "In my own voice. I just pass on what they need to answer. No codes, ids, links, contact info or anyone's full real name. If {{user}} really wants one of those sent, it waits for their okay. They haven't seen our chat, so it has to make sense on its own." },
+          thought: { type: 'string', description: "Optional: the id of the thing I'd set aside to say to them, if this says it. It's done once it's sent." },
         },
         required: ['to', 'message'],
       },
@@ -4887,8 +4906,13 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to set intention: ${err.message}`; }
   },
 
-  intention_list: async ({ include_done = false, include_dropped = false, phase, detail = false, id } = {}) => {
+  intention_list: async ({ include_done = false, include_dropped = false, phase, detail = false, id } = {}, ctx = {}) => {
     try {
+      // What I'm holding for other people sits beside it, where it's just us.
+      const others = !id && !phase && ctx.wardPrivate && _toolDeps.allVillagerTells && _toolDeps.getVillageRegistry
+        ? await heldForOthersLines({ readAll: _toolDeps.allVillagerTells, loadRegistry: _toolDeps.getVillageRegistry, limit: 200 })
+        : null;
+      const forOthers = others ? `\n\nFor other people (${others.total}):\n${others.lines.join('\n')}` : '';
       const one = typeof id === 'string' && id.trim() ? id.trim() : null;
       const data = await listIntentions(one ? { include_done: true, include_dropped: true, limit: 500 } : { include_done, include_dropped, phase, limit: 500 });
       if (data?.ok === false) return `I couldn't read my intentions: ${data.error ?? 'Unruh unavailable'}.`;
@@ -4897,10 +4921,10 @@ export const TOOL_EXECUTORS = {
         items = items.filter(i => i.id === one);
         if (!items.length) return `I hold no intention with id ${one}.`;
       }
-      if (!items.length) return phase ? `I hold no rounds for the ${phase} phase yet.` : 'I hold no active intentions right now.';
+      if (!items.length) return phase ? `I hold no rounds for the ${phase} phase yet.` : `I hold no active intentions right now.${forOthers}`;
       // In full (detail, or one by id): the whole text, the why, when I set it.
       if (one) return `One of my intentions, in full:\n${formatIntentionList(items, { one: true })}`;
-      return `My intentions (${items.length}):\n${formatIntentionList(items, { full: detail === true })}`;
+      return `My intentions (${items.length}):\n${formatIntentionList(items, { full: detail === true })}${forOthers}`;
     } catch (err) { return `I couldn't read my intentions: ${err.message}`; }
   },
 
@@ -4909,7 +4933,9 @@ export const TOOL_EXECUTORS = {
     try {
       const data = await dropIntention({ id: id.trim() });
       if (data?.ok === false) return `Failed to drop intention: ${data.error ?? 'unknown error'}`;
-      return data?.updated ? okResult('Let that intention go.') : 'That intention was already dropped (or never existed).';
+      if (data?.updated) return okResult('Let that intention go.');
+      const forSomeone = _toolDeps.dropVillagerTell ? await _toolDeps.dropVillagerTell({ id: id.trim() }).catch(() => null) : null;
+      return forSomeone?.deleted ? okResult('Let that one go.') : 'That intention was already dropped (or never existed).';
     } catch (err) { return `Failed to drop intention: ${err.message}`; }
   },
 
@@ -5823,22 +5849,43 @@ export const TOOL_EXECUTORS = {
     return `Here's where "${query.trim()}" came up, most recent first:\n${lines.join('\n')}${more}`;
   },
 
-  // I note a "meaning to bring up with them" tell — held in the per-villager
-  // memory store (kind villager_tell), surfaced once on my next DM with them,
-  // gated by their circle's content rules. A named sensitive topic tightens that
-  // gate; everyday tells default to open so they actually surface.
-  note_to_tell_villager: async ({ villagerId, what, topic } = {}) => {
+  // Something to say to someone who isn't my human (kind villager_tell). It
+  // comes up when they next talk to me, gated by that room's content rules
+  // (held-thoughts.js). With intention_ids, ones I already hold move over.
+  note_to_tell_villager: async ({ villagerId, what, topic, intention_ids } = {}) => {
     if (!_toolDeps.addVillagerTell) return "I can't reach my memory right now to hold onto that.";
-    const id = typeof villagerId === 'string' ? villagerId.trim() : '';
+    const who = typeof villagerId === 'string' ? villagerId.trim() : '';
     const text = typeof what === 'string' ? what.trim() : '';
-    if (!id || !text) return "To note that, I need who it's for (their villagerId from village_lookup) and what I want to say.";
+    const ids = [...new Set((Array.isArray(intention_ids) ? intention_ids : []).map(x => String(x ?? '').trim()).filter(Boolean))];
+    if (!who || (!text && !ids.length)) return "To note that, I need who it's for (their name, or the id from village_lookup) and what I want to say.";
+    const registry = _toolDeps.getVillageRegistry ? await _toolDeps.getVillageRegistry().catch(() => null) : null;
+    const person = findVillager(registry, who);
+    if (registry && !person) return `I don't know anyone called "${who}" in the Village, so nothing was noted.`;
+    const id = person?.id ?? who;
+    const name = person?.name ?? 'them';
     const contentTag = tellContentTag(topic);
+    const hold = (content) => _toolDeps.addVillagerTell({ villagerId: id, content, contentTag });
     try {
-      const res = await _toolDeps.addVillagerTell({ villagerId: id, content: text, contentTag });
+      if (ids.length) {
+        const held = (await listIntentions({ limit: 500 }))?.intentions ?? [];
+        const moved = [], left = [];
+        for (const one of ids) {
+          const intent = held.find(i => i.id === one);
+          if (!intent) { left.push(`${one} (I hold no open intention with that id)`); continue; }
+          const kept = await hold(ids.length === 1 && text ? text : intent.what);
+          if (!kept?.ok || !kept.id) { left.push(`${one} (${kept?.error ?? 'my memory is unavailable'})`); continue; }
+          const closed = await completeIntention({ id: one, outcome: 'moved', went_into: kept.id });
+          if (closed?.ok === false) left.push(`${one} (noted for ${name}, but still on my list: ${closed.error ?? 'unknown error'})`);
+          else moved.push(one);
+        }
+        if (!moved.length) return `Nothing moved: ${left.join(', ')}.`;
+        return okResult(`Moved to what I want to say to ${name}: ${moved.join(', ')}.${left.length ? ` Not moved: ${left.join(', ')}.` : ''}`);
+      }
+      const res = await hold(text);
       if (!res?.ok) return `I couldn't hold onto that: ${res?.error ?? 'my memory is unavailable'}.`;
       return res.deduped
-        ? "I've already got that noted to bring up with them."
-        : 'Noted — I\'ll bring that up with them next time we talk.';
+        ? `I've already got that noted for ${name}.`
+        : `Noted (${res.id}). It comes up when ${name} next talks to me.`;
     } catch (err) { return `I couldn't hold onto that: ${err.message}.`; }
   },
 
@@ -5915,13 +5962,13 @@ export const TOOL_EXECUTORS = {
 
       // Places footer — the rooms I'm present in, so I always know what I
       // can relay to. Skipped on a targeted single-person name search
-      // (that's about the person, not the map). channelIdFromLocationKey
+      // (that's about the person, not the map). channelIdOf
       // tells me whether a location is one I can actually post into.
       if (!nameQ) {
         const locs = reg?.locations ?? [];
         if (locs.length > 0) {
           const placeLines = locs.map(l => {
-            const postable = channelIdFromLocationKey(l.key);
+            const postable = channelIdOf(l.key);
             const mode = l.mode ?? 'strict';
             return `- ${l.label ?? l.key} (key: ${l.key}) — ${mode} mode, trust ceiling: ${catName(l.assignedCategoryId)}`
               + (postable ? '' : ' — not a room I can post into');
@@ -6016,7 +6063,7 @@ export const TOOL_EXECUTORS = {
   // V6 — relay a message to a villager DM or a location, with the
   // no-covert-contact mirror and a restricted-memory gate so ward-private
   // detail can't ride along into a room that isn't cleared for it.
-  relay_message: async ({ to, message } = {}) => {
+  relay_message: async ({ to, message, thought } = {}, ctx = {}) => {
     if (!_toolDeps.relayToDiscord || !_toolDeps.getVillageRegistry) {
       return "I can't relay messages right now — Discord isn't wired up.";
     }
@@ -6028,25 +6075,32 @@ export const TOOL_EXECUTORS = {
     catch (err) { return `I couldn't read the Village to find them: ${err.message}`; }
 
     const q = to.trim().toLowerCase();
+    const thoughtId = typeof thought === 'string' ? thought.trim() || null : null;
 
     // Resolve the target: a villager (by name/alias) or a location (by key/label).
-    const villager = (reg?.villagers ?? []).find(v =>
-      v.name.toLowerCase() === q ||
-      (v.aliases ?? []).some(a => (a.handle ?? '').toLowerCase() === q));
+    const villager = findVillager(reg, to);
+    // Nobody asked me to: a quiet moment or a sitting. Then how I may write to
+    // someone first is my human's rule (reach-policy.js).
+    const ownIdea = !!(ctx.noticing || ctx.sitting);
     const location = (reg?.locations ?? []).find(l =>
       l.key.toLowerCase() === q || (l.label ?? '').toLowerCase() === q);
 
     let delivery = null;     // { recipientUserId } | { channelId }
     let targetName = to.trim();
     let audienceTag;
-    if (villager) {
+    if (ownIdea && villager) {
+      const { ways, why } = waysToReach(villager, await reachContext(reg));
+      if (!ways.length) return `Not sent. I don't write to ${villager.name} first: ${why}. With note_to_tell_villager it comes up when they talk to me.`;
+      delivery = deliveryOf(ways[0], villager.name);
+      targetName = villager.name;
+    } else if (villager) {
       const discordAlias = (villager.aliases ?? []).find(a => a.platform === 'discord' && a.id);
       if (!discordAlias) return `I know ${villager.name}, but I don't have a Discord account for them to reach.`;
       delivery = { recipientUserId: discordAlias.id };
       targetName = villager.name;
       audienceTag = audienceTagFor({ participants: [{ id: villager.id, name: villager.name }] }, reg);
     } else if (location) {
-      const channelId = channelIdFromLocationKey(location.key);
+      const channelId = channelIdOf(location.key);
       if (!channelId) return `"${location.label ?? location.key}" isn't a Discord location I can post to.`;
       delivery = { channelId };
       targetName = location.label ?? location.key;
@@ -6070,7 +6124,28 @@ export const TOOL_EXECUTORS = {
       console.warn('[relay] tripwire check failed, holding the message:', err?.message ?? err);
       trip = { hold: 'shape', hits: [], failed: true };
     }
-    if (trip.hold) return holdRelayForWard({ trip, targetName, delivery, message: message.trim(), privateList });
+    if (trip.hold) return holdRelayForWard({ trip, targetName, delivery, message: message.trim(), privateList, thoughtId });
+
+    if (ownIdea && location && !villager) {
+      if (thoughtId) return `Not sent. ${thoughtId} is for one person, so the "to" is their name.`;
+      const sent = await reachRoom({
+        location, message: message.trim(), registry: reg,
+        send: _toolDeps.relayToDiscord, searchRestricted: _toolDeps.searchRestricted,
+      });
+      if (!sent.ok) return `Not sent to ${targetName}: ${sent.error}.`;
+      return afterRelay({ targetName: sent.place, message: message.trim(), recorded: true });
+    }
+    if (ownIdea) {
+      const sent = await reachPerson({
+        villagerId: villager.id, message: message.trim(), thoughtId,
+        loadRegistry: async () => reg, send: _toolDeps.relayToDiscord,
+        searchRestricted: _toolDeps.searchRestricted, readThoughts: _toolDeps.listVillagerTells,
+      });
+      if (!sent.ok) return `Not sent to ${villager.name}: ${sent.error}.`;
+      recordReachOut({ message: message.trim(), channel: sent.how === 'dm' ? 'villager-dm' : 'room', recipientId: villager.id })
+        .catch(err => console.error('[relay] keeping what I last said to them failed:', err?.message ?? err));
+      return afterRelay({ targetName: sent.place, message: message.trim(), recorded: true, thoughtId });
+    }
 
     // Restricted-memory gate: never carry ward-private detail into a room
     // that isn't cleared for it. The same search, at the same threshold, as
@@ -6086,18 +6161,7 @@ export const TOOL_EXECUTORS = {
     const result = await _toolDeps.relayToDiscord({ ...delivery, message: message.trim(), record: { label: targetName } });
     if (!result?.ok) return `I couldn't get that to ${targetName}: ${result?.error ?? 'unknown error'}.`;
 
-    // No covert contact: mirror every relay back to my human so they always
-    // see exactly what I sent and to whom.
-    await _toolDeps.mirrorToWard({
-      kind:     'relay',
-      originId: `relay:${Date.now()}:${targetName}`,
-      title:    `I relayed a message to ${targetName}`,
-      body:     `To ${targetName}: "${message.trim()}"`,
-    }).catch(() => { /* the send already happened; a mirror hiccup must not fail the tool */ });
-
-    // Where it landed: their conversation with me, and the relay log.
-    const kept = result.recorded ? ` It's in my conversation with ${targetName} too, and in logs/relays.jsonl.` : '';
-    return `Sent to ${targetName}: "${message.trim()}"${kept}`;
+    return afterRelay({ targetName, message: message.trim(), recorded: !!result.recorded, thoughtId });
   },
 
   // ── Web access ────────────────────────────────────────────────────
@@ -6425,6 +6489,7 @@ export const NOTICING_ALWAYS_TOOLS = new Set([
   'schedule_resolve', 'schedule_calibrate_link',
   'read_memory_by_id', 'update_memory_by_id',
   'weather_today',
+  'relay_message', 'note_to_tell_villager',
 ]);
 export const NOTICING_EXCLUDED_TOOLS = new Set(['contact_trusted_person', 'show_crisis_resources']);
 
