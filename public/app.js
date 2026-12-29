@@ -14696,8 +14696,10 @@ function loopsRowSummary(kind, e) {
   if (kind === 'sittings') {
     const word = { done: 'finished', progress: 'got further with', blocked: 'got stuck on' };
     const rs = Array.isArray(e.results) ? e.results : [];
-    const label = rs.length ? rs.map(r => `${word[r.outcome] || r.outcome} ${r.id}`).join(', ') : (e.error ? 'didn\'t get going' : 'nothing written down');
-    const bits = [`${Array.isArray(e.tools) ? e.tools.length : 0} tool calls`, Number.isFinite(e.ms) ? `${Math.max(1, Math.round(e.ms / 60000))} min` : ''];
+    const named = (r) => { const w = String(r.what || r.id); return w.length > 120 ? `${w.slice(0, 119)}…` : w; };
+    const label = rs.length ? rs.map(r => `${word[r.outcome] || r.outcome}: ${named(r)}`).join(' · ') : (e.error ? 'didn\'t get going' : 'nothing written down');
+    const n = Array.isArray(e.tools) ? e.tools.length : 0;
+    const bits = [`${n} tool call${n === 1 ? '' : 's'}`, Number.isFinite(e.ms) ? `${Math.max(1, Math.round(e.ms / 60000))} min` : ''];
     if (Number.isFinite(e.usage?.prompt_tokens)) bits.push(`${Math.round((e.usage.prompt_tokens + (e.usage.completion_tokens || 0)) / 1000)}k tokens`);
     if (e.connection) bits.push(e.connection);
     if (e.timedOut) bits.push('ran out of time');
