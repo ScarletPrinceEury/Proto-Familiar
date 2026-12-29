@@ -89,6 +89,11 @@ export async function runOneTick({
   // the pick; after a sitting on one, onProjectPondered marks it (and closes it
   // if the ponder said it's finished). Both optional — unwired, nothing changes.
   getProjects       = null,   // async () => [{ id, what, why, ... }]
+  // A sitting on one of my projects, with my tools, instead of this pondering
+  // (0.14.171, project-sitting.js). Resolves null when it isn't time for one.
+  // Wired, projects are worked on and leave the pondering pick.
+  takeSitting       = null,   // async ({ projects }) => result | null
+  sittingsOn        = async () => typeof takeSitting === 'function',   // my human's setting can switch them off
   onProjectPondered = null,   // async ({ project, result }) => void
 }) {
   if (typeof getInterests !== 'function') throw new Error('getInterests is required');
@@ -144,9 +149,15 @@ export async function runOneTick({
     }
   }
 
+  const working = typeof takeSitting === 'function' && projects.length > 0 && (await sittingsOn());
+  if (working) {
+    const result = await takeSitting({ projects });
+    if (result) return { acted: true, mode: 'sitting', result, at: now(), topWeight, threatLevel, scale, requiredMs: required };
+  }
+
   const pool = [
     ...(hasInterests ? interests : []),
-    ...projects.map(p => ({ id: p.id, label: p.what.trim(), weight: FREE_TIME_PROJECT_WEIGHT, project: p })),
+    ...(working ? [] : projects).map(p => ({ id: p.id, label: p.what.trim(), weight: FREE_TIME_PROJECT_WEIGHT, project: p })),
   ];
   let picked = pickInterest(pool, { rng });
   if (!picked) {

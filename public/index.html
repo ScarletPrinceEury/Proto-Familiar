@@ -1077,6 +1077,7 @@
 
         <div class="ke-tabs" role="tablist">
           <button class="ke-tab ke-tab-active" data-loops-tab="noticing"  role="tab">Noticing</button>
+          <button class="ke-tab"               data-loops-tab="sittings" role="tab">Own projects</button>
           <button class="ke-tab"               data-loops-tab="reachout" role="tab">Reach-out</button>
           <button class="ke-tab"               data-loops-tab="triage"   role="tab">Triage</button>
           <button class="ke-tab"               data-loops-tab="pagewatch" role="tab">Page watch</button>
@@ -1088,6 +1089,10 @@
         <div class="ke-pane ke-pane-active" id="loops-pane-noticing">
           <input type="search" id="loops-search-noticing" class="vl-search" placeholder="Filter noticing log…" aria-label="Filter noticing log" autocomplete="off">
           <div id="loops-list-noticing" class="loops-log-list"></div>
+        </div>
+        <div class="ke-pane" id="loops-pane-sittings">
+          <input type="search" id="loops-search-sittings" class="vl-search" placeholder="Filter own projects…" aria-label="Filter own projects log" autocomplete="off">
+          <div id="loops-list-sittings" class="loops-log-list"></div>
         </div>
         <div class="ke-pane" id="loops-pane-reachout">
           <input type="search" id="loops-search-reachout" class="vl-search" placeholder="Filter reach-out log…" aria-label="Filter reach-out log" autocomplete="off">
@@ -1441,6 +1446,11 @@
             <label for="pondering-scale">Pondering interval scale</label>
             <input type="number" id="pondering-scale" value="1" min="1" max="10" step="0.5">
             <div class="field-hint">Multiplies the base ponder interval. 1× = default cadence (30 min – 6 hr). 2× doubles every interval (1 hr – 12 hr). Use this to dial token cost down without disabling entirely. Only stretches, never speeds up.</div>
+          </div>
+          <div class="field">
+            <label for="project-sittings">Working time: sittings a day</label>
+            <input type="number" id="project-sittings" value="2" min="0" max="8" step="1">
+            <div class="field-hint">How often a day your Familiar sits down with its tools and works on one of its own projects, instead of only thinking about them. Each one takes the place of a pondering and is a full tool-using turn, so it costs about as much as a longer chat reply with several steps. 0 turns it off. What came of each is in Loops &amp; logs → Own projects.</div>
           </div>
           <div class="field">
             <label for="pondering-thread-chance">Wander chance <span id="pondering-thread-chance-val" style="font-variant-numeric:tabular-nums">35%</span></label>

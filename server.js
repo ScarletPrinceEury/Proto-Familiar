@@ -50,7 +50,7 @@ import {
   shutdownUnruh, shutdownPhylactery, markPeersShuttingDown,
   reportSurfacingOutcomes, listBookmarks,
   memByTimerange, getRecentMemoryLines,
-  setIntention, roundsForWard, listIntentions, getDueIntentions, completeIntention, markIntentionFired,
+  setIntention, roundsForWard, listIntentions, getDueIntentions, completeIntention, markIntentionFired, recordSitting,
   addVillagerTell,
   listTrackers, readTracker, archiveTracker, dropTracker, trackerReflectionSeries,
   ensureTrackerFromTemplate, createTrackerFromTemplate, listTrackerTemplates, logTrackerEntry, useTrackerItem,
@@ -174,6 +174,8 @@ import { logTurn, readTurns, describeRound, toolNames, turnLogEnabled } from './
 import { readCallEvents } from './src/voice/call-events.js';
 import { catchPromisesAfterTurn } from './src/schedule/promise-catch.js';
 import { settleSaidAfterTurn } from './src/schedule/said-check.js';
+import { SITTING_RESULT_TOOL, noteSitting, readSittingState, runSitting, sittingDue, sittingsPerDay, sortProjects } from './src/pondering/project-sitting.js';
+import { appendJsonl, readJsonlTail } from './src/util/jsonl-log.js';
 import { readStewardshipState, recordRoutineReview } from './src/schedule/stewardship.js';
 import { buildNeedsLedger, isRoutineReviewDue, buildRoutineReviewSection, routineReviewHardDisabled } from './src/schedule/routine-review.js';
 import {
@@ -3435,6 +3437,13 @@ app.get('/api/reachout-events', async (_req, res) => {
 // Noticing decision log (Initiative Pass 4): every tick that reached a
 // decision — including quiet-window evaluations that spent no LLM call — so a
 // dead noticing loop reads as stale entries, never as calm silence.
+// Each sitting on one of my own projects: what came of it, the tools it used,
+// its token cost (project-sitting.js). Newest first.
+app.get('/api/project-sittings', async (req, res) => {
+  const limit = Math.max(1, Math.min(500, parseInt(req.query?.limit, 10) || 100));
+  res.json(await readJsonlTail(path.join(__dirname, 'logs', 'project-sittings.jsonl'), { limit }));
+});
+
 app.get('/api/noticing-events', async (_req, res) => {
   try { res.json(await readNoticingEvents()); }
   catch { res.json([]); }
@@ -7202,8 +7211,12 @@ function startAutonomousPondering() {
     getRelated: (id) => relatedInterests(id),
     // D2 step 5: my own projects (free_time intentions) join the pick, each at
     // most once a day (not yet pondered on my human's local today).
+    // With sittings on (the default), I work on them instead (takeProjectSitting).
+    sittingsOn: async () => sittingsPerDay(readSettingsSync()) > 0,
+    takeSitting: takeProjectSitting,
     getProjects: async () => {
       const listed = await listIntentions({ limit: 200 }).catch(() => ({ intentions: [] }));
+      if (sittingsPerDay(readSettingsSync()) > 0) return sortProjects(listed?.intentions).open;
       const today = wardLocalNowISO(readSettingsSync()?.wardTimeZone || null).slice(0, 10);
       return freeTimeProjectsFrom(listed?.intentions, today);
     },
@@ -7431,7 +7444,7 @@ function startAutonomousPondering() {
       return result;
     },
     onTick: (r) => {
-      if (!r.acted) return;
+      if (!r.acted || r.mode === 'sitting') return;   // a sitting logs its own line
       if (r.mode === 'reflection') {
         console.log(`[pondering] reflection → "${r.result.title}"${r.result.what_lapses_cost_update ? ' (proposed identity-layer update)' : ''}`);
       } else {
@@ -8294,6 +8307,74 @@ async function gatherNoticingWakeInputs() {
   };
 }
 
+// A turn of my own with my tools, outside a conversation: its messages, tool
+// context and tool set. Shared by a noticing turn and a sitting on one of my
+// projects; `extras` are the tools only that kind of turn has.
+function backgroundTurn({ s, conn, identity, body, ctx, extras, cue }) {
+  const modules = selectModules({ turnText: body });
+  const toolPlan = planNoticingTools(s, { modules, ...(extras ? { extras } : {}) });
+  const useTool = useToolContext(toolPlan);
+  const messages = noticingMessages({ identity, body: [body, toolPlan.depthBlock].filter(Boolean).join('\n\n'), ...(cue ? { cue } : {}) });
+  const toolCtx = { ...ctx, wardPrivate: true, apiKey: conn.apiKey, _requestedModules: new Set(), ...(useTool ? { _useTool: useTool } : {}) };
+  const tools = toolPlan.tools;
+  const getTools = () => (useTool
+    ? (toolsWithRequested(toolPlan, toolCtx._requestedModules, readSettingsSync()) ?? tools)
+    : toolCtx._requestedModules.size
+    ? composeNoticingTools(readSettingsSync(), { modules, requested: toolCtx._requestedModules, ...(extras ? { extras } : {}) })
+    : tools);
+  return { messages, toolCtx, tools, getTools };
+}
+
+// A sitting on one of my own projects, when it's time for one (0.14.171,
+// project-sitting.js). null when it isn't; the pondering goes on as usual then.
+async function takeProjectSitting() {
+  const s = readSettingsSync();
+  const conn = connectionForFeature(s, 'projects');
+  if (!connectionReady(conn)) return null;
+  const nowMs = Date.now();
+  const today = wardLocalNowISO(s?.wardTimeZone || null).slice(0, 10);
+  const [listed, state, threat] = await Promise.all([
+    listIntentions({ limit: 200 }), readSittingState(), getThreat().catch(() => null),
+  ]);
+  const { open } = sortProjects(listed?.intentions, nowMs, state.streak);
+  if (!sittingDue({ state, perDay: sittingsPerDay(s), today, nowMs, tier: threat?.tier ?? null, projects: open })) return null;
+
+  const [{ static: identity }, lastAct] = await Promise.all([
+    enrich('', { staticOnly: true }).catch(() => ({ static: '' })), getLastUserActivity().catch(() => null),
+  ]);
+  const nowBlock = buildTimeAnchorBlock({ now: nowMs, lastUserMessageAt: lastAct?.ts ?? null, timeZone: s?.wardTimeZone || null });
+  const rounds = [];
+  const sat = await runSitting({
+    intentions: listed.intentions, nowBlock, nowMs, streak: state.streak,
+    runTool: executeToolCall, record: recordSitting,
+    loop: async ({ prompt, executeTool }) => {
+      const turn = backgroundTurn({
+        s, conn, identity, body: substituteMacros(prompt, s), ctx: { sitting: true },
+        extras: [SITTING_RESULT_TOOL], cue: '(some time to myself)',
+      });
+      const r = await runNoticingToolLoop({
+        runLoop: runToolCallLoop, callRaw: callChatRaw, surface: 'sitting',
+        conn, fallbacks: connectionChain(s, conn).slice(1), settings: s,
+        messages: turn.messages, tools: turn.tools, getTools: turn.getTools, toolCtx: turn.toolCtx, executeTool,
+        onRound: (x) => { rounds.push(x); },
+        maxRounds: toolRoundsPerTurn(s),
+      });
+      return { timedOut: r.timedOut, error: r.error, calls: r.calls, usage: r.outcome?.usage ?? null, text: stripLlmTimestamps(extractTurnReply(r.outcome?.data?.choices?.[0] ?? {})) };
+    },
+  }).catch((err) => ({ results: [], tools: [], error: err?.message ?? String(err), calls: err?.calls ?? [], failed: true }));
+
+  // A sitting that never got going (no model answered) doesn't use one up.
+  if (!sat.failed) await noteSitting({ today, nowMs, results: sat.results });
+  const answered = (sat.calls ?? []).filter(c => c.ok).at(-1);
+  await appendJsonl(path.join(__dirname, 'logs', 'project-sittings.jsonl'), {
+    results: sat.results.map(({ id, outcome, note, unsaid }) => ({ id, outcome, note, ...(unsaid ? { unsaid } : {}) })),
+    tools: sat.tools, rounds: rounds.length, usage: sat.usage ?? null, ms: Date.now() - nowMs,
+    connection: answered?.connection ?? null, ...(sat.timedOut ? { timedOut: true } : {}), ...(sat.error ? { error: String(sat.error).slice(0, 300) } : {}),
+  });
+  console.log(`[sitting] ${sat.results.map(r => `${r.outcome}: "${String(r.what).slice(0, 50)}"`).join('; ') || (sat.error ? `failed: ${sat.error}` : 'nothing written down')} (${sat.tools.length} tool calls)`);
+  return sat.failed ? null : sat;
+}
+
 // The bounded, tool-using deliberation. Composes the noticing toolset, runs
 // the tool-call loop, and reports which tools were EFFECTIVELY called (a
 // reach-out refused during quiet hours is not counted as acting).
@@ -8381,17 +8462,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
   // With tools at depth (pass 2, ward-signed 2026-12-05) the surfaced ones are
   // listed after my brief and called through use_tool, and request_tools hands
   // back their schemas; off, request_tools grows the set for the next round.
-  const surfacedModules = selectModules({ turnText: noticingBody });
-  const toolPlan = planNoticingTools(s, { modules: surfacedModules });
-  const useTool = useToolContext(toolPlan);
-  const messages = noticingMessages({ identity, body: [noticingBody, toolPlan.depthBlock].filter(Boolean).join('\n\n') });
-  const toolCtx = { noticing: true, wardPrivate: true, apiKey: conn.apiKey, _requestedModules: new Set(), ...(useTool ? { _useTool: useTool } : {}) };
-  const tools = toolPlan.tools;
-  const getTools = () => (useTool
-    ? (toolsWithRequested(toolPlan, toolCtx._requestedModules, readSettingsSync()) ?? tools)
-    : toolCtx._requestedModules.size
-    ? composeNoticingTools(readSettingsSync(), { modules: surfacedModules, requested: toolCtx._requestedModules })
-    : tools);
+  const { messages, toolCtx, tools, getTools } = backgroundTurn({ s, conn, identity, body: noticingBody, ctx: { noticing: true } });
 
   let nextCheckInMs = null;
   const effectiveNames = [];
@@ -8652,6 +8723,12 @@ async function handleSignal(signal) {
   // Give the close handshakes a tiny window, then exit.
   setTimeout(() => process.exit(0), 250).unref();
 }
+// A failed call nobody was listening for must not end the process: chat,
+// reminders and safety checks run in it. Node's default is to exit; here it is
+// logged with where it came from, and everything else goes on.
+process.on('unhandledRejection', (err) => {
+  console.error('[server] a failed call went unheard (still running):', err?.stack ?? err);
+});
 process.on('SIGTERM', () => handleSignal('SIGTERM'));
 process.on('SIGINT',  () => handleSignal('SIGINT'));
 process.on('SIGHUP',  () => handleSignal('SIGHUP'));

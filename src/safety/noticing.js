@@ -459,6 +459,7 @@ export async function runNoticingToolLoop({
   maxRounds,
   callTimeoutMs  = NOTICING_CALL_TIMEOUT_MS,
   totalTimeoutMs = NOTICING_DELIBERATION_TIMEOUT_MS,
+  surface        = 'noticing',   // names the caller in a timeout's log line
 }) {
   const overall = AbortSignal.timeout(totalTimeoutMs);
   const calls = [];
@@ -469,7 +470,7 @@ export async function runNoticingToolLoop({
     onCall: (entry) => calls.push(entry),
     call: (c, { msgs, roundTools, opts }) => callRaw({
       conn: c, messages: msgs, settings, tools: opts?.forceText ? undefined : (roundTools ?? tools),
-      signal: overall, timeoutMs: callTimeoutMs, surface: 'noticing',
+      signal: overall, timeoutMs: callTimeoutMs, surface,
     }),
   });
   // The signal stops the loop between rounds and aborts an in-flight provider
@@ -481,8 +482,9 @@ export async function runNoticingToolLoop({
   });
   expired.catch(() => {});
   const secs = (ms) => `${Math.round(ms / 100) / 10}s`;
+  let done = null;
   try {
-    await Promise.race([
+    done = await Promise.race([
       runLoop({
         callUpstream: (msgs, roundTools, opts) => callVia({ msgs, roundTools, opts }),
         baseMessages: messages,
@@ -504,7 +506,9 @@ export async function runNoticingToolLoop({
   // Ended between rounds because the deadline passed (the loop breaks, it
   // doesn't throw) — still a cut-short turn.
   if (overall.aborted) return { timedOut: true, error: `the deliberation reached its ${secs(totalTimeoutMs)} deadline`, calls };
-  return { timedOut: false, calls };
+  // `outcome`: what the loop itself returned (its last reply, token use), for a
+  // caller that wants more than the tools that ran (project-sitting.js).
+  return { timedOut: false, calls, ...(done ? { outcome: done } : {}) };
 }
 
 // ── The tick (injectable; all I/O passed in) ─────────────────────────

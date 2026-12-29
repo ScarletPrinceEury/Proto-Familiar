@@ -6399,6 +6399,11 @@ const SET_NEXT_CHECK_TOOL = {
   },
 };
 
+// The tools a background turn of mine adds to the shared set. A noticing turn
+// can knock and pace itself; a sitting on my own project (project-sitting.js)
+// passes its own instead.
+export const NOTICING_ONLY_TOOLS = [REACH_OUT_TO_WARD_TOOL, SET_NEXT_CHECK_TOOL];
+
 // My noticing turn is me, so it reaches for what my live turns reach for
 // (ward decision 0.14.82: a background turn without my memory, graph and
 // identity tools was a fragmented brain — an intention set in a full turn got
@@ -6430,7 +6435,7 @@ export const NOTICING_EXCLUDED_TOOLS = new Set(['contact_trusted_person', 'show_
  * @param {Iterable<string>} [opts.modules]    modules this turn's own text surfaced
  * @param {Iterable<string>} [opts.requested]  modules request_tools pulled in this turn
  */
-export function composeNoticingTools(settings = readSettingsSync(), { modules = null, requested = null } = {}) {
+export function composeNoticingTools(settings = readSettingsSync(), { modules = null, requested = null, extras = NOTICING_ONLY_TOOLS } = {}) {
   const pulled = new Set(requested ?? []);
   const surfaced = new Set([...(modules ?? []), ...pulled]);
   // Surfacing switched off → the full registry, as my live turns get it.
@@ -6455,7 +6460,7 @@ export function composeNoticingTools(settings = readSettingsSync(), { modules = 
   const ordered = [...picked].sort((a, b) => rank(a) - rank(b));
   const floor = ordered.filter(t => rank(t) === 0).length;
   const registry = ordered.slice(0, Math.max(floor, toolCeiling(settings)));
-  return [...registry, ...[REACH_OUT_TO_WARD_TOOL, SET_NEXT_CHECK_TOOL].map(t => substituteToolMacros(t, settings))];
+  return [...registry, ...extras.map(t => substituteToolMacros(t, settings))];
 }
 
 /**
@@ -6466,17 +6471,17 @@ export function composeNoticingTools(settings = readSettingsSync(), { modules = 
  * Everything a noticing turn may use stays reachable through use_tool. With
  * tools at depth off, the turn gets composeNoticingTools as before.
  */
-export function planNoticingTools(settings = readSettingsSync(), { modules = null } = {}) {
+export function planNoticingTools(settings = readSettingsSync(), { modules = null, extras = NOTICING_ONLY_TOOLS } = {}) {
   const full = [
     ...composeActiveTools([], settings, { visionCapable: false }).filter(t => !NOTICING_EXCLUDED_TOOLS.has(t.function?.name)),
-    ...[REACH_OUT_TO_WARD_TOOL, SET_NEXT_CHECK_TOOL].map(t => substituteToolMacros(t, settings)),
+    ...extras.map(t => substituteToolMacros(t, settings)),
   ];
   const surfacingOn = shouldSurface({ settings, fullCount: BUILTIN_TOOLS.length });
   return planTurnTools({
     full,
-    surfaced: surfacingOn ? composeNoticingTools(settings, { modules }) : null,
+    surfaced: surfacingOn ? composeNoticingTools(settings, { modules, extras }) : null,
     settings,
-    alsoFixed: NOTICING_ALWAYS_TOOLS,
+    alsoFixed: new Set([...NOTICING_ALWAYS_TOOLS, ...extras.map(t => t.function.name)]),
   });
 }
 

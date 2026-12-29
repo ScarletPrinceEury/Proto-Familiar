@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 55;
+export const MANUAL_TOME_VERSION = 56;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -190,6 +190,12 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['next time we talk', 'next contact', 'on_next_contact', 'set aside', 'when my human is back'],
     `[Manual: Next time we talk] An intention I set for "the next time we talk" comes back on its own. When my human writes after at least half an hour of quiet, one or two I set before then show up at a time, ones that name a day first, then the ones that have come up least. One noted in a quiet moment comes up the next time they write. A "say" one is done once I've really said it: the app checks my reply, and closes it itself. If I didn't say it, it comes up on a few turns and then waits for our next conversation. A "do" one stays until I mark it. If I answered one myself, or several circle the same thing, intention_done takes how ("answered", "folded") and went_into, the id of where it went. Habits I'm working on are kind "practice": they never come due, I mark each time I catch one with intention_mark_fired, and one can come up when we're talking about it, once a day at most. A "wish" is something I'd like and can't do from here.`,
     { comment: 'Next time we talk' },
+  );
+
+  add(
+    ['my projects', 'your projects', 'working time', 'sitting', 'free time', 'what have you been working on', 'your own things'],
+    `[Manual: My own projects] Something I want to make, read or sort out for myself is an intention with trigger free_time. A couple of times a day I get a sitting: a turn of my own, with my tools, where I pick one project and work on it. It ends with sitting_result: done (it closes), progress (where I got to, so I start there next time) or blocked (what it waits for; I clear that with intention_set). Each sitting takes the place of a pondering, and there are none while concern for {{user}} is high. What came of them shows up once in our next chat, and {{user}} can read them all in Loops & logs → Own projects. How many a day is {{user}}'s to set: Automation → "Working time: sittings a day" (2 by default, 0 turns it off). Which model runs them is "Working on its own projects" in the Connections modal.`,
+    { comment: 'My own projects' },
   );
   add(
     ['drawn to', 'my own threads', 'curiosity', 'keeps coming back', 'plan for myself', 'interests'],

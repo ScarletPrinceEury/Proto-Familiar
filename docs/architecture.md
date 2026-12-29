@@ -4504,6 +4504,32 @@ to keep how far it got; habits sat in the to-do list; and text was cut at 400 ch
   `intention_list` groups by purpose, says when it shows only a start, and shows one whole by id.
 - **Projects keep state:** `note`, `blocked_on`, `worked_at` (`intention_sitting` in Unruh).
 
+## Sittings on my own projects (0.14.171, ward decision)
+
+A `free_time` project was only ever a topic to ponder, and pondering is one writing step with no
+tools. Now a pondering tick can become a sitting (`src/pondering/project-sitting.js`, wired by
+`takeProjectSitting` in server.js): a turn of my own with the noticing toolset minus the knock and
+the pacing, plus `sitting_result`. No new loop: `runOneTick` offers the tick to `takeSitting` first,
+and with sittings on, projects leave the pondering pick.
+
+- **When.** `projectSittingsPerDay` (default 2, 0–8) per ward-local day, at least 2–6 h apart, never
+  at high/severe concern. A sitting whose model never answered doesn't count.
+- **Which.** The brief lists them: the one left partway first, then the longest waiting; three in a
+  row on one and another goes first; blocked ones listed apart. I pick.
+- **How it ends.** `sitting_result` → Unruh `intention_sitting`: done / progress / blocked with a
+  note. "Done" is refused when nothing but bookkeeping ran. Cut off, or no result written: my closing
+  words become the note on the project (RULE B).
+- **Bounds.** `runNoticingToolLoop`'s deadlines and the ward's round budget; the ticked fallback
+  connections. Feature connection `projects`.
+- **Seen.** `logs/project-sittings.jsonl`, `GET /api/project-sittings`, Loops & logs → Own projects
+  (with token cost). My next live turn with my human carries `[What I worked on since we last
+  talked]` once, in the per-turn section.
+- Hard-off: `PROTO_FAMILIAR_PROJECT_SITTINGS_DISABLED=1`.
+
+**Found on the way:** `enrich()` awaited the contact clock between starting its lookups and the
+`allSettled` that listens for them, so with Phylactery down a live turn ended the process on an
+unheard rejection. The clock is read first now, and `unhandledRejection` is logged instead of fatal.
+
 ## When a connection fails (0.14.168)
 
 Triage, Discord replies and calls each knew one connection. When that connection's plan was used

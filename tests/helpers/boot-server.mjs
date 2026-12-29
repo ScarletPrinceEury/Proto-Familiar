@@ -115,7 +115,11 @@ export const toolCall = (name, args, id = `c-${Math.random().toString(36).slice(
  * link can't be made, so a test can skip rather than fail. `keepOn` names
  * switches from OFF to leave on (e.g. ['DISCORD'] with a fake Discord).
  */
-export async function bootServer({ settings = {}, env = {}, keepOn = [], bootTimeoutMs = 60_000 } = {}) {
+// `unruh: true` runs a real Unruh from this checkout's own folder (`uv run
+// --no-sync`, so its environment is never changed) on a database in the temp copy
+// (`dbPath` to hand it a prepared one). Skips when its venv isn't there.
+export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh = false, dbPath = null, bootTimeoutMs = 60_000 } = {}) {
+  if (unruh && !existsSync(path.join(ROOT, 'unruh', '.venv'))) return { skip: 'Unruh has no venv here' };
   let root;
   try {
     root = mkdtempSync(path.join(os.tmpdir(), 'pf-boot-'));
@@ -133,7 +137,11 @@ export async function bootServer({ settings = {}, env = {}, keepOn = [], bootTim
   const port = await freePort();
   const childEnv = { ...process.env, PORT: String(port), ...env };
   delete childEnv.NODE_TEST_CONTEXT;   // the child is a real server, not a test
-  for (const k of OFF) if (!keepOn.includes(k)) childEnv[`PROTO_FAMILIAR_${k}_DISABLED`] = '1';
+  if (unruh) {
+    childEnv.UNRUH_ROOT = path.join(ROOT, 'unruh');
+    childEnv.UNRUH_DB_PATH = dbPath ?? path.join(root, 'unruh-test.db');
+  }
+  for (const k of OFF) if (!keepOn.includes(k) && !(k === 'UNRUH' && unruh)) childEnv[`PROTO_FAMILIAR_${k}_DISABLED`] = '1';
   const child = spawn(process.execPath, ['server.js'], { cwd: root, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
