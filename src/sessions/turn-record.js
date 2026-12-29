@@ -23,7 +23,7 @@
  * run again.
  */
 
-import { APP_NOTE_KIND, CUT_OFF_NOTE_PREFIX } from '../../message-sanitize.mjs';
+import { APP_NOTE_KIND, CUT_OFF_NOTE_PREFIX, stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { appendSessionMessages, readSessionMessages } from './session-log.js';
 import { noteReplyMood, splitReplyMood } from '../avatar/avatar-state.js';
 import { noteTurnActivity, noteReply } from '../avatar/avatar-feed.js';
@@ -78,7 +78,8 @@ export function toolRoundMessages({ turnId, round, toolCalls, results, content, 
   const calls = Array.isArray(toolCalls) ? toolCalls : [];
   const base = `${turnId}-r${round}`;
   return [
-    { id: base, role: 'assistant', content: content || null, tool_calls: calls, timestamp, turnId },
+    // A time I put in front of my own words is made up; only `timestamp` counts.
+    { id: base, role: 'assistant', content: (content && stripLlmTimestamps(content)) || null, tool_calls: calls, timestamp, turnId },
     ...(Array.isArray(results) ? results : []).map((r, i) => ({
       id: `${base}-${i}`, role: 'tool', tool_call_id: r.tool_call_id, content: r.content,
       timestamp, _toolName: r.name, turnId,

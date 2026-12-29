@@ -30,6 +30,10 @@ before(async () => {
     const said = String(lastUser(p));
     if (/writing my note for next time|reading back our conversation/.test(all)) return { content: NOTE };
     if (/too big for me/.test(all)) return { content: 'Okay, this one got huge. Fresh page, and I am bringing my notes.' };
+    if (/^FILE_AND_DONE/.test(said)) {
+      return lastIsTool(p) ? { content: '', reasoning: 'THINKING_OUT_LOUD there is no new message here.' }
+        : { content: 'That fits, noted.', toolCalls: [toolCall('save_to_tome', { title: 'The shelf', content: 'Oak fits.', keys: ['shelf'] })] };
+    }
     if (lastIsTool(p)) return { content: 'Found them.' };
     if (/^SHELF_/.test(said)) {
       if (!/\[App note: my reply above/.test(all)) return { content: SHELF };
@@ -130,6 +134,19 @@ test('discord route: a reply that sounds like a save goes out whole (0.14.175)',
   const active = await srv.get('/api/session/active');
   const said = await waitFor(() => { const m = srv.readLog(active.sessionId).messages.filter((x) => x.role === 'assistant' && /brackets/.test(x.content ?? '')); return m.length >= 2 ? m : null; });
   assert.equal(said?.[0].content, SHELF, 'the conversation keeps it whole too');
+});
+
+test('discord route: I answered and filed something, then had nothing to add: one post, no thinking (0.14.176)', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const n = stub.requests.length;
+  const r = await say('FILE_AND_DONE what do you think?', 1);
+  await new Promise((done) => setTimeout(done, 2000));   // nothing else may follow it
+  assert.deepEqual(r.posts, ['That fits, noted.']);
+  assert.deepEqual(discord.posts.slice(-1).map((p) => p.content), r.posts);
+  assert.equal(stub.requests.slice(n).filter((p) => /FILE_AND_DONE/.test(lastUser(p)) && p.tools?.length).length, 2, 'no extra round');
+  const active = await srv.get('/api/session/active');
+  const log = JSON.stringify(srv.readLog(active.sessionId).messages);
+  assert.doesNotMatch(log, /THINKING_OUT_LOUD/);
 });
 
 test("discord route: a relay lands in the recipient's own conversation and in the relay log", async (t) => {

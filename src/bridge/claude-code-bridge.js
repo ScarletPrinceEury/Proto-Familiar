@@ -112,7 +112,8 @@ export function createClaudeCodeBridge({
       // 0.14.144). Each round's words, then the last, as a voice call speaks them.
       const roundWords = (Array.isArray(data?._toolRounds) ? data._toolRounds : [])
         .map(r => (typeof r?.content === 'string' ? stripLlmTimestamps(r.content).trim() : '')).filter(Boolean);
-      const reply = finalReply ? [...roundWords, finalReply].join('\n\n') : '';
+      // My whole answer went out beside the calls and there was nothing to add (turn-end.js).
+      const reply = finalReply || data?._emptyEnd === 'done' ? [...roundWords, finalReply].filter(Boolean).join('\n\n') : '';
       const toolsUsed = (Array.isArray(data?._toolRounds) ? data._toolRounds : [])
         .flatMap(r => (Array.isArray(r.toolCalls) ? r.toolCalls : []).map(effectiveName).filter(Boolean));
       const recorded = Array.isArray(data?._turnRecord?.messages) ? data._turnRecord.messages : [];

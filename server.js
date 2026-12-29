@@ -244,6 +244,7 @@ import { loadAvatarClients, registerClient, unregisterClient, listClients, touch
 import { feedSnapshot, subscribeFeed, PING_MS as AVATAR_PING_MS } from './src/avatar/avatar-feed.js';
 import { quietConfigFromSettings, isQuietNow } from './src/schedule/active-hours.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
+import { emptyEnding, turnWords, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
 import { listKnocks, dismissKnock, listLocationKnocks, dismissLocationKnock, listServers, dismissServer } from './src/village/knocks.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1145,14 +1146,29 @@ async function chatTurn(req, res, rec, priorTurn) {
     if (audienceTag === 'ward-private') return;
     const msg = completion?.choices?.[0]?.message;
     if (!msg || typeof msg.content !== 'string' || !msg.content) return;
+    msg.content = await gateWords(msg.content);
+  };
+  // What I write alongside my tool calls reaches the same people as my reply:
+  // the page shows it, a call speaks it, the log keeps it. So it's checked
+  // before the round is stored (0.14.176; until then only the reply was). When
+  // the check can't run, those words stay with me.
+  const gateRoundWords = async (round) => {
+    if (audienceTag === 'ward-private' || !round.content?.trim()) return;
+    try { round.content = await gateWords(round.content); }
+    catch (err) {
+      round.content = null;
+      console.warn('[server] could not check what I wrote with a tool call for this room — kept back:', err?.message ?? err);
+    }
+  };
+  const gateWords = async (draftText) => {
     const gated = await gateRoomReply({
-      draftText: msg.content, audienceTag,
+      draftText, audienceTag,
       callUpstream: filterCallUpstream, baseMessages: enrichedMessages,
       privateList: readSettingsSync()?.privateIdentifiers,
     });
-    msg.content = gated.text;
     if (gated.blocked)        console.log(`[server] outgoing filter exhausted budget — safe refusal sent (audience=${audienceTag})`);
     else if (gated.rewritten) console.log(`[server] outgoing filter rewrote reply (audience=${audienceTag})`);
+    return gated.text;
   };
 
   // A conversation that's outgrown the model rolls over (cache-stable prompts,
@@ -1287,7 +1303,7 @@ async function chatTurn(req, res, rec, priorTurn) {
           depthTools: toolPlan?.depth ?? null,
           onRound: (r) => { turnDiag?.rounds.push(r); },
           // Each finished round lands in the session log right away (turn-record.js).
-          onToolRound: rec ? (r) => rec.round(r) : null,
+          onToolRound: async (r) => { await gateRoundWords(r); await rec?.round(r); },
           callUpstream: async (msgs, roundTools, opts) => {
             // forceText (round-cap closing round): strip tools entirely so the
             // model must answer in text — a silent tool-hungry turn is worse
@@ -1367,25 +1383,31 @@ async function chatTurn(req, res, rec, priorTurn) {
         if (imagesLiveThisTurn > 0 && !visionFellBack) {
           cacheVisionCapability(provider, model, 'yes').catch(() => {});
         }
-        const { data, toolRounds, roundCapHit, callCapHit, usage } = loopOutcome;
+        const { data, toolRounds, roundCapHit, callCapHit, usage, emptyEnd } = loopOutcome;
         // The turn's whole token cost, every round included (0.14.96).
         if (usage) { data._usage = usage; if (turnDiag) turnDiag.tokens = usage; }
         // Tell the client the round budget ran out mid-reach, so it can offer
         // the ward a one-click "go on" (a fresh turn = a fresh budget).
         // A held call (round-calls.js) gets the same "Go on" offer as a spent round budget.
-        if (roundCapHit || callCapHit) data._roundCapHit = true;
+        // So does a turn that looked something up and never found words for it.
+        if (roundCapHit || callCapHit || emptyEnd === 'ask') data._roundCapHit = true;
+        if (emptyEnd) data._emptyEnd = emptyEnd;
         if (thalamusEnvelope) data._thalamus = thalamusEnvelope;
         if (toolRounds.length > 0) data._toolRounds = toolRounds;
         // The room gate: the Pillar D semantic filter, then the keep-between-us
         // swap. Non-ward-private rooms only; ward-private fast-paths
         // immediately. Mutates data.choices[0].message in place.
+        // An answer parked in the reasoning field is folded in first, so the check
+        // sees it too (never after my words went out: turn-end.js cleared it).
+        const lastChoice = data.choices?.[0];
+        if (lastChoice?.message && lastChoice.finish_reason !== 'length') foldReasoningIntoContent(lastChoice.message);
         await gateNonStreamReply(data);
         // M8 idle-mode outcome reporting: fire-and-forget after response sent.
         {
           const responseText = data.choices?.[0]?.message?.content ?? '';
           const ranToolNames = (toolRounds ?? []).flatMap(r => (r.toolCalls ?? []).map(effectiveName));
           tickSurfacing(ranToolNames);
-          catchPromises(responseText, ranToolNames);
+          catchPromises(emptyEnd === 'done' ? turnWords(toolRounds) : responseText, ranToolNames);
           if (enriched.surfacedBookmarks?.length > 0) {
             reportSurfacingOutcomes({ responseText, bookmarks: enriched.surfacedBookmarks })
               .catch(err => console.error('[server] reportSurfacingOutcomes failed:', err?.message ?? err));
@@ -1452,6 +1474,10 @@ async function chatTurn(req, res, rec, priorTurn) {
     let claimRetried = false;
     let unbackedClaim = null;
     const streamToolNames = [];   // every tool this turn ran, for the promise catch
+    // My last message came back empty after words of mine went out (turn-end.js).
+    const streamRounds = [];
+    let emptyEnd = null;
+    let askedForWords = false;
     // Live ward conversation → the ward-configurable round budget.
     const liveMaxRounds = toolRoundsPerTurn(readSettingsSync());
     for (let round = 0; round <= liveMaxRounds + 2; round++) {
@@ -1657,6 +1683,7 @@ async function chatTurn(req, res, rec, priorTurn) {
           exec: (tc) => executeCall(tc, executeToolCall, toolCtx),
         });
         if (heldCalls) callCapHitStream = true;
+        streamRounds.push({ toolCalls, results, content: fullContent || null });
         // Recorded BEFORE the client check: these tools ran whether or not
         // anyone is still there to see it (turn-record.js).
         const roundMessages = rec ? await rec.round({ round, toolCalls, results, content: fullContent || null, timestamp }) : null;
@@ -1695,6 +1722,14 @@ async function chatTurn(req, res, rec, priorTurn) {
         continue;
       }
 
+      emptyEnd = emptyEnding({ content: fullContent, toolRounds: streamRounds });
+      if (emptyEnd === 'ask' && !forceTextRound) {
+        forceTextRound = askedForWords = true;
+        currentMsgs = [...currentMsgs, { role: 'system', content: SAY_WHAT_CAME_OF_IT_NOTE }];
+        console.log('[tools] the last message came back empty after a lookup — asking once for words (stream)');
+        continue;
+      }
+
       finalText = fullContent;
       // Empty content but a finished (not length-truncated) reasoning stream:
       // the answer was parked in reasoning_content. Recover it as the reply and
@@ -1702,7 +1737,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       // delta.content — actually shows it. A length-truncated empty stays empty
       // (budget exhausted = no answer, never a raw CoT dump), matching
       // extractTurnReply.
-      if (!fullContent && finishReason !== 'length' && fullReasoning) {
+      if (!fullContent && !emptyEnd && finishReason !== 'length' && fullReasoning) {
         finalText = fullReasoning;
         recoveredReply = fullReasoning;
         if (turnDiag) turnDiag.replyFromReasoning = true;
@@ -1728,7 +1763,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       if (recoveredReply) res.write(`data: ${JSON.stringify({ _recoveredReply: takeReplyMood(stripLlmTimestamps(recoveredReply), { surface: turnSurface }) })}\n\n`);
       // Round budget ran out mid-reach, or a reply's calls went over the per-reply
       // limit (round-calls.js) → the client offers a one-click "go on".
-      if (forceTextRound || callCapHitStream) res.write(`data: ${JSON.stringify({ _roundCapHit: true })}\n\n`);
+      if ((forceTextRound && !askedForWords) || callCapHitStream || emptyEnd === 'ask') res.write(`data: ${JSON.stringify({ _roundCapHit: true })}\n\n`);
       // The reply still says something was done and no tool ran, even after
       // the retry: stored under the reply, and shown under it.
       let recorded = false;
@@ -1742,7 +1777,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       res.end();
       if (!recorded) await rec?.finish(stripLlmTimestamps(finalText ?? ''));
     }
-    catchPromises(finalText, streamToolNames);
+    catchPromises(emptyEnd === 'done' ? turnWords(streamRounds) : finalText, streamToolNames);
     // M8 idle-mode outcome reporting (streaming path). Fire-and-forget.
     const streamBookmarksLoop = enriched.surfacedBookmarks ?? [];
     if (streamBookmarksLoop.length > 0 && finalText) {

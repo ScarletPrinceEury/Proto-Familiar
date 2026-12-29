@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, promises as fsp } from 'node:fs';
 
 import { REPO_ROOT } from '../../repo-root.js';
+import { replaceFile, readFileSteady } from '../util/busy-file.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TOMES_DIR = path.join(REPO_ROOT, 'tomes');
 export const DEFAULT_BINDINGS_FILE = path.join(TOMES_DIR, '.session-bindings.json');
@@ -45,7 +46,7 @@ function withLock(fn) {
 
 async function load(file) {
   try {
-    const data = JSON.parse(await fsp.readFile(file, 'utf8'));
+    const data = JSON.parse(await readFileSteady(file));
     return data && typeof data === 'object' ? data : {};
   } catch { return {}; }
 }
@@ -53,7 +54,7 @@ async function load(file) {
 async function persist(file, data) {
   const tmp = file + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify(data, null, 2), 'utf8');
-  await fsp.rename(tmp, file);
+  await replaceFile(tmp, file);
 }
 
 /** The bound session for a key, or null. Read-only; never throws. */

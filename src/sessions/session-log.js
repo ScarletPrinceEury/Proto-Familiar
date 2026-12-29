@@ -18,6 +18,7 @@
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { replaceFile, readFileSteady } from '../util/busy-file.js';
 
 // ── Per-session write serialization ──────────────────────────────
 // Web (server.js) and Discord (discord-gateway.js) run in the SAME node process
@@ -116,7 +117,7 @@ export async function writeSessionLog(data, { logsDir, merge = false } = {}) {
       let final = data;
       if (merge) {
         try {
-          const existing = JSON.parse(await fsp.readFile(file, 'utf8'));
+          const existing = JSON.parse(await readFileSteady(file));
           if (existing && typeof existing === 'object') {
             final = {
               ...existing,
@@ -130,11 +131,15 @@ export async function writeSessionLog(data, { logsDir, merge = false } = {}) {
               startedAt: existing.startedAt ?? data.startedAt ?? null,
             };
           }
-        } catch { /* no existing / corrupt — write data as-is */ }
+        } catch (err) {
+          // Not there yet, or not JSON: write data as-is. A log that is there but
+          // can't be read right now is never written over with only this part.
+          if (err?.code && err.code !== 'ENOENT') return { ok: false, reason: `the log couldn't be read (${err.message}), so it was left alone` };
+        }
       }
       const tmp = `${file}.tmp`;
       await fsp.writeFile(tmp, JSON.stringify(final, null, 2), 'utf8');
-      await fsp.rename(tmp, file);
+      await replaceFile(tmp, file);
       return { ok: true, file, merged: merge };
     } catch (err) {
       return { ok: false, reason: err?.message ?? String(err) };
@@ -177,7 +182,7 @@ export async function appendSessionMessages(sessionId, messages, { logsDir, defa
       const file = path.join(logsDir, `${sessionId}.json`);
       let log;
       try {
-        log = JSON.parse(await fsp.readFile(file, 'utf8'));
+        log = JSON.parse(await readFileSteady(file));
       } catch (err) {
         if (err?.code !== 'ENOENT') return { ok: false, reason: `the log couldn't be read (${err?.message ?? err}), so it was left alone` };
         if (!incoming.length) return { ok: true, file: null };   // nothing to remove from a log that isn't there
@@ -200,7 +205,7 @@ export async function appendSessionMessages(sessionId, messages, { logsDir, defa
       const final = { ...log, messages: list, updatedAt: new Date().toISOString() };
       const tmp = `${file}.tmp`;
       await fsp.writeFile(tmp, JSON.stringify(final, null, 2), 'utf8');
-      await fsp.rename(tmp, file);
+      await replaceFile(tmp, file);
       return { ok: true, file };
     } catch (err) {
       return { ok: false, reason: err?.message ?? String(err) };
@@ -212,7 +217,7 @@ export async function appendSessionMessages(sessionId, messages, { logsDir, defa
 export async function readSessionMessages(sessionId, { logsDir } = {}) {
   if (!sessionId || !logsDir) return [];
   try {
-    const log = JSON.parse(await fsp.readFile(path.join(logsDir, `${sessionId}.json`), 'utf8'));
+    const log = JSON.parse(await readFileSteady(path.join(logsDir, `${sessionId}.json`)));
     return Array.isArray(log?.messages) ? log.messages : [];
   } catch { return []; }
 }

@@ -54,7 +54,7 @@ function freePort() {
 /**
  * A stub OpenAI-shaped model. `respond(payload)` returns
  *   { status, json }            → that HTTP response, or
- *   { content, toolCalls?, finish? } → a completion (SSE when payload.stream).
+ *   { content, toolCalls?, finish?, reasoning? } → a completion (SSE when payload.stream).
  * Every request body is kept in `.requests`.
  */
 export async function startStubModel(respond) {
@@ -77,14 +77,14 @@ export async function startStubModel(respond) {
       const finish = r?.finish ?? (calls.length ? 'tool_calls' : 'stop');
       if (p.stream) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
-        const delta = { role: 'assistant', ...(content ? { content } : {}), ...(calls.length ? { tool_calls: calls.map((c, index) => ({ index, ...c })) } : {}) };
+        const delta = { role: 'assistant', ...(content ? { content } : {}), ...(r?.reasoning ? { reasoning_content: r.reasoning } : {}), ...(calls.length ? { tool_calls: calls.map((c, index) => ({ index, ...c })) } : {}) };
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finish }] })}\n\n`);
         res.write('data: [DONE]\n\n');
         return res.end();
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ index: 0, finish_reason: finish, message: { role: 'assistant', content, ...(calls.length ? { tool_calls: calls } : {}) } }] }));
+      res.end(JSON.stringify({ choices: [{ index: 0, finish_reason: finish, message: { role: 'assistant', content, ...(r?.reasoning ? { reasoning_content: r.reasoning } : {}), ...(calls.length ? { tool_calls: calls } : {}) } }] }));
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
@@ -112,7 +112,8 @@ export const toolCall = (name, args, id = `c-${Math.random().toString(36).slice(
 
 /**
  * Boot server.js in an isolated copy. Returns { skip } when the copy or the
- * link can't be made, so a test can skip rather than fail. `keepOn` names
+ * link can't be made, so a test can skip rather than fail. A server that ends
+ * by itself while starting throws. `keepOn` names
  * switches from OFF to leave on (e.g. ['DISCORD'] with a fake Discord).
  */
 // `unruh: true` runs a real Unruh from this checkout's own folder (`uv run
@@ -180,8 +181,12 @@ export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh =
   };
   if (!up) {
     const log = out;
+    const crashed = child.exitCode !== null;
     await stop();
     const why = log.split('\n').find((l) => /Cannot find|Error:/.test(l)) ?? log.split('\n').slice(-8).join(' | ');
+    // A server that dies on startup is a broken server, never a reason to skip
+    // (a new source file has to be `git add`ed first: the copy is what git knows).
+    if (crashed) throw new Error(`the server ended while starting: ${why.trim()}`);
     return { skip: `the server didn't come up: ${why.trim()}`, log };
   }
   const post = async (p, body) => {

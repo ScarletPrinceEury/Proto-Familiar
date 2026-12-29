@@ -238,3 +238,38 @@ describe('the hand-over', () => {
     assert.equal(ctx.state.sessionAudience.participants.length, 1);
   });
 });
+
+// ── The page: words written with a tool call (0.14.176) ───────────────────
+
+function roundPage() {
+  const shown = [], committed = [], calls = [];
+  const ctx = {
+    state: {}, _rerenderAfterTurn: false,
+    stripDisplayTimestamps: (s) => String(s ?? '').replace(/^\[\d\d:\d\d\] /, ''), renderMarkdown: (s) => s,
+    appendAssistantShell: () => { const s = { el: { remove() { shown.splice(shown.indexOf(s), 1); } }, bubble: { innerHTML: '' }, copyBtn: {}, speakBtn: {} }; shown.push(s); return s; },
+    wireCopyButton() {}, wireSpeakButton() {}, setTyping: (on) => calls.push(['typing', on]), saveHistory: () => calls.push(['saved']),
+    commitTurnMessages: (m) => committed.push(...m), renderAllMessages() {}, refreshTopicGutter() {}, notifyNewMessage: () => calls.push(['ping']), clearRetryStatus() {},
+  };
+  runInNewContext(['appendRoundWords', 'settleWithNothingToAdd'].map(n => extractFunctionSource(APP, n)).join('\n'), ctx);
+  return { ctx, shown, committed, calls };
+}
+
+test('a turn that comes whole shows what I wrote with a tool call', () => {
+  const p = roundPage();
+  assert.ok(p.ctx.appendRoundWords('[23:22] That fits.', 'now'));
+  assert.equal(p.shown[0].bubble.innerHTML, 'That fits.');
+  assert.equal(p.ctx.appendRoundWords(null, 'now'), null);
+  assert.equal(p.ctx.appendRoundWords('  ', 'now'), null);
+  assert.equal(p.shown.length, 1);
+});
+
+test('an empty last message after my answer: the answer stays, the empty bubble goes; with nothing said it is a failed reply', () => {
+  const p = roundPage();
+  const round = [{ role: 'assistant', content: 'That fits.', tool_calls: [{}] }, { role: 'tool', content: 'ok' }];
+  const shell = p.ctx.appendAssistantShell();
+  assert.equal(p.ctx.settleWithNothingToAdd(round, shell), true);
+  assert.equal(p.shown.length, 0);
+  assert.equal(p.committed.length, 2);
+  assert.deepEqual(p.calls.map(c => c[0]), ['typing', 'saved', 'ping']);
+  assert.equal(p.ctx.settleWithNothingToAdd([{ role: 'assistant', content: null, tool_calls: [{}] }]), false);
+});

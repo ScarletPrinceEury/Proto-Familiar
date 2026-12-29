@@ -497,6 +497,7 @@ export async function runNoticingToolLoop({
       runLoop({
         callUpstream: (msgs, roundTools, opts) => callVia({ msgs, roundTools, opts }),
         baseMessages: messages,
+        background:   true,
         getTools:     getTools ?? (() => tools),
         ...(typeof onRound === 'function' ? { onRound } : {}),
         ...(Number.isFinite(maxRounds) ? { maxRounds } : {}),

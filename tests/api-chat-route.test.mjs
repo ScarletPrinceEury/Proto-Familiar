@@ -25,6 +25,15 @@ before(async () => {
     const all = textOf(p);
     if (/writing my note for next time|reading back our conversation/.test(all)) return { content: NOTE };
     if (/too big for me/.test(all)) return { content: 'Okay, this one got huge. Fresh page, and I am bringing my notes.' };
+    if (/FILE_AND_DONE/.test(all)) return lastIsTool(p) ? { content: '', reasoning: 'THINKING_OUT_LOUD there is no new message here.' }
+      : { content: 'That fits, noted.', toolCalls: [toolCall('save_to_tome', { title: 'The shelf', content: 'Oak fits.', keys: ['shelf'] })] };
+    if (/SHARED_ROOM/.test(all)) return lastIsTool(p) ? { content: 'Filed, Robin Vale.' }
+      : { content: 'Robin Vale picked oak.', toolCalls: [toolCall('save_to_tome', { title: 'The shelf', content: 'Oak fits.', keys: ['shelf'] })] };
+    if (/LOOK_AND_EMPTY/.test(all)) {
+      if (/my last message came back empty/.test(all)) return { content: 'Two tomes in there.' };
+      return lastIsTool(p) ? { content: '', reasoning: 'THINKING_OUT_LOUD there is no new message here.' }
+        : { content: 'Let me look.', toolCalls: [toolCall('use_tool', { name: 'list_files', arguments: { dir: 'tomes' } })] };
+    }
     if (lastIsTool(p)) return { content: /BRIDGE_TURN/.test(all) ? 'Here is what I found.' : 'The tomes folder has my notes.' };
     if (/BIG_TURN/.test(all)) return { status: 400, json: { error: { message: "This model's maximum context length is 131072 tokens. However, you requested 190000 tokens." } } };
     if (/BRIDGE_TURN/.test(all)) return { content: 'Let me look in my tomes first.', toolCalls: [toolCall('use_tool', { name: 'list_files', arguments: { dir: 'tomes' } })] };
@@ -36,6 +45,7 @@ before(async () => {
       connections: [{ id: 'stub', name: 'stub', provider: 'custom', baseUrl: stub.url, apiKey: '', model: 'stub' }],
       primaryConnectionId: 'stub',
       webSpeakers: ['Claude Code'],
+      privateIdentifiers: ['Robin Vale'],
     },
   });
   if (booted.skip) { skipReason = booted.skip; return; }
@@ -151,4 +161,50 @@ test('route: what I write alongside a tool call reaches Claude Code, not only my
   assert.deepEqual(r.json.toolsUsed, ['list_files']);
   assert.match(r.json.reply, /Let me look in my tomes first\./, 'the words from the tool round are in the reply');
   assert.match(r.json.reply, /Here is what I found\./);
+});
+
+// ── A turn that ends on an empty message (0.14.176) ───────────────────────
+
+test('route: I answered and filed something, then had nothing to add: my thinking stays out of it (stream)', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const n = stub.requests.length;
+  const r = await srv.post('/api/chat', chatBody('FILE_AND_DONE what do you think?', { stream: true }));
+  assert.match(r.text, /That fits, noted\./);
+  assert.doesNotMatch(r.text, /_recoveredReply|"content":"THINKING_OUT_LOUD/);
+  assert.doesNotMatch(r.text, /_roundCapHit/);
+  assert.equal(stub.requests.length - n, 2, 'no extra request');
+});
+
+test('route: a lookup and then an empty message gets one round for words (stream)', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const r = await srv.post('/api/chat', chatBody('LOOK_AND_EMPTY what is in there?', { stream: true }));
+  assert.match(r.text, /Two tomes in there\./);
+  assert.doesNotMatch(r.text, /_recoveredReply|"content":"THINKING_OUT_LOUD|_roundCapHit/);
+});
+
+test('route: the same two on the non-stream path, and what Claude Code gets', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const done = await srv.post('/api/chat', chatBody('FILE_AND_DONE what do you think?'));
+  assert.equal(done.json.choices[0].message.content ?? '', '');
+  assert.doesNotMatch(done.text, /"content":"THINKING_OUT_LOUD/);
+  const look = await srv.post('/api/chat', chatBody('LOOK_AND_EMPTY what is in there?'));
+  assert.equal(look.json.choices[0].message.content, 'Two tomes in there.');
+  const viaBridge = await srv.post('/api/bridge/claude-code', { message: 'FILE_AND_DONE what do you think?', newConversation: true });
+  assert.equal(viaBridge.json.ok, true, viaBridge.text);
+  assert.equal(viaBridge.json.reply, 'That fits, noted.');
+});
+
+test('route: with someone else here, what I write alongside a tool call is checked like my reply', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const id = 's-20260101-shar';
+  const turn = { sessionId: id, turnId: `${id}-t`, replyMessageId: `${id}-r`, userMessage: { id: `${id}-u`, role: 'user', content: 'SHARED_ROOM which wood?', timestamp: new Date().toISOString() } };
+  const body = chatBody('SHARED_ROOM which wood?', { sessionId: id, turn });
+  const shared = await srv.post('/api/chat', { ...body, enrich: true, sessionAudience: { location: null, participants: [{ id: 'someone', name: 'Sam' }] } });
+  assert.equal(shared.status, 200, shared.text);
+  assert.equal(shared.json.choices[0].message.content, 'Filed, [private].', 'the reply always was');
+  assert.equal(shared.json._toolRounds[0].content, '[private] picked oak.', 'what a call speaks');
+  assert.ok(shared.json._turnRecord, 'the turn was recorded');
+  assert.doesNotMatch(JSON.stringify(shared.json._turnRecord.messages.filter((m) => m.role === 'assistant').map((m) => m.content)), /Robin Vale/, 'what the page and the log keep');
+  const own = await srv.post('/api/chat', { ...chatBody('SHARED_ROOM which wood?'), enrich: true, sessionAudience: 'ward-private' });
+  assert.equal(own.json._toolRounds[0].content, 'Robin Vale picked oak.', 'my own room is untouched');
 });

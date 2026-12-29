@@ -651,6 +651,23 @@ Currently owns:
   / web non-stream / bridge: retry + note shown; Discord ward and villager:
   retry + note in the session log (not posted to the channel); noticing:
   retry, logged only (nothing goes to a person).
+  **A turn that ends on an empty message** (`src/util/turn-end.js`, 0.14.176).
+  An empty last message normally falls back to the reasoning field, where some
+  models park a finished answer (`extractTurnReply`). Once words of mine went
+  out earlier in the turn, that fallback is off: it sent my thinking out as a
+  second reply. `emptyEnding` says `done` (with or after those words I only
+  filed things, `FILING_TOOLS`, and it worked: the turn just ends) or `ask` (a
+  lookup, a message to someone or a failed save came after them: one closing
+  round for words; still nothing means the "Go on" offer on the web and the
+  honest no-reply line on Discord). Surface matrix: web stream (server.js) and
+  `runToolCallLoop` (web non-stream, voice, bridge, Discord) wired; noticing
+  and project sittings N/A (`background: true`, nobody reads their words).
+  A tool missing from `FILING_TOOLS` costs one extra round, never a silence.
+  **Words beside a tool call go through the room gate too** (0.14.176): in a
+  room with someone else in it, `/api/chat`'s non-stream loop runs them through
+  `gateRoomReply` before the round is stored, so the page, a group call and the
+  log all get the checked words (Discord checks them as it posts them). If the
+  check throws, they're kept back.
   `request_tools` itself lives here as a core builtin: it validates the
   requested module names against `tool-surfacing.js` and stashes them on
   `toolCtx._requestedModules` for the recompose step.
