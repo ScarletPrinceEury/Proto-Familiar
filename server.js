@@ -52,6 +52,9 @@ import {
   memByTimerange, getRecentMemoryLines,
   setIntention, roundsForWard, listIntentions, getDueIntentions, completeIntention, markIntentionFired, recordSitting,
   addVillagerTell,
+  listVillagerTells,
+  allVillagerTells,
+  dropVillagerTell,
   listTrackers, readTracker, archiveTracker, dropTracker, trackerReflectionSeries,
   ensureTrackerFromTemplate, createTrackerFromTemplate, listTrackerTemplates, logTrackerEntry, useTrackerItem,
 } from './thalamus.js';
@@ -131,7 +134,6 @@ import { startTrackerProjectionLoop, stopTrackerProjectionLoop } from './src/sch
 import { startMediaRetentionLoop, stopMediaRetentionLoop } from './src/vision/media-retention-loop.js';
 import { isNeedWindow } from './src/schedule/needs-tracking.js';
 import { decideReachoutViaLLM, getWarmVillagers } from './src/warmth/reachout.js';
-import { checkVillagerReach } from './src/warmth/villager-reach-check.js';
 import { recordReachOut } from './src/warmth/reach-out-log.js';
 import { appendReflectionEvent, readReflectionEvents } from './src/pondering/reflection-events.js';
 import { recordUserActivity, getLastUserActivity } from './src/sessions/last-activity.js';
@@ -205,7 +207,10 @@ import {
 } from './src/village/village.js';
 import { parseRegistryJson } from './src/village/village-registry-json.js';
 import { buildVillagePresenceBlock, villagePresenceOn } from './src/village/village-presence.js';
-import { roomGateOrStranger, WARD_PRIVATE, proactiveContextVillagers } from './src/village/audience.js';
+import { roomGateOrStranger, WARD_PRIVATE } from './src/village/audience.js';
+import { reachPerson, reachContext } from './src/village/reach-person.js';
+import { peopleICanReach } from './src/village/reach-policy.js';
+import { heldForOthersLines } from './src/village/held-thoughts.js';
 import { villagerContextOn, tellContentTag } from './src/warmth/villager-context.js';
 import { writePidFile, clearPidFile } from './src/server/pid-file.js';
 import { clientDisconnectSignal, upstreamSignal, upstreamFailure } from './src/server/upstream-abort.js';
@@ -4489,6 +4494,9 @@ initCerebellumTools({
   relayToDiscord,
   memorizeSessionNow,
   addVillagerTell,
+  listVillagerTells,
+  allVillagerTells,
+  dropVillagerTell,
   leaveNoteForClaudeCode: (a) => claudeCodeMailbox.leaveNote(a),
   // set_current_location warms the new place's sky right away (fire-and-forget).
   refreshWeatherNow: () => { refreshWeatherIfDue({ force: true }).catch(() => {}); },
@@ -5169,7 +5177,7 @@ app.put('/api/private-identifiers', async (req, res) => {
 // their Discord DM); I have no tool for it.
 const heldRelayRunners = {
   list: () => listHeldRelays(),
-  send: (id) => releaseHeldRelay(id, { send: relayToDiscord, mirror: enqueueAndDispatch, privateList: readSettingsSync()?.privateIdentifiers }),
+  send: (id) => releaseHeldRelay(id, { send: relayToDiscord, mirror: enqueueAndDispatch, dropThought: dropVillagerTell, privateList: readSettingsSync()?.privateIdentifiers }),
   drop: (id) => dropHeldRelay(id, { mirror: enqueueAndDispatch }),
 };
 
@@ -7305,14 +7313,17 @@ function startAutonomousPondering() {
           ...(opts?.project?.what ? { project: { what: opts.project.what, why: opts.project.why ?? null } } : {}),
         };
 
-        // Creation path #2: give the ponder a roster of Village people it may
-        // form a tell for — only those whose circle grants proactiveContext, and
-        // only when villager context is on. Empty roster (the common case) → the
-        // block never renders and the ponder stays ward-only. Best-effort: a
-        // registry miss just means no roster this tick.
+        // Who a thought in this ponder can be for: everyone I could write to or
+        // share a room with (reach-policy.js), the ones I'm close to first and
+        // with what my human noted about them. Best-effort: a registry miss
+        // just means no list this tick.
         if (villagerContextOn(s)) {
           try {
-            const roster = proactiveContextVillagers(await getVillageRegistry()).slice(0, 8);
+            const registry = await getVillageRegistry();
+            const close = (v) => v.relationToFamiliar === 'warm';
+            const roster = peopleICanReach(registry, await reachContext(registry))
+              .sort((a, b) => close(b) - close(a))
+              .map(v => ({ id: v.id, name: v.name, note: close(v) ? (v.notes?.trim() || null) : null }));
             if (roster.length) grounding.villagers = roster;
           } catch { /* no roster this tick — the ponder proceeds ward-only */ }
         }
@@ -8094,26 +8105,26 @@ function startReachout() {
     // Villager reach → DM via the bot token, always mirrored to my human
     // (no covert contact — the same guarantee relay_message carries).
     deliverVillagerReach: async ({ villager, message: draft }) => {
-      // A warm reach-out leaves my human's room like a relay does, so it gets
-      // the same two checks: nothing stored as private for them (the Pillar D
-      // search; a hit, or a check that couldn't run, holds it, logged as a
-      // failed delivery: villager-reach-check.js), and my human's
-      // keep-between-us list swapped for "[private]".
-      const checked = await checkVillagerReach({ villager, draft, loadRegistry: getVillageRegistry, searchRestricted: searchMemoryRestricted });
-      if (!checked.ok) return checked;
+      // The same path as anything else I say to someone on my own
+      // (reach-person.js): who can read there, nothing stored as private for
+      // them, and a room we share if a DM can't get through. My human's
+      // keep-between-us list is swapped for "[private]" first.
       const message = redactProtected(draft, readSettingsSync()?.privateIdentifiers).text;
-      const res = await relayToDiscord({ recipientUserId: villager.discordId, message, record: { label: villager.name ?? null } });
+      const res = await reachPerson({
+        villagerId: villager.id, message,
+        loadRegistry: getVillageRegistry, send: relayToDiscord, searchRestricted: searchMemoryRestricted,
+      });
       if (!res?.ok) return res ?? { ok: false, error: 'relay failed' };
       await enqueueAndDispatch({
         kind:     'relay',
         originId: `reachout-relay:${Date.now()}:${villager.name}`,
-        title:    `I reached out to ${villager.name}`,
+        title:    `I reached out to ${res.place}`,
         body:     `To ${villager.name}: "${message}"`,
       }).catch(() => { /* the send happened; a mirror hiccup must not fail it */ });
       // Log the knock keyed to this villager so my next turn with them recalls
       // what I last said — the villager-side of the ward's "I reached out first"
       // continuity (gated behind proactiveContext). Never fails the send.
-      recordReachOut({ message, channel: 'villager-dm', recipientId: villager.id })
+      recordReachOut({ message, channel: res.how === 'dm' ? 'villager-dm' : 'room', recipientId: villager.id })
         .catch(err => console.error('[reachout] villager recordReachOut failed:', err?.message ?? err));
       return { ok: true };
     },
@@ -8403,7 +8414,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     fromMs: wardNowMs, toMs: wardNowMs + 72 * 3600_000,
     getWindow: getScheduleWindow, listRecurring, keep: isComingUp,
   }).then(r => (r.ok ? formatComingUp(r.nodes, { nowMs: wardNowMs }) : null)).catch(() => null);
-  const [{ static: identity }, lastAct, recentMemories, heldIntents, comingUp] = await Promise.all([
+  const [{ static: identity }, lastAct, recentMemories, heldIntents, comingUp, heldForOthers] = await Promise.all([
     enrich('', { staticOnly: true }).catch(() => ({ static: '' })),
     getLastUserActivity().catch(() => null),
     getRecentMemoryLines({ days: 2, limit: 8, now: nowMs }).catch(() => ''),
@@ -8411,6 +8422,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     // look, so I don't set a duplicate of something already queued.
     listIntentions({ limit: 200 }).catch(() => ({ intentions: [] })),
     comingUpRead,
+    heldForOthersLines({ readAll: allVillagerTells, loadRegistry: getVillageRegistry }),
   ]);
   const nextContactQueue = nextContactQueueFrom(heldIntents?.intentions);
   // Recent conversation: when there's an open outcome, read back to the OLDEST
@@ -8450,6 +8462,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
     recentMemories,
     careFacts,
     nextContactQueue,
+    heldForOthers,
     comingUp,
   }), s);
   // Role (ward decision): the Familiar's own reflection rides as SYSTEM, next to

@@ -226,9 +226,10 @@ test('update_graph_node: an unknown audience circle is a hard stop before any wr
 });
 
 // ── note_to_tell_villager (0.12.14) ──────────────────────────────────
+const rowanKnown = async () => ({ villagers: [{ id: 'rowan-x1', name: 'Rowan' }] });
 test('note_to_tell_villager: passes villagerId + content to the dep, confirms', async () => {
   const calls = [];
-  initCerebellumTools({ addVillagerTell: async (a) => { calls.push(a); return { ok: true, id: 'tell-x' }; } });
+  initCerebellumTools({ getVillageRegistry: rowanKnown, addVillagerTell: async (a) => { calls.push(a); return { ok: true, id: 'tell-x' }; } });
   const out = await executeToolCall('note_to_tell_villager', JSON.stringify({ villagerId: 'rowan-x1', what: 'ask about the gig' }));
   assert.deepEqual(calls, [{ villagerId: 'rowan-x1', content: 'ask about the gig', contentTag: undefined }]);
   assert.match(out, /Noted/);
@@ -236,28 +237,28 @@ test('note_to_tell_villager: passes villagerId + content to the dep, confirms', 
 
 test('note_to_tell_villager: a named sensitive topic tightens the content tag', async () => {
   let got = null;
-  initCerebellumTools({ addVillagerTell: async (a) => { got = a; return { ok: true, id: 't' }; } });
+  initCerebellumTools({ getVillageRegistry: rowanKnown, addVillagerTell: async (a) => { got = a; return { ok: true, id: 't' }; } });
   await executeToolCall('note_to_tell_villager', JSON.stringify({ villagerId: 'rowan-x1', what: 'their therapy', topic: 'mental-health' }));
   assert.equal(got.contentTag, 'mental-health:sensitive');
 });
 
 test('note_to_tell_villager: an unknown/blank topic stays open (undefined tag)', async () => {
   let got = null;
-  initCerebellumTools({ addVillagerTell: async (a) => { got = a; return { ok: true, id: 't' }; } });
+  initCerebellumTools({ getVillageRegistry: rowanKnown, addVillagerTell: async (a) => { got = a; return { ok: true, id: 't' }; } });
   await executeToolCall('note_to_tell_villager', JSON.stringify({ villagerId: 'rowan-x1', what: 'x', topic: 'nonsense' }));
   assert.equal(got.contentTag, undefined, 'a non-sensitive topic defaults the tag to open');
 });
 
 test('note_to_tell_villager: missing args → asks, never calls the dep', async () => {
   let ran = false;
-  initCerebellumTools({ addVillagerTell: async () => { ran = true; return { ok: true }; } });
+  initCerebellumTools({ getVillageRegistry: rowanKnown, addVillagerTell: async () => { ran = true; return { ok: true }; } });
   const out = await executeToolCall('note_to_tell_villager', JSON.stringify({ villagerId: 'rowan-x1' }));
   assert.equal(ran, false);
   assert.match(out, /I need who it's for/);
 });
 
 test('note_to_tell_villager: a dedup result says so', async () => {
-  initCerebellumTools({ addVillagerTell: async () => ({ ok: true, deduped: true, id: 't' }) });
+  initCerebellumTools({ getVillageRegistry: rowanKnown, addVillagerTell: async () => ({ ok: true, deduped: true, id: 't' }) });
   const out = await executeToolCall('note_to_tell_villager', JSON.stringify({ villagerId: 'rowan-x1', what: 'x' }));
   assert.match(out, /already got that/i);
 });

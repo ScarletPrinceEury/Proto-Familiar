@@ -76,27 +76,33 @@ def test_empty_grants_is_fail_closed():
     assert memory.list_villager_tells("v-rowan", audiences=["ward-content-gated"], topic_grants={}, conn=c) == []
 
 
-def test_show_once_lifecycle():
+def test_reading_changes_nothing_and_saying_it_takes_it_off():
     c = _conn()
-    memory.create_villager_tell("v-rowan", "the gig", conn=c)
-    grants = {"general": "open"}
-    aud = ["ward-content-gated"]
-    # Turn 1: surfaces + stamps surfaced.
-    first = memory.list_villager_tells("v-rowan", audiences=aud, topic_grants=grants, mark_surfaced=True, conn=c)
-    assert [i["content"] for i in first] == ["the gig"]
-    # Turn 2: the previously-surfaced tell is consumed and NOT re-shown.
-    second = memory.list_villager_tells("v-rowan", audiences=aud, topic_grants=grants, mark_surfaced=True, conn=c)
-    assert second == [], "a tell shows exactly once, then is consumed"
-    # And it's gone from the store.
+    a = memory.create_villager_tell("v-rowan", "the gig", conn=c)
+    memory.create_villager_tell("v-kim", "the fence", conn=c)
+    for _ in range(3):
+        assert [i["id"] for i in memory.list_villager_tells("v-rowan", conn=c)] == [a["id"]]
+    assert memory.drop_villager_tell(a["id"], conn=c) == {"ok": True, "deleted": 1}
     assert memory.list_villager_tells("v-rowan", conn=c) == []
+    assert memory.drop_villager_tell(a["id"], conn=c)["deleted"] == 0
 
 
-def test_a_peek_without_mark_surfaced_does_not_consume():
+def test_dropping_a_tell_never_touches_a_memory():
+    c = _conn()
+    c.execute(
+        "INSERT INTO memories(id,kind,register,granularity,date_key,content,audience,consent_pending,"
+        "confidence,created_at,updated_at) VALUES('a-memory','narrative','episodic','daily','2026-01-01',"
+        "'x','ward-private',0,1.0,'2026-01-01','2026-01-01')")
+    assert memory.drop_villager_tell("a-memory", conn=c)["deleted"] == 0
+    assert c.execute("SELECT COUNT(*) FROM memories WHERE id='a-memory'").fetchone()[0] == 1
+
+
+def test_the_overview_says_who_each_one_is_for():
     c = _conn()
     memory.create_villager_tell("v-rowan", "the gig", conn=c)
-    memory.list_villager_tells("v-rowan", conn=c)   # read-only peek
-    memory.list_villager_tells("v-rowan", conn=c)
-    assert len(memory.list_villager_tells("v-rowan", conn=c)) == 1, "peeking never consumes"
+    memory.create_villager_tell("v-kim", "the fence", conn=c)
+    assert [(i["villager_id"], i["content"]) for i in memory.all_villager_tells(conn=c)] == [
+        ("v-rowan", "the gig"), ("v-kim", "the fence")]
 
 
 def test_dedup_on_repeat():

@@ -69,12 +69,12 @@ export async function startFakeDiscord() {
     posts,
     calls,
     /** Deliver a message to the bot, as the gateway would. A DM unless guildId is given. */
-    sendMessage({ channelId, authorId, username = 'someone', content, guildId = null }) {
+    sendMessage({ channelId, authorId, username = 'someone', content, guildId = null, mentions = [] }) {
       const id = `${Date.now()}${++n}`;
       socket?.send(JSON.stringify({ op: 0, t: 'MESSAGE_CREATE', s: ++seq, d: {
         id, channel_id: channelId, ...(guildId ? { guild_id: guildId } : {}),
         author: { id: authorId, username, bot: false }, content, timestamp: new Date().toISOString(),
-        mentions: [], attachments: [], embeds: [], type: 0,
+        mentions, attachments: [], embeds: [], type: 0,
       } }));
       return id;
     },

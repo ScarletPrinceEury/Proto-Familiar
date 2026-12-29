@@ -20,7 +20,6 @@ import {
   directedAtOthers,
   messageNamesBot,
   carriedExchange,
-  discordChannelIdFromKey,
   parseDeferToken,
   parseVoiceCommand,
   isDeferToken,
@@ -35,6 +34,7 @@ import {
   ingestDiscordMedia,
   assembleTurnMessages,
 } from '../src/discord/discord-gateway.js';
+import { channelIdOf } from '../src/village/reach-person.js';
 import { deleteAsset } from '../src/vision/media.js';
 
 // ── Fixtures ──────────────────────────────────────────────────────
@@ -937,22 +937,22 @@ describe('getDiscordStatus — observability shape', () => {
   });
 });
 
-describe('discordChannelIdFromKey — channel resolution for revisits', () => {
+describe('channelIdOf — channel resolution for revisits', () => {
   it('extracts the channel id from a full guild location key', () => {
     // fireRevisit relies on this to send: discord:guild:<guild>:channel:<channel>
-    assert.equal(discordChannelIdFromKey('discord:guild:111:channel:222'), '222');
+    assert.equal(channelIdOf('discord:guild:111:channel:222'), '222');
   });
   it('extracts the channel id from a DM key', () => {
-    assert.equal(discordChannelIdFromKey('discord:dm:333'), '333');
+    assert.equal(channelIdOf('discord:dm:333'), '333');
   });
   it('returns null for a malformed or non-discord key', () => {
-    assert.equal(discordChannelIdFromKey('discord:guild:111'), null);
-    assert.equal(discordChannelIdFromKey('not-a-key'), null);
-    assert.equal(discordChannelIdFromKey(null), null);
+    assert.equal(channelIdOf('discord:guild:111'), null);
+    assert.equal(channelIdOf('not-a-key'), null);
+    assert.equal(channelIdOf(null), null);
   });
   it('does not confuse the guild id for the channel id', () => {
     // The pre-fix bug stripped "discord:guild:" and kept "111:channel:222".
-    const id = discordChannelIdFromKey('discord:guild:111:channel:222');
+    const id = channelIdOf('discord:guild:111:channel:222');
     assert.notEqual(id, '111:channel:222');
     assert.notEqual(id, '111');
   });

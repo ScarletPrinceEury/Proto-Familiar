@@ -16,6 +16,7 @@
  */
 
 import path from 'path';
+import { personNamedIn } from '../village/reach-policy.js';
 import { SLUG_ALPHABET } from '../../slug-ids.js';
 import { fileURLToPath } from 'url';
 import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
@@ -164,9 +165,8 @@ export function buildGroundingBlock(grounding) {
     parts.push(`This one keeps coming back to me. If there's something I'd like to actually do about it — make something, try something, look into it, ask someone — I write it in "intentions" as a plan for myself. It stays linked to this thread and comes back when I've got free time to think, like now.`);
   }
 
-  // People from the Village I can carry a thought toward — the roster is
-  // already gated to those whose circle grants proactiveContext, so anyone here
-  // is fair game for a tell. Their id rides along because that's how I name the
+  // People from the Village a thought of mine can be for: everyone I could write
+  // to, or share a room with (reach-policy.js). Their id rides along because that's how I name the
   // recipient (I don't invent one).
   const villagers = Array.isArray(grounding.villagers)
     ? grounding.villagers.filter(v => v && v.id && v.name)
@@ -206,7 +206,7 @@ If one of those wants out while I'm thinking, I don't write it here — I note i
 
 There's a fourth kind, "tell", for conversational intent: something I want to bring up with my human — a question, a worry, something I noticed. I'm not filing it anywhere; I'm flagging that I want to say it. Next time we talk I bring it up, unless they're in a real crisis.
 
-And a tell doesn't have to be for my human. Sometimes it's actually for one of the people listed up there — a question for them, or something that reminded me of them. So I jot it down for them instead (their "recipient" id from the list, plus a "topic" if it's something private), and it waits till the next time it's just us.
+And a tell doesn't have to be for my human. Sometimes it's actually for one of the people listed up there — a question for them, or something that reminded me of them. So I jot it down for them instead (their "recipient" id from the list, plus a "topic" if it's something private), and it waits till the next time they talk to me.
 
 And if something new catches me while I think — a thread I'd like to keep chasing, for me, not for them — I put it in drawn_to as a short tag-like label (1–5 words). That's how my own curiosities take root.
 
@@ -607,6 +607,11 @@ export async function ponderOnce({
   const storedTells = [];
   for (const intent of allWants) {
     let wardTell = null;
+    // "Ask Sam whether…" with no recipient is for Sam all the same.
+    if (intent.kind === 'tell' && !intent.recipient) {
+      const named = personNamedIn(intent.summary, grounding?.villagers);
+      if (named) { villagerTells.push({ ...intent, recipient: named.id }); continue; }
+    }
     if (intent.kind === 'tell' && intent.recipient) {
       if (rosterIds.has(intent.recipient)) { villagerTells.push(intent); continue; }
       // Mis-named id → downgrade to a ward tell (keep summary/topic, drop recipient).

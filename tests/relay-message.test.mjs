@@ -7,7 +7,7 @@ import {
   initCerebellumTools,
   BUILTIN_TOOLS,
 } from '../cerebellum.js';
-import { discordChannelIdFromKey } from '../src/discord/discord-gateway.js';
+import { channelIdOf } from '../src/village/reach-person.js';
 
 const relay = TOOL_EXECUTORS.relay_message;
 
@@ -48,12 +48,12 @@ afterEach(() => {
 
 // ── Pure helper ─────────────────────────────────────────────────────
 
-test('discordChannelIdFromKey: parses guild + dm keys, rejects others', () => {
-  assert.equal(discordChannelIdFromKey('discord:guild:42:channel:1001'), '1001');
-  assert.equal(discordChannelIdFromKey('discord:dm:5005'), '5005');
-  assert.equal(discordChannelIdFromKey('web:session'), null);
-  assert.equal(discordChannelIdFromKey(''), null);
-  assert.equal(discordChannelIdFromKey(null), null);
+test('channelIdOf: parses guild + dm keys, rejects others', () => {
+  assert.equal(channelIdOf('discord:guild:42:channel:1001'), '1001');
+  assert.equal(channelIdOf('discord:dm:5005'), '5005');
+  assert.equal(channelIdOf('web:session'), null);
+  assert.equal(channelIdOf(''), null);
+  assert.equal(channelIdOf(null), null);
 });
 
 // ── Argument + dependency guards ────────────────────────────────────

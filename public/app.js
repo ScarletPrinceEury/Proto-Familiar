@@ -15698,6 +15698,7 @@ function vlRenderPersonDetail(villager) {
     <div>
       <label class="vl-field-label" for="vl-p-rel-fam">Stance toward me <span class="field-hint">(how they relate to the Familiar)</span></label>
       <select id="vl-p-rel-fam" style="width:100%">${relFamOptions}</select>
+      <div class="field-hint">Decides how your Familiar may write to them on its own idea. Warm: a direct message. Neutral: only in a Discord room they're both in and that you've set to active. Any other: not at all. A message you ask it to pass on goes either way, and you see a copy of everything it sends.</div>
     </div>
     <div>
       <div class="vl-field-label" id="vl-p-aliases-lbl">Platform aliases <span class="field-hint">(matched by stable ID, not handle)</span></div>

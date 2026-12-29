@@ -272,6 +272,7 @@ export function buildNoticingPrompt({
   careFacts = '',
   closeTools = 'schedule_calibrate_link and schedule_resolve',
   nextContactQueue = null,   // { items, total } — what's waiting for next time we talk (D2 step 3)
+  heldForOthers = null,      // { lines, total } — what I want to say to other people (held-thoughts.js)
   comingUp = null,           // lines for the next three days (schedule-span.js formatComingUp); null = not read
 }) {
   const hasOpen = Array.isArray(openEvents) && openEvents.length > 0;
@@ -315,6 +316,13 @@ export function buildNoticingPrompt({
       `\nThe "say" ones I can bring to them now: I reach out with it and put its id in tell_ids, and it's done once it's sent. A few from the same thread can go in one message. One I can answer myself, I answer: I write it down somewhere and close it with intention_done, how "answered" and went_into. Several circling the same thing I fold into one the same way. Before I keep a new one for later, I check it isn't already here. One that isn't true any more I let go.`
     : '';
 
+  // Ward-approved 0.14.172: when to say these is mine to choose. Context only,
+  // like the queue above; who I may write to first is reach-policy.js.
+  const othersSection = heldForOthers?.lines?.length
+    ? `\n\nThings I've been meaning to say to other people (${heldForOthers.total} in all, oldest first):\n${heldForOthers.lines.join('\n')}` +
+      `\nEach one comes up by itself when that person next talks to me. One I want to say now, I send with relay_message: their name, my words, and its id as "thought". My human sees what I sent.`
+    : '';
+
   // The next three days at a glance (ward-signed 0.14.163): label, time, id,
   // so "did I wrap things up" is one read instead of a dozen schedule_find
   // guesses. Context only; the times are code's.
@@ -327,6 +335,7 @@ export function buildNoticingPrompt({
   const contextSection =
     comingUpSection +
     queueSection +
+    othersSection +
     (recentConversation ? `\n\nOur current conversation:\n${recentConversation}` : '') +
     (recentMemories     ? `\n\nWhat I remember from today and yesterday:\n${recentMemories}` : '') +
     (careFacts          ? `\n\n${careFacts}` : '');

@@ -38,8 +38,8 @@ export function saidByWords(what, reply) {
   return 'maybe';
 }
 
-export function buildSaidPrompt(items, reply) {
-  return `Here's what I just said to my human:\n"""\n${reply}\n"""\n\nThings I had set aside to say or ask:\n${items.map((i) => `- (${i.id}) ${i.what}`).join('\n')}\n\nWhich of them did I actually say or ask just now, in whatever words? Touching the same subject isn't saying it.\n\nI answer with only this JSON: {"said": ["the ids I said"]}`;
+export function buildSaidPrompt(items, reply, to = 'my human') {
+  return `Here's what I just said to ${to}:\n"""\n${reply}\n"""\n\nThings I had set aside to say or ask:\n${items.map((i) => `- (${i.id}) ${i.what}`).join('\n')}\n\nWhich of them did I actually say or ask just now, in whatever words? Touching the same subject isn't saying it.\n\nI answer with only this JSON: {"said": ["the ids I said"]}`;
 }
 
 /** The ids it names, of the ones asked about. null when there's no answer to read. Pure. */
@@ -58,7 +58,7 @@ export function parseSaid(text, asked) {
  * After a live turn: close the "say" ones this reply said. `shown` is what the
  * turn had in front of me. Fire-and-forget from the turn paths; never throws.
  */
-export async function settleSaidAfterTurn({ reply, shown, surface = 'web', sessionId = null, deps = {} } = {}) {
+export async function settleSaidAfterTurn({ reply, shown, to = 'my human', surface = 'web', sessionId = null, deps = {} } = {}) {
   try {
     const items = (Array.isArray(shown) ? shown : []).filter((i) => i?.id && i.closes === 'said');
     const text = stripLlmTimestamps(String(reply ?? '')).trim();
@@ -71,7 +71,7 @@ export async function settleSaidAfterTurn({ reply, shown, surface = 'web', sessi
       let named = null;
       try {
         const settings = d.readSettings() || {};
-        named = parseSaid(await d.askModel(substituteMacros(buildSaidPrompt(unsure, text), settings), settings), unsure.map((i) => i.id));
+        named = parseSaid(await d.askModel(substituteMacros(buildSaidPrompt(unsure, text, to), settings), settings), unsure.map((i) => i.id));
       } catch (err) { console.warn('[said-check] could not ask:', err?.message ?? err); }
       if (named) unsure.forEach((i) => verdict.set(i.id, named.includes(i.id) ? 'yes' : 'no'));
       else resting = unsure.map((i) => i.id);

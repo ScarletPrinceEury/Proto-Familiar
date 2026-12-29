@@ -35,7 +35,7 @@ import { promises as fsp } from 'fs';
 import { randomUUID } from 'crypto';
 import { sessionSlugId } from '../../slug-ids.js';
 
-import { enrich, withLock, getScheduleWindow, listRecurring, getMemoriesBySubject, listVillagerTells, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
+import { enrich, withLock, getScheduleWindow, listRecurring, getMemoriesBySubject, listVillagerTells, dropVillagerTell, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
 import { buildAvailabilityBlock, availabilityNodes } from '../schedule/schedule-availability.js';
 import { isModelGoneError, noteModelGone, usableConnection } from '../util/models-gone.js';
 import { anyConnectionFallback, chainCaller, connectionLabel, failureReason, fallbackWorthy, fullConnectionChain } from '../util/connection-chain.js';
@@ -44,7 +44,10 @@ import { getRegistry, DEFAULT_LOCATION_MODE, DEFAULT_ACTIVE_STRATEGY, DEFAULT_AC
 import { roomGate, audienceTagFor } from '../village/audience.js';
 import { othersPresentLine } from '../village/outgoing-tripwire.js';
 import { buildVillagePresenceBlock, villagePresenceOn } from '../village/village-presence.js';
-import { buildVillagerContextBlock } from '../warmth/villager-context.js';
+import { buildVillagerContextBlock, villagerContextOn } from '../warmth/villager-context.js';
+import { thoughtsFor, formatHeldThoughts, settleHeldThoughts } from '../village/held-thoughts.js';
+import { noteInRoom, seedRoomPresence } from '../village/room-presence.js';
+import { channelIdOf } from '../village/reach-person.js';
 import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCallLoop, executeToolCall, VILLAGER_WRITE_TOOLS, toolRoundsPerTurn } from '../../cerebellum.js';
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
 import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tools-at-depth.js';
@@ -384,7 +387,7 @@ async function fireRevisit(item) {
     : null) ?? primaryConnectionFrom(settings);
   if (!connectionReady(conn)) { console.log('[discord] revisit: no connection — dropping'); return; }
 
-  const channelId = discordChannelIdFromKey(item.locationKey);
+  const channelId = channelIdOf(item.locationKey);
   if (!channelId) { console.log(`[discord] revisit: can't resolve a channel from ${item.locationKey} — dropping`); return; }
 
   const label   = regLoc.label ?? `Discord channel`;
@@ -2378,18 +2381,6 @@ async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, sett
   return reply;
 }
 
-/** Channel id embedded in a registry location key, or null if the key
- *  isn't a Discord location. `discord:guild:G:channel:C` → C;
- *  `discord:dm:C` → C. Exported + pure for tests. */
-export function discordChannelIdFromKey(key) {
-  if (typeof key !== 'string') return null;
-  const guild = key.match(/^discord:guild:\d+:channel:(\d+)$/);
-  if (guild) return guild[1];
-  const dm = key.match(/^discord:dm:(\d+)$/);
-  if (dm) return dm[1];
-  return null;
-}
-
 /**
  * Relay a message the Familiar composed into a Discord channel or to a
  * villager's DM. This is the V6 relay_message delivery half — cerebellum
@@ -2417,7 +2408,7 @@ export const RELAYS_LOG = path.join(LOGS_DIR, 'relays.jsonl');
 export function relayLocationKey({ channelId, isDm, registry }) {
   const id = String(channelId ?? '');
   if (!id) return null;
-  const loc = (registry?.locations ?? []).find(l => discordChannelIdFromKey(l?.key) === id);
+  const loc = (registry?.locations ?? []).find(l => channelIdOf(l?.key) === id);
   if (loc) return { key: loc.key, label: loc.label ?? null, kind: /^discord:dm:/.test(loc.key) ? 'private' : 'group' };
   return isDm ? { key: `discord:dm:${id}`, label: null, kind: 'private' } : null;
 }
@@ -2440,7 +2431,9 @@ async function recordRelay({ channelId, isDm, message, label, registry }) {
   return { sessionId, locationKey: where?.key ?? null };
 }
 
-export async function relayToDiscord({ channelId, recipientUserId, message, registry = null, record = null } = {}) {
+// `mention` ({ id, name }) opens a room message by addressing one person: Discord
+// gets the ping, my own record gets the name.
+export async function relayToDiscord({ channelId, recipientUserId, message, registry = null, record = null, mention = null } = {}) {
   try {
     if (!message || typeof message !== 'string' || !message.trim()) {
       return { ok: false, error: 'no message to relay' };
@@ -2464,13 +2457,14 @@ export async function relayToDiscord({ channelId, recipientUserId, message, regi
     }
     if (!targetChannel) return { ok: false, error: 'could not resolve a Discord channel for the target' };
 
-    await sendChannelMessage(token, targetChannel, message);
+    await sendChannelMessage(token, targetChannel, mention?.id ? `<@${mention.id}> ${message}` : message);
+    const said = mention?.name ? `@${mention.name} ${message}` : message;
     const isWard = recipientUserId && String(recipientUserId) === String(settings?.discordWardUserId ?? '');
     if (record && !isWard) {
       const reg = registry ?? await getRegistry().catch(() => null);
       const recorded = enqueueTurn(
         relayLocationKey({ channelId: targetChannel, isDm: !channelId, registry: reg })?.key ?? `relay:${targetChannel}`,
-        () => recordRelay({ channelId: targetChannel, isDm: !channelId, message, label: record.label ?? null, registry: reg }),
+        () => recordRelay({ channelId: targetChannel, isDm: !channelId, message: said, label: record.label ?? null, registry: reg }),
       );
       recorded.catch(err => console.error('[discord] recording a relay failed (it was sent):', err?.message ?? err));
       if (record.wait) await recorded.catch(() => {});
@@ -2807,6 +2801,7 @@ async function observeMessage(gw, msg, decision) {
   }
 
   const session = await sessionForLocation(decision.locationKey, label, 'group');
+  if (decision.villager) noteInRoom({ locationKey: decision.locationKey, villagerId: decision.villager.id });
   if (!decision.isWard && decision.speakerName) {
     session.participants = mergeParticipant(session.participants, {
       id: decision.villager?.id ?? null,
@@ -3094,6 +3089,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   await awaitRotationNote(session);
   // A real incoming message supersedes any pending revisit for this location.
   cancelRevisitsForLocation(decision.locationKey).catch(() => {});
+  if (decision.villager && decision.kind === 'guild') noteInRoom({ locationKey: decision.locationKey, villagerId: decision.villager.id });
   if (!decision.isWard && decision.speakerName) {
     session.participants = mergeParticipant(session.participants, {
       id: decision.villager?.id ?? null,
@@ -3174,15 +3170,18 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         audiences: audienceVisible ?? [],
         topicGrants: audienceTopics ?? {},
       }),
-      // Stage 3: the show-once "meaning to bring up" tells, gated fail-closed the
-      // same way. markSurfaced runs the two-step consume so a tell appears once.
-      tellsReader: ({ villagerId }) => listVillagerTells({
-        villagerId, markSurfaced: true,
-        audiences: audienceVisible ?? [],
-        topicGrants: audienceTopics ?? {},
-      }),
     });
     if (vc) enriched.dynamic = (enriched.dynamic || '') + (enriched.dynamic ? '\n\n' : '') + vc;
+  }
+
+  // What I've been meaning to say to the person who just wrote, in a DM or a
+  // room, as far as this room's own gate lets it through (held-thoughts.js).
+  // It closes after the reply, once I've really said it.
+  const heldThoughts = !decision.isWard && decision.villager && villagerContextOn(settings)
+    ? await thoughtsFor({ villager: decision.villager, isRoom: decision.kind === 'guild', audiences: audienceVisible, topicGrants: audienceTopics, read: listVillagerTells })
+    : [];
+  if (heldThoughts.length) {
+    enriched.dynamic = (enriched.dynamic || '') + (enriched.dynamic ? '\n\n' : '') + formatHeldThoughts(decision.villager.name, heldThoughts);
   }
 
   // Structured signals for who this message names — recorded on every
@@ -3843,6 +3842,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // …and what I'd set aside to say is done once this reply said it.
     settleSaidAfterTurn({ reply: rawReply, shown: enriched?.nextContactShown, surface: 'discord', sessionId: session?.sessionId ?? null });
   }
+  settleHeldThoughts({ reply: rawReply, shown: heldThoughts, name: decision.villager?.name, sessionId: session?.sessionId ?? null, drop: dropVillagerTell });
 }
 
 // ── Gateway connection ────────────────────────────────────────────
@@ -4542,6 +4542,9 @@ export function startDiscordGateway() {
     console.log('[discord] hard-disabled via PROTO_FAMILIAR_DISCORD_DISABLED=1');
     return;
   }
+  // Who has been in which room (room-presence.js): filled once from recent
+  // conversations, kept up as people write.
+  seedRoomPresence().catch((err) => console.warn('[room-presence] not filled:', err?.message ?? err));
   superviseTick();
   gw.supervisorTimer = setInterval(superviseTick, SUPERVISOR_TICK_MS);
   gw.supervisorTimer.unref?.();

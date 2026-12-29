@@ -95,7 +95,7 @@ test('discord route: !new starts a fresh conversation, and my note lands in it',
   const after = (await srv.get('/api/session/active'))?.sessionId;
   assert.ok(after && after !== before, 'the shared pointer moved');
   const note = await waitFor(() => (srv.hasLog(after) ? srv.readLog(after).messages.find((m) => m.noteType === 'handoff') : null));
-  assert.ok(note, 'the handoff note landed in the new conversation');
+  assert.ok(note, `the handoff note landed in the new conversation. It holds: ${JSON.stringify(srv.hasLog(after) ? srv.readLog(after).messages.map((m) => [m.role, m.noteType ?? null]) : 'no log')}. Server: ${srv.log().split('\n').slice(-25).join('\n')}`);
   assert.ok(srv.readLog(before).endedAt, 'the old one was ended');
 });
 
