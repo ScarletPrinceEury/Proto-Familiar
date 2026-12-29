@@ -6,7 +6,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { findClaimedActions, unbackedClaims, claimCheckNote } from '../src/util/claimed-actions.js';
+import { findClaimedActions, unbackedClaims, claimCheckNote, saysAsIs, withKeptReply } from '../src/util/claimed-actions.js';
 import { runToolCallLoop } from '../cerebellum.js';
 
 // The three live replies, as stored (trimmed to the part that matters).
@@ -58,6 +58,13 @@ describe('findClaimedActions', () => {
     for (const t of quiet) assert.deepEqual(findClaimedActions(t), [], t);
   });
 
+  it('leaves words I only quote alone', () => {
+    for (const t of ['"I\'ve saved that" is a fine thing to say.', 'You mean “Filed.” as in done?', '> Saved.\nThat was yours.', 'The button says `Saved.` now.']) {
+      assert.deepEqual(findClaimedActions(t), [], t);
+    }
+    assert.ok(findClaimedActions('You asked for "the list". I\'ve saved it.').length > 0, 'my own words beside a quote still count');
+  });
+
   it('catches the other first-person shapes', () => {
     for (const t of ["Let me save that for you.", "Let me check my notes on it.", "I've re-filed it under the new title.", 'Saving it now.', 'Saved.']) {
       assert.ok(findClaimedActions(t).length > 0, t);
@@ -85,6 +92,27 @@ describe('unbackedClaims (the gate)', () => {
   });
 });
 
+describe('my reply is kept', () => {
+  it('knows [as is], however it comes back', () => {
+    for (const t of ['[as is]', '[As is].', ' as is ', '[as is] That was from earlier.', '[14:05] [as is]', '**[as is]**', '[pass]', '[silence]']) assert.ok(saysAsIs(t), t);
+    for (const t of ['', null, 'As is so often the case, no.', 'That hadn\'t run yet.', 'I leave it [as is] for now.']) assert.ok(!saysAsIs(t), String(t));
+  });
+
+  it('puts what I add after my reply, and never twice', () => {
+    assert.equal(withKeptReply('My answer.', '[as is]'), 'My answer.');
+    assert.equal(withKeptReply('My answer.', ''), 'My answer.');
+    assert.equal(withKeptReply('My answer.', null), 'My answer.');
+    assert.equal(withKeptReply('My answer.', 'That one had not run.'), 'My answer.\n\nThat one had not run.');
+    assert.equal(withKeptReply('My answer.', 'My answer.\n\nPlus this.'), 'My answer.\n\nPlus this.');
+  });
+
+  it('the note for a loop that keeps it says so and offers [as is]', () => {
+    const n = claimCheckNote(['Re-filed.'], { keepsReply: true });
+    assert.ok(n.startsWith('[App note:') && n.includes('"Re-filed."') && n.includes('[as is]'));
+    assert.ok(!claimCheckNote(['Re-filed.']).includes('[as is]'), 'the streaming chat shows whatever I answer');
+  });
+});
+
 // ── Pipeline: the real runToolCallLoop ────────────────────────────────────
 
 const reply = (content) => ({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content } }] });
@@ -106,6 +134,7 @@ describe('PIPELINE — runToolCallLoop with a claimed save', () => {
     assert.deepEqual(ran, ['save_to_tome']);
     assert.equal(data.choices[0].message.content, 'Filed it. Entry is in.');
     assert.equal(toolRounds.length, 1);
+    assert.equal(toolRounds[0].content, LIVE_1029A, 'what I had written goes out with that round');
     assert.equal(claimRetried, true);
     assert.equal(unbackedClaim, null);
     // The retry round saw my claimed reply and the app note right after it
@@ -128,10 +157,57 @@ describe('PIPELINE — runToolCallLoop with a claimed save', () => {
       onRound: (r) => rounds.push(r),
     });
     assert.equal(calls, 2, 'one retry, no more');
-    assert.equal(data.choices[0].message.content, LIVE_1029B);
+    assert.equal(data.choices[0].message.content, `${LIVE_1029A}\n\n${LIVE_1029B}`, 'both, in order');
     assert.equal(claimRetried, true);
     assert.ok(Array.isArray(unbackedClaim) && unbackedClaim.length > 0);
     assert.ok(rounds[0].claimedWithoutCalls?.length > 0);
+  });
+
+  // Asked for my view on something, I answered at length with "I've saved that"
+  // in it, and only my remark about the check came out the other end (0.14.175).
+  const LONG = 'Here is what I think about the shelf.\n\nI\'ve saved the same screws twice before, so buy new ones.';
+  const run = (answers, extra = {}) => runToolCallLoop({
+    callUpstream: async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a; },
+    baseMessages: [{ role: 'user', content: 'what about the shelf?' }],
+    rosterTools: TOOLS, executeTool: async () => 'ok', maxRounds: 5, ...extra,
+  });
+
+  it('[as is] sends my reply out as I wrote it, with no note under it', async () => {
+    const { data, claimRetried, unbackedClaim } = await run([reply(LONG), reply('[as is]')]);
+    assert.equal(data.choices[0].message.content, LONG);
+    assert.equal(claimRetried, true);
+    assert.equal(unbackedClaim, null);
+  });
+
+  it('something I add comes after my reply', async () => {
+    const { data, unbackedClaim } = await run([reply(LONG), reply('The screws one had not gone in yet, sorry.')]);
+    assert.equal(data.choices[0].message.content, `${LONG}\n\nThe screws one had not gone in yet, sorry.`);
+    assert.equal(unbackedClaim, null);
+  });
+
+  it('an answer that is only thinking, or cut short, still leaves my reply', async () => {
+    const empty = { choices: [{ finish_reason: 'length', message: { role: 'assistant', content: '', reasoning_content: 'hmm, let me think' } }] };
+    const { data } = await run([reply(LONG), empty]);
+    assert.equal(data.choices[0].message.content, LONG);
+    assert.equal(data.choices[0].finish_reason, 'stop');
+  });
+
+  it('the check not getting through never costs my reply', async () => {
+    const { data, unbackedClaim } = await run([reply(LONG), new Error('502 from upstream')]);
+    assert.equal(data.choices[0].message.content, LONG);
+    assert.ok(unbackedClaim?.length > 0);
+    // No time left for it is the same.
+    let t = 0;
+    const late = await run([reply(LONG)], { now: () => (t += 60_000), deadlineAt: 100_000 });
+    assert.equal(late.data.choices[0].message.content, LONG);
+    assert.ok(late.unbackedClaim?.length > 0);
+    // A turn that was stopped is still stopped.
+    const ctrl = new AbortController();
+    let n = 0;
+    await assert.rejects(run([], {
+      signal: ctrl.signal,
+      callUpstream: async () => { if (n++ === 0) return reply(LONG); ctrl.abort(); throw new Error('gone'); },
+    }), /gone/);
   });
 
   it('no retry when no tools were offered, or when a tool already ran', async () => {

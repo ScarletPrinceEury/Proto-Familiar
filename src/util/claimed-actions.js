@@ -13,7 +13,8 @@
  * at all this turn, tools were on offer, and the reply announces or claims a
  * tool-shaped action, the loop gives me one more round with CLAIM_CHECK_NOTE
  * (a plain app fact) and tools still on. One retry per turn, never on the
- * closing round, and the reply I then give is the one that goes out.
+ * closing round, and my first reply goes out as I wrote it (withKeptReply), with
+ * anything I add behind it.
  *
  * Matching is deliberately narrow (CLAUDE.md verification error #8): first
  * person, immediate ("let me read…", "now filing", "re-filed."), and tied to
@@ -23,6 +24,8 @@
  *
  * Pure.
  */
+
+import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 
 // Write actions only a tool carries out here (my stores, the schedule).
 const WRITE = 're-?file|file|save|store|log|write (?:it|that|this) down|schedule|delete';
@@ -67,9 +70,15 @@ const PATTERNS = [
   /\b(?:real|actual) (?:save|filing)\b/i,
 ];
 
+// Words I'm quoting aren't something I say I did: "…", “…”, `…`, and > lines.
+function ownWords(text) {
+  return (typeof text === 'string' ? text : '')
+    .replace(/^[ \t]*>.*$/gm, '').replace(/"[^"\n]{1,300}"|“[^”\n]{1,300}”|`[^`\n]{1,300}`/g, ' … ');
+}
+
 /** The claim phrases in `text`, in order, deduped, at most `max`. */
 export function findClaimedActions(text, { max = 3 } = {}) {
-  const s = typeof text === 'string' ? text : '';
+  const s = ownWords(text);
   if (!s.trim()) return [];
   const hits = [];
   for (const re of PATTERNS) {
@@ -97,10 +106,41 @@ export function unbackedClaims({ content, toolsRanThisTurn = false, callsThisRou
   return hits.length ? hits : null;
 }
 
-/** The app note I get for the one retry (first person; plain fact, no verdict). */
-export function claimCheckNote(phrases = []) {
+/**
+ * The app note I get for the one retry (first person; plain fact, no verdict).
+ * keepsReply: the loop holds my reply back meanwhile and sends it out as I wrote
+ * it (withKeptReply), so waving the check off is `[as is]`, which nobody sees.
+ * The streaming chat has already shown the reply and shows whatever I answer.
+ */
+export function claimCheckNote(phrases = [], { keepsReply = false } = {}) {
   const quoted = phrases.length ? ` ("${phrases.join('", "')}")` : '';
+  if (keepsReply) {
+    return `[App note: my reply above goes out exactly as I wrote it. It says I'm doing or did something${quoted}, and no tool ran this turn. If I meant to do it, I make the calls now. If I was talking about something from before, or it's just how I put it, I answer [as is] and nothing else. Anything else I write goes out right after my reply.]`;
+  }
   return `[App note: my reply says I'm doing or did something${quoted}, but no tool ran this turn, so it hasn't happened yet. If I meant to do it, I make the calls now. If I was talking about something from before, I just say that.]`;
+}
+
+// [as is], or a control tag that means I'm saying nothing more. Leading, like the
+// silence tags on Discord: whatever I write behind it is only for the app.
+const AS_IS_RE = /^[\s*_"'`]*(?:\[\s*as is\s*\]|\[(?:pass|silence)\]|as is[\s.!*_"'`]*$)/i;
+
+/** My answer to the check was "it's fine as I wrote it". */
+export function saysAsIs(text) {
+  return AS_IS_RE.test(stripLlmTimestamps(typeof text === 'string' ? text : ''));
+}
+
+/**
+ * What goes out after the check: the reply it asked about, word for word, with
+ * anything I added behind it. The loop used to send only my answer to the check
+ * (0.14.118–174), so the reply itself was lost and my remark to the app went out
+ * in its place, to Discord rooms too.
+ */
+export function withKeptReply(kept, answer) {
+  const first = String(kept ?? '');
+  const more = typeof answer === 'string' ? answer.trim() : '';
+  if (!more || saysAsIs(more)) return first;
+  if (more.includes(first.trim())) return more;   // I sent it all again: once is enough
+  return `${first.trimEnd()}\n\n${more}`;
 }
 
 /** What my human sees when the retry still ran nothing. */

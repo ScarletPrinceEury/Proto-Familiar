@@ -634,8 +634,13 @@ Currently owns:
   announced or finished tool-shaped action (saving, filing, reading, and since
   0.14.174 opening a file or looking in a folder). Then ONE more round runs, tools
   still on, with `claimCheckNote` (a plain app fact) after the claimed reply.
-  `runToolCallLoop` (web non-stream, the bridge, Discord, noticing) replaces
-  the reply with the retry's, so nobody sees the claim; the streaming loop has
+  `runToolCallLoop` (web non-stream, voice, the bridge, Discord, noticing) holds
+  the reply back meanwhile and then sends it out word for word
+  (`withKeptReply`, 0.14.175): with the words of the round whose tools then
+  ran, or with whatever I add behind it, or alone when I answer `[as is]`, when
+  the check gets no answer, or when there's no time left for it. Until 0.14.175
+  the retry REPLACED the reply, so a false hit lost what I'd written and sent my
+  remark to the app out in its place. The streaming loop has
   already shown it, so it stays, stored by `rec.claimCheck` with a
   `claim-check` app note and a `_claimCheck` event that freezes the bubble.
   If the retry still runs nothing, the turn ends: `unbackedClaim` comes back

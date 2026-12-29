@@ -114,7 +114,7 @@ import { describeRound } from './src/diagnostics/turn-log.js';
 import { settleTextToolCalls } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
 import { executeCall, runUseTool, requestedToolsText, planTurnTools, USE_TOOL_NAME } from './src/tools/tools-at-depth.js';
-import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
+import { unbackedClaims, claimCheckNote, saysAsIs, withKeptReply } from './src/util/claimed-actions.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
@@ -7003,6 +7003,9 @@ export async function runToolCallLoop({
   let   data         = null;
   let claimRetried   = false;  // the one claim-check retry (claimed-actions.js)
   let unbackedClaim  = null;   // the retry still ran nothing: the phrases, for the caller
+  // The reply the claim check asked about, held until the retry is in: it goes
+  // out as I wrote it, whatever I answer ({ text, claimed, data }).
+  let keptReply      = null;
   let longestRoundMs = 0;      // the slowest round so far (model call + its tools)
   let timeCapHit     = false;  // stopped early for the deadline; the closing round says so
   let callTimedOut   = false;  // a working round's call ran past its own limit
@@ -7038,6 +7041,11 @@ export async function runToolCallLoop({
         console.log(`[tools] a model call ran past its time limit after ${toolRounds.length} tool round(s) — closing round now`);
         break;
       }
+      // The claim check itself didn't get through: I already have my reply.
+      if (keptReply && data === keptReply.data && !signal?.aborted) {
+        console.warn('[tools] the claim check got no answer (the reply goes out as it was):', err?.message ?? err);
+        break;
+      }
       throw err;
     }
     usage = addUsage(usage, data?.usage);
@@ -7049,7 +7057,7 @@ export async function runToolCallLoop({
       && Array.isArray(message?.tool_calls) && message.tool_calls.length > 0;
     // A reply that says it read, filed or saved something, on a turn where no
     // tool ran (claimed-actions.js): one more round, tools still on.
-    const claimed = isToolTurn ? null : unbackedClaims({
+    const claimed = isToolTurn || (keptReply && saysAsIs(message?.content)) ? null : unbackedClaims({
       content: message?.content, toolsRanThisTurn: toolRounds.length > 0,
       toolsOffered: roundTools,
     });
@@ -7057,11 +7065,12 @@ export async function runToolCallLoop({
       ran: isToolTurn && round < maxRounds, content: message?.content, reasoning: reasoningOf(message), textCalls, claimed });
     if (claimed && !claimRetried && round < maxRounds && !signal?.aborted) {
       claimRetried = true;
+      keptReply = { text: message.content, claimed, data };
       console.log(`[tools] reply claimed an action with no tool run (${claimed.join(' | ')}) — one more round`);
       currentMsgs = [
         ...currentMsgs,
         assistantToolTurn({ content: message.content, reasoning: reasoningOf(message) }),
-        { role: 'system', content: claimCheckNote(claimed) },
+        { role: 'system', content: claimCheckNote(claimed, { keepsReply: true }) },
       ];
       continue;
     }
@@ -7081,9 +7090,12 @@ export async function runToolCallLoop({
       exec: (tc) => executeCall(tc, executeTool, toolCtx),
     });
     if (held) callCapHit = true;
-    toolRounds.push({ toolCalls, results, content: message.content || null, timestamp });
+    // A reply held for the claim check goes out with this round's words, first.
+    const words = (keptReply ? withKeptReply(keptReply.text, message.content) : message.content) || null;
+    keptReply = null;
+    toolRounds.push({ toolCalls, results, content: words, timestamp });
     if (onToolRound) {
-      try { await onToolRound({ round, toolCalls, results, content: message.content || null, timestamp }); }
+      try { await onToolRound({ round, toolCalls, results, content: words, timestamp }); }
       catch (err) { console.warn('[tools] recording a tool round failed (the turn goes on):', err?.message ?? err); }
     }
 
@@ -7140,6 +7152,16 @@ export async function runToolCallLoop({
     } catch (err) {
       console.warn('[tools] round-cap closing round failed (keeping tool_calls response):', err?.message ?? err);
     }
+  }
+
+  // The reply the claim check asked about goes out as I wrote it, with anything I
+  // added behind it. No answer to the check (no time left, the call failed): the
+  // reply is still there, and the claim stands unbacked.
+  if (keptReply && data === keptReply.data) unbackedClaim = keptReply.claimed;
+  else if (keptReply) {
+    const c = data?.choices?.[0];
+    data = { ...data, choices: [{ ...c, finish_reason: 'stop',
+      message: { role: 'assistant', content: withKeptReply(keptReply.text, c?.message?.content) } }] };
   }
 
   return { data, toolRounds, roundCapHit, timeCapHit, callTimedOut, callCapHit, usage, claimRetried, unbackedClaim };
