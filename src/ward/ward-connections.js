@@ -25,6 +25,7 @@ export const DEFAULT_VALUE = '__default__';
 // and isn't routable, so it isn't listed.
 export const FEATURE_CONNECTIONS = [
   { key: 'pondering',      label: 'Autonomous pondering' },
+  { key: 'projects',       label: 'Working on its own projects' },
   { key: 'memorization',   label: 'Memorization & coverage sweep' },
   { key: 'triage',         label: 'Crisis triage (safety check-ins)' },
   { key: 'reachout',       label: 'Warm reach-outs' },

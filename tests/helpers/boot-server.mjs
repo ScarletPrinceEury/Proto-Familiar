@@ -146,6 +146,12 @@ export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh =
   let out = '';
   child.stdout.on('data', (d) => { out += d; });
   child.stderr.on('data', (d) => { out += d; });
+  // A server that ends on its own fails whatever test comes next with a bare
+  // ECONNREFUSED. Say what happened, with its last words.
+  let stopping = false;
+  child.on('exit', (code, signal) => {
+    if (!stopping) console.error(`[boot-server] the server ended by itself (code ${code}, signal ${signal}). Its last lines:\n${out.split('\n').slice(-25).join('\n')}`);
+  });
   const base = `http://127.0.0.1:${port}`;
   const started = Date.now();
   let up = false;
@@ -155,7 +161,7 @@ export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh =
   }
   const stop = async () => {
     if (child.exitCode === null) {
-      child.kill();
+      stopping = true; child.kill();
       await new Promise((r) => { child.once('exit', r); setTimeout(r, 5000).unref?.(); });
     }
     // The link goes first, so removing the copy can never reach the real
