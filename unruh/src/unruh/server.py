@@ -992,6 +992,18 @@ def session_mark_handoff_consumed(id: str) -> dict[str, Any]:
 # ── Intentions (Initiative Pass 3) ────────────────────────────────────
 
 
+def _phase_labels(conn, trigger: dict | None) -> list[str] | None:
+    """The ward's real routine-phase labels when `trigger` is a phase round, so
+    the typed word can be matched to one (and a miss warned about). None
+    otherwise: not queried, not needed."""
+    if not (isinstance(trigger, dict) and trigger.get("kind") == "phase"):
+        return None
+    try:
+        return [p.get("label") for p in sched.list_phases(conn) if p.get("label")]
+    except Exception:
+        return []
+
+
 @mcp.tool()
 def intention_set(
     what: str,
@@ -1019,8 +1031,11 @@ def intention_set(
               {"kind":"at","at":"2026-07-16T09:00:00"}  (my local time)
               {"kind":"phase","phase":"morning","recurring":true}  (a round)
               {"kind":"on_next_contact"}  | {"kind":"free_time"}  | {"kind":"none"}
-            A free_time one is a project of my own: it comes back when I've
-            got free time to think (pondering picks it up).
+              | {"kind":"practice"}  | {"kind":"wish"}
+            A free_time one is a project of my own: I work on it, with my
+            tools, when I've got free time. A practice is a habit I'm working
+            on: it never comes due, I mark each time I catch it. A wish is
+            something I'd like and can't do from here.
             An on_next_contact one comes back on its own the next time my
             human is back after a quiet stretch (set during a conversation,
             it waits for the next one).
@@ -1035,26 +1050,17 @@ def intention_set(
              default. My human always knows a private round exists — only its
              contents stay mine.
         closes: 'said' when the whole thing is saying something to my human (a
-             question, something to tell them): it counts as done once it's
-             been in front of me. 'done' (the default) when I have to actually
+             question, something to tell them): it's done once I've really
+             said it. 'done' (the default) when I have to actually
              do something: it stays until I mark it done or drop it.
 
     Returns: {ok, id} or {ok:false, error}.
     """
     with get_conn() as conn:
-        # For a phase round, hand set_intention the ward's real routine-phase
-        # labels so it can canonicalise the typed word (and warn when nothing
-        # matches). Only queried for a phase trigger — cheap, and irrelevant otherwise.
-        available_phases = None
-        if isinstance(trigger, dict) and trigger.get("kind") == "phase":
-            try:
-                available_phases = [p.get("label") for p in sched.list_phases(conn) if p.get("label")]
-            except Exception:
-                available_phases = []
         return intentions_mod.set_intention(
             conn, what=what, why=why, refs=refs, trigger=trigger,
             condition=condition, source=source, visibility=visibility,
-            available_phases=available_phases, closes=closes,
+            available_phases=_phase_labels(conn, trigger), closes=closes,
         )
 
 
@@ -1080,15 +1086,26 @@ def intention_list(
 
 
 @mcp.tool()
-def intention_update(id: str, what: str | None = None, why: str | None = None) -> dict[str, Any]:
-    """Change an active intention's what and/or why in place; it keeps its id
-    and its place. Used to fold a new tell into one already waiting from the
-    same thread.
+def intention_update(
+    id: str,
+    what: str | None = None,
+    why: str | None = None,
+    trigger: dict | None = None,
+    closes: str | None = None,
+    note: str | None = None,
+    blocked_on: str | None = None,
+) -> dict[str, Any]:
+    """Change an active intention in place: its words, when it comes back, how
+    it closes, where I got to, what it waits for ('' clears the last two). It
+    keeps its id and its place.
 
-    Returns: {ok, updated} or the standard error shape.
+    Returns: {ok, updated, warning?} or the standard error shape.
     """
     with get_conn() as conn:
-        r = intentions_mod.update_intention(conn, id=id, what=what, why=why)
+        r = intentions_mod.update_intention(
+            conn, id=id, what=what, why=why, trigger=trigger, closes=closes, note=note,
+            blocked_on=blocked_on, available_phases=_phase_labels(conn, trigger),
+        )
     return r if r.get("ok") else _err(r.get("error", "update failed"), code="bad_update")
 
 
@@ -1103,29 +1120,31 @@ def intention_drop(id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def intention_done(id: str) -> dict[str, Any]:
+def intention_done(id: str, outcome: str | None = None, went_into: str | None = None) -> dict[str, Any]:
     """I use this to mark an intention genuinely acted on — the payoff. For a
     recurring round this retires it for good (rare); for a one-off it closes it
     out. I only call this AFTER I've actually done the thing, never as a way to
-    clear the list.
+    clear the list. outcome: 'did' (default), 'said', or, with went_into
+    naming where it went, 'answered', 'folded' or 'moved'.
 
     Returns: {ok, updated, already_done}.
     """
     with get_conn() as conn:
-        return intentions_mod.complete_intention(conn, id=id)
+        return intentions_mod.complete_intention(conn, id=id, outcome=outcome, went_into=went_into)
 
 
 @mcp.tool()
-def intention_mark_fired(id: str, now: str | None = None) -> dict[str, Any]:
+def intention_mark_fired(id: str, now: str | None = None, note: str | None = None) -> dict[str, Any]:
     """I use this to note that an intention's occurrence has come around and
     been surfaced, so the same occurrence doesn't keep re-offering itself. A
     recurring round comes back next occurrence; a one-off stays retired. This
-    is bookkeeping, not completion — completing is intention_done.
+    is bookkeeping, not completion — completing is intention_done. On a
+    practice it's one more time I caught it, with a few words in note.
 
-    Returns: {ok, updated}.
+    Returns: {ok, updated, marks?}.
     """
     with get_conn() as conn:
-        return intentions_mod.mark_fired(conn, id=id, now=now)
+        return intentions_mod.mark_fired(conn, id=id, now=now, note=note)
 
 
 @mcp.tool()
@@ -1146,16 +1165,32 @@ def intention_due(now: str | None = None) -> dict[str, Any]:
 
 
 @mcp.tool()
-def intention_mark_surfaced(ids: list, now: str | None = None) -> dict[str, Any]:
+def intention_mark_surfaced(
+    ids: list, now: str | None = None, contact_since: str | None = None, rest: bool = False,
+) -> dict[str, Any]:
     """The chat path calls this after a live turn with my human showed me
-    'said' intentions (the ones whose whole action is saying something). The
-    next contact lookup then closes them as done. A 'done' intention is never
-    closed by being shown.
+    'said' intentions (the ones whose whole action is saying something). It
+    counts the showing; it never closes one, because being in front of me isn't
+    saying it. `rest` leaves them until our next conversation.
 
     Returns: {ok, updated}.
     """
     with get_conn() as conn:
-        return intentions_mod.mark_surfaced(conn, ids=ids, now=now)
+        return intentions_mod.mark_surfaced(conn, ids=ids, now=now, contact_since=contact_since, rest=rest)
+
+
+@mcp.tool()
+def intention_sitting(
+    id: str, outcome: str, note: str | None = None, blocked_on: str | None = None, now: str | None = None,
+) -> dict[str, Any]:
+    """How a sitting on one of my projects ended: 'done' closes it, 'progress'
+    keeps where I got to, 'blocked' keeps what it waits for.
+
+    Returns: {ok, updated} or the standard error shape.
+    """
+    with get_conn() as conn:
+        r = intentions_mod.record_sitting(conn, id=id, outcome=outcome, note=note, blocked_on=blocked_on, now=now)
+    return r if r.get("ok") else _err(r.get("error", "sitting not recorded"), code="bad_sitting")
 
 
 @mcp.tool()
@@ -1378,12 +1413,12 @@ def temporal_context(now: str | None = None, mode: str | None = None, contact_si
             conn, now=now, current_phase_label=(phase or {}).get("label"),
         )
         # Next-contact intentions (D2 step 1): only when the chat path says a
-        # contact is under way on my human's own live turn. Close the 'said'
-        # ones an earlier turn showed, then list what's waiting.
-        intentions_next_contact = []
+        # contact is under way on my human's own live turn. The habits I'm
+        # working on ride the same call: the Node side shows at most one.
+        intentions_next_contact, intentions_practice = [], []
         if contact_since:
-            intentions_mod.close_said_shown(conn)
             intentions_next_contact = intentions_mod.next_contact_due(conn, contact_since=contact_since, now=now)
+            intentions_practice = intentions_mod.practices(conn)
         # M8: bookmarks DUE to resurface — but ONLY in idle mode (a free cycle),
         # never mid-active-conversation. The chat path passes mode='idle' once the
         # ward has been quiet past its idle threshold; that arg used to be silently
@@ -1426,6 +1461,7 @@ def temporal_context(now: str | None = None, mode: str | None = None, contact_si
         # (empty unless contact_since was passed). The Node side caps, renders
         # and marks the 'said' ones it showed.
         "intentions_next_contact": intentions_next_contact,
+        "intentions_practice": intentions_practice,
         # M8 bookmarks due to resurface. The chat path reads these to weave in
         # AND to report the engaged/ignored outcome after the reply.
         "bookmarks": bookmarks,

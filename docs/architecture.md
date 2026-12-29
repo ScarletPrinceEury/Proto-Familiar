@@ -4477,6 +4477,33 @@ Familiar ships no face. It provides the piping a face needs (docs/avatar-build-s
 - [`docs/research/`](research/) — research notes that feed future
   design decisions (task-handling obstacles, etc.).
 
+## How my intentions end (0.14.170, ward decision)
+
+The ward's aim: the list empties by acting on it, not by deleting. Until 0.14.170 a "say" intention
+closed by being shown on one turn, five at a time; a project could be thought about but had nowhere
+to keep how far it got; habits sat in the to-do list; and text was cut at 400 characters on save.
+
+- **Said means said (`src/schedule/said-check.js`).** `enrich()` returns `nextContactShown`; after a
+  live reply (web, voice, ward Discord DM, beside the promise catch) `settleSaidAfterTurn` closes the
+  "say" ones the reply said. Clear cases are settled by shared words; the rest get one small question
+  (`src/util/small-model.js`, memorization connection). No answer → the doubtful ones rest until the
+  next conversation, so nothing is asked twice in a row. Log: `logs/said-events.jsonl`.
+- **One or two at a time.** `NEXT_CONTACT_CAP` = 2, dated asks first (`namesADay`), then the ones
+  that have come up in the fewest conversations. Unruh counts showings (`shown_in_contact`,
+  `contacts_shown`); one comes up on 3 turns of a conversation at most, then rests.
+- **No trace, no close (`src/schedule/intention-trace.js`).** `intention_done` takes `ids`, `how`
+  (did / said / answered / folded) and `went_into`; the app looks that id up (intention, memory, tome
+  entry, graph node) and closes nothing if it isn't there. In a quiet moment or a sitting a "say" one
+  only closes with a trace: nothing is said to my human there except by a reach-out, which closes its own.
+- **Habits and wishes (`intention-kinds.js`, `practice-line.js`).** Trigger kinds `practice` and
+  `wish` are never due and don't count as open. `intention_mark_fired` on a practice adds a mark
+  (`marks_json`). At most one habit comes up on a live turn, when the words match, once a day each, in
+  the per-turn section; one not caught for 45 days stops coming up. None of it touches the identity
+  or the cached prompt.
+- **Whole text.** `what`/`why`/`note` hold 4,000 characters and refuse more with the count.
+  `intention_list` groups by purpose, says when it shows only a start, and shows one whole by id.
+- **Projects keep state:** `note`, `blocked_on`, `worked_at` (`intention_sitting` in Unruh).
+
 ## When a connection fails (0.14.168)
 
 Triage, Discord replies and calls each knew one connection. When that connection's plan was used

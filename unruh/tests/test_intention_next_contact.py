@@ -1,9 +1,8 @@
 """Next-contact intentions come back (D2 step 1, known-issues-fix-plans.md).
 
 An 'on_next_contact' intention used to have no way back into a conversation.
-These tests pin the Unruh half: which ones are waiting for a contact, how a
-'said' one closes after it's been shown, and that a 'done' one never closes
-just by being shown.
+These tests pin the Unruh half: which ones are waiting for a contact, how often
+a 'said' one comes up, and that nothing closes just by being shown (0.14.170).
 
 Run with: cd unruh && uv run pytest tests/test_intention_next_contact.py
 """
@@ -144,35 +143,62 @@ def test_background_sources_match_the_node_mirror():
     assert tuple(node) == intentions.BACKGROUND_SOURCES
 
 
-# ── said: shown once, then closed ────────────────────────────────────
+# ── said: closed by being said, not by being shown (0.14.170) ────────
 
 
-def test_a_said_one_is_shown_once_then_closed(conn):
+def _turns(conn, id, *stamps, since=CONTACT):
+    for t in stamps:
+        intentions.mark_surfaced(conn, ids=[id], now=t, contact_since=since)
+
+
+def _due(conn, since=CONTACT, now=None):
+    return [i["id"] for i in intentions.next_contact_due(conn, contact_since=since, now=now)]
+
+
+def test_being_shown_never_closes_one(conn):
     said = _set(conn, "I ask how the appointment went", created_at="2026-12-05T09:00:00", closes="said")
     work = _set(conn, "I file the recipe", created_at="2026-12-05T09:00:00")
-
-    assert {i["id"] for i in intentions.next_contact_due(conn, contact_since=CONTACT)} == {said, work}
-    r = intentions.mark_surfaced(conn, ids=[said, work, said])
-    assert r == {"ok": True, "updated": 1}, "only the said one is stamped, once"
-
-    # Next lookup: the shown said one closes as done and isn't offered again.
-    assert intentions.close_said_shown(conn) == 1
-    assert intentions.get_by_id(conn, id=said)["status"] == "done"
-    assert [i["id"] for i in intentions.next_contact_due(conn, contact_since=CONTACT)] == [work]
-    # The do-one stays until I actually mark it.
-    assert intentions.get_by_id(conn, id=work)["status"] == "active"
-
-
-def test_a_shown_said_one_is_hidden_even_before_it_is_closed(conn):
-    said = _set(conn, "I ask how the appointment went", created_at="2026-12-05T09:00:00", closes="said")
-    intentions.mark_surfaced(conn, ids=[said])
-    assert intentions.next_contact_due(conn, contact_since=CONTACT) == []
-
-
-def test_closing_leaves_unshown_said_ones_alone(conn):
-    said = _set(conn, "I ask about the trip", created_at="2026-12-05T09:00:00", closes="said")
-    assert intentions.close_said_shown(conn) == 0
+    r = intentions.mark_surfaced(conn, ids=[said, work, said], now="2026-12-05T18:01:00", contact_since=CONTACT)
+    assert r == {"ok": True, "updated": 1}, "only the said one is counted, once"
     assert intentions.get_by_id(conn, id=said)["status"] == "active"
+    assert set(_due(conn)) == {said, work}, "still there to say on the next turn"
+
+
+def test_it_rests_after_three_turns_and_comes_back_next_conversation(conn):
+    said = _set(conn, "I ask how the appointment went", created_at="2026-12-05T09:00:00", closes="said")
+    _turns(conn, said, "2026-12-05T18:01:00", "2026-12-05T18:03:00")
+    assert _due(conn) == [said]
+    _turns(conn, said, "2026-12-05T18:05:00")
+    assert _due(conn) == [], "three turns of one conversation is enough"
+    tomorrow = "2026-12-06T10:00:00"
+    assert _due(conn, since=tomorrow) == [said]
+    _turns(conn, said, "2026-12-06T10:01:00", since=tomorrow)
+    row = intentions.get_by_id(conn, id=said)
+    assert (row["contacts_shown"], row["shown_in_contact"]) == (2, 1)
+
+
+def test_rest_leaves_it_until_the_next_conversation(conn):
+    said = _set(conn, "I ask about the trip", created_at="2026-12-05T09:00:00", closes="said")
+    _turns(conn, said, "2026-12-05T18:01:00")
+    intentions.mark_surfaced(conn, ids=[said], rest=True)
+    assert _due(conn) == []
+    assert _due(conn, since="2026-12-06T10:00:00") == [said]
+
+
+def test_saying_it_closes_it(conn):
+    said = _set(conn, "I ask about the trip", created_at="2026-12-05T09:00:00", closes="said")
+    intentions.complete_intention(conn, id=said, outcome="said")
+    row = intentions.get_by_id(conn, id=said)
+    assert (row["status"], row["outcome"]) == ("done", "said")
+    assert _due(conn) == []
+
+
+def test_ones_that_came_up_least_go_first(conn):
+    old = _set(conn, "I ask about the trip", created_at="2026-12-01T09:00:00", closes="said")
+    new = _set(conn, "I ask about the cat", created_at="2026-12-04T09:00:00", closes="said")
+    _turns(conn, old, "2026-12-05T18:01:00")
+    assert _due(conn, since="2026-12-06T10:00:00") == [new, old]
+    assert _due(conn) == [old, new], "but within a conversation the one already up stays first"
 
 
 def test_mark_surfaced_with_nothing_is_a_no_op(conn):
@@ -191,7 +217,7 @@ def isolated_db(tmp_path, monkeypatch):
 
 
 def test_temporal_context_round_trip(isolated_db):
-    from unruh.server import intention_mark_surfaced, intention_set, temporal_context
+    from unruh.server import intention_done, intention_mark_surfaced, intention_set, temporal_context
 
     said = intention_set(what="I ask how the appointment went",
                          trigger={"kind": "on_next_contact"}, closes="said")["id"]
@@ -207,12 +233,12 @@ def test_temporal_context_round_trip(isolated_db):
     assert [i["id"] for i in first["intentions_next_contact"]] == [said, work]
     assert {i["id"]: i["closes"] for i in first["intentions_next_contact"]} == {said: "said", work: "done"}
 
-    intention_mark_surfaced(ids=[said])
+    intention_mark_surfaced(ids=[said], now="2026-12-05T18:05:00", contact_since=CONTACT)
     second = temporal_context(now="2026-12-05T18:06:00", contact_since=CONTACT)
-    assert [i["id"] for i in second["intentions_next_contact"]] == [work]
-    with get_conn() as c:
-        status = c.execute("SELECT status FROM intentions WHERE id=?", (said,)).fetchone()["status"]
-    assert status == "done"
+    assert [i["id"] for i in second["intentions_next_contact"]] == [said, work], "shown isn't said"
+    intention_done(id=said, outcome="said")
+    third = temporal_context(now="2026-12-05T18:07:00", contact_since=CONTACT)
+    assert [i["id"] for i in third["intentions_next_contact"]] == [work]
 
 
 # ── free_time: a project of my own (D2 step 5) ──────────────────────

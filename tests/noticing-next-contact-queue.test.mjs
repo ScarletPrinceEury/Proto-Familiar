@@ -27,7 +27,9 @@ test('the brief lists what is waiting, tagged say/do, with a pointer to the rest
   assert.match(p, /- \(file-recipe-b2\) file the recipe · do/);
   assert.match(p, /…and 2 more \(intention_list shows them\)/);
   assert.match(p, /isn't already here/);
-  assert.match(p, /intention_drop/);
+  assert.match(p, /One I can answer myself, I answer/);
+  assert.match(p, /intention_done, how "answered" and went_into/);
+  assert.doesNotMatch(p, /intention_drop/, 'the brief no longer points at deleting (0.14.170)');
 });
 
 test('the queue alone adds no flagged item: with nothing else flagged the brief still says so', () => {
@@ -45,11 +47,11 @@ test('nextContactQueueFrom: open next-contact items only, oldest first, capped w
     item('c', 'third', { created_at: '2026-12-03T09:00:00' }),
     item('a', 'first', { created_at: '2026-12-01T09:00:00' }),
     item('b', 'second', { created_at: '2026-12-02T09:00:00', closes: 'said' }),
-    item('spent', 'shown once already', { closes: 'said', surfaced_at: '2026-12-04T09:00:00' }),
+    item('shown', 'came up and was not said', { closes: 'said', surfaced_at: '2026-12-04T09:00:00', created_at: '2026-12-04T09:00:00' }),
     item('fired', 'fired', { last_fired_date: '2026-12-04' }),
     item('done', 'done', { status: 'done' }),
     item('timed', 'timed', { trigger: { kind: 'at' } }),
   ];
-  assert.deepEqual(nextContactQueueFrom(list, 2), { items: [list[1], list[2]], total: 3 });
+  assert.deepEqual(nextContactQueueFrom(list, 2), { items: [list[1], list[2]], total: 4 });
   assert.deepEqual(nextContactQueueFrom(null), { items: [], total: 0 });
 });

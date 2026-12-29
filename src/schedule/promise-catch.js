@@ -30,9 +30,8 @@ import path from 'path';
 import { promises as fsp } from 'fs';
 import { setIntention, listIntentions } from '../../thalamus.js';
 import { createSessionFollowup, normalizeFollowupText } from '../memory/recent-ponderings.js';
-import { readSettingsSync, connectionForFeature, openOneShots } from '../../cerebellum.js';
-import { connectionReady, resolveReasoningEffort } from '../../providers.js';
-import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
+import { readSettingsSync, openOneShots } from '../../cerebellum.js';
+import { askSmallModel } from '../util/small-model.js';
 import { substituteMacros } from '../../macros.js';
 import { wardLocalNowISO } from '../../relative-time.js';
 import { stripLlmTimestamps } from '../../message-sanitize.mjs';
@@ -138,15 +137,7 @@ export function parsePromises(raw, { key = 'promises', max = MAX_PROMISES } = {}
 // RULE A: callProviderChat (generous cap, reasoning-content recovery). The
 // memorization connection: this is the same kind of reading-back-my-own-words
 // job. null when no connection is ready.
-async function callPromiseModel(prompt, settings) {
-  const conn = connectionForFeature(settings, 'memorization');
-  if (!connectionReady(conn)) return null;
-  return callProviderChat({
-    provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-    messages: familiarDeliberationMessages({ identity: '', body: prompt, cue: '(looking back at what I just promised)' }),
-    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
-  });
-}
+const callPromiseModel = (prompt, settings) => askSmallModel(prompt, settings, { cue: '(looking back at what I just promised)' });
 
 // ── The backing ──────────────────────────────────────────────────────
 

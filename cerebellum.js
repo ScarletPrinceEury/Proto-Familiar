@@ -63,7 +63,7 @@ import {
   templateUpsert, templateList, templateDelete,
   convertUnruhIds, convertGraphIds, convertMemoryIds,
   bumpInterest, setStandingInterest, saveBookmark,
-  setIntention, listIntentions, dropIntention, completeIntention, markIntentionFired, setRoundsVisibility,
+  setIntention, listIntentions, updateIntention, dropIntention, completeIntention, markIntentionFired, setRoundsVisibility,
   createTracker, createTrackerFromTemplate, logTrackerEntry, useTrackerItem, readTracker, listTrackers, adjustTracker,
   confirmConsentMemories, dropPendingMemories,
   acknowledgeGraduations, listCareFacts, listCareFactsForReview, getIdentityAll,
@@ -117,6 +117,9 @@ import { staleTimeIn } from './src/schedule/reminder-text.js';
 import { usableConnection } from './src/util/models-gone.js';
 import { anyConnectionFallback, chainCaller, connectionLabel, fullConnectionChain } from './src/util/connection-chain.js';
 import { noteAnswered, noteNobodyAnswered } from './src/safety/unreachable.js';
+import { describeIntentionTrigger, isToDo } from './src/schedule/intention-kinds.js';
+import { formatIntentionList } from './src/schedule/intention-list.js';
+import { findTrace } from './src/schedule/intention-trace.js';
 import { crisisResourcesText } from './src/safety/crisis-lines.js';
 import { scheduleBatch, intentionBatch, memoryBatch } from './src/tools/batch-delete.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
@@ -215,23 +218,14 @@ export function intentionOpenOneShotsCap(settings = readSettingsSync()) {
 // round) and whether they've reached the cap. One rule for intention_set and
 // for promises caught from chat (src/schedule/promise-catch.js).
 export function openOneShots(items = [], settings = readSettingsSync()) {
-  const open = (Array.isArray(items) ? items : []).filter(i => !(i?.trigger?.kind === 'phase' && i?.trigger?.recurring));
+  // Rounds have their own cap; habits and wishes aren't to-dos (0.14.170).
+  const open = (Array.isArray(items) ? items : []).filter(i => isToDo(i) && !(i?.trigger?.kind === 'phase' && i?.trigger?.recurring));
   const cap = intentionOpenOneShotsCap(settings);
   return { open, cap, full: open.length >= cap };
 }
 
-// Human-readable one-liner for an intention's trigger — reused by the
-// set-confirmation and the list rendering. Pure.
-export function describeIntentionTrigger(trigger = {}) {
-  const kind = trigger?.kind;
-  if (kind === 'at')   return trigger.at ? `due ${trigger.at}` : 'due at a set time';
-  if (kind === 'phase') return trigger.recurring
-    ? `every ${trigger.phase} phase`
-    : `next ${trigger.phase} phase`;
-  if (kind === 'on_next_contact') return 'next time we talk';
-  if (kind === 'free_time') return 'in my free time';
-  return '';
-}
+// When an intention comes back, in a few words (intention-kinds.js).
+export { describeIntentionTrigger };
 
 // Resolve the connection a given background feature should run on. The ward can
 // assign a specific saved connection per feature (settings.featureConnections,
@@ -2366,20 +2360,21 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_set',
-      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. My own projects count too: something I want to make, try or look into, just for me. A free_time one comes back when I\'ve got time to think. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
+      description: 'I write an intention for my future self — something I mean to do, with why it matters and when it should come back to me. This is how I keep ROUNDS (self-maintenance as who I am: "every morning I go over the calendar", "every noon I look in on {{user}} if we haven\'t talked in an hour") and one-off follow-throughs, instead of letting them evaporate the moment this turn ends. My own projects count too: something I want to make, try or look into, just for me. A free_time one is worked on, with my tools, when I\'ve got time. With id I change one I already hold. An intention is mine — distinct from {{user}}\'s schedule; I use schedule_add_* for THEIR calendar, intention_set for MY commitments.',
       parameters: {
         type: 'object',
         properties: {
-          what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time".' },
+          id:   { type: 'string', description: 'Only to change one I already hold: its id, plus whatever is different. It keeps its place.' },
+          what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time". Needed for a new one.' },
           why:  { type: 'string', description: 'Why it matters — my own reasoning, which I read back when it returns so I remember what I was reaching for. Optional but valuable: an intention without its why often comes back as a chore I don\'t understand.' },
           refs: { type: 'array', items: { type: 'string' }, description: 'Optional slug ids of the schedule nodes or memories this is about (from a legend or recall result I already hold). I keep the IDS, not a copy — so when the intention returns I read the CURRENT state of the thing, never a stale snapshot.' },
-          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"free_time"} for a project of my own (it comes back when I\'ve got free time to think; pondering picks it up, at most once a day); {"kind":"none"} for something with no set time. Default is none.' },
+          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"free_time"} for a project of my own (I get sittings to work on it); {"kind":"practice"} for a habit I\'m working on ("next time I feel the pull to…, I catch it"): it never comes due, I mark each time I catch it with intention_mark_fired; {"kind":"wish"} for something I\'d like and can\'t do from here; {"kind":"none"} for something with no set time. Default is none.' },
           condition: { type: 'object', description: 'Optional extra gate before I act, any of: {"minContactGapMs": <ms>} (only if we haven\'t talked in at least this long), {"needsStatus":"missed"} (only if a referenced need was missed), {"unresolvedRefs": true} (only while a referenced item is still open). A round can carry both a phase trigger AND a condition — "every noon, but only if we haven\'t talked in an hour".' },
           source: { type: 'string', description: 'Where this came from: "chat", "pondering", "reflection", or "noticing". I usually set "chat" here.' },
           visibility: { type: 'string', enum: ['shared', 'private'], description: 'Optional. "private" keeps THIS round\'s contents to myself; otherwise it inherits my default. My human always knows a private round exists — only what it is stays mine.' },
-          closes: { type: 'string', enum: ['said', 'done'], description: 'Optional. "said" when the whole thing is saying something to {{user}} (a question, something to tell them): it counts as done once it\'s been in front of me. "done" (the default) when I have to actually do something: it stays until I mark it done or drop it.' },
+          closes: { type: 'string', enum: ['said', 'done'], description: 'Optional. "said" when the whole thing is saying something to {{user}} (a question, something to tell them): it\'s done once I\'ve really said it. "done" (the default) when I have to actually do something: it stays until I mark it done or drop it.' },
         },
-        required: ['what'],
+        required: [],
       },
     },
   },
@@ -2387,7 +2382,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_list',
-      description: 'I look at the intentions I\'m holding — my rounds and my open follow-throughs. Active-only by default; I can include done/dropped or filter to one phase\'s rounds. The ids I get back are how I drop, complete, or mark one fired.',
+      description: 'I look at the intentions I\'m holding: my rounds, what I want to say, my projects and where I got to, my habits. A long one shows its start here and all of it by id. Active-only by default; I can include done/dropped or filter to one phase\'s rounds. The ids I get back are how I drop, complete, or mark one fired.',
       parameters: {
         type: 'object',
         properties: {
@@ -2404,7 +2399,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_drop',
-      description: 'I let go of an intention I no longer mean to keep. Idempotent. This is for changing my mind — for something I actually DID, I use intention_done so the follow-through is recorded, not erased.',
+      description: 'I let go of an intention I no longer mean to keep, because it isn\'t true any more or I changed my mind. Something I did, answered myself or folded into another one gets intention_done, so there\'s a record of where it went.',
       parameters: {
         type: 'object',
         properties: { id: { type: 'string', description: 'The intention id (from intention_list or a due-intention block).' } },
@@ -2416,7 +2411,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_drop_many',
-      description: 'I let go of several of my intentions at once: by ids, by a what pattern, by the pondering thread they came from, or by source and trigger. It takes two calls: the first drops nothing and lists exactly what matches with a one-time code; the second, with the same filters and that code, drops exactly those. For tidying near-duplicates or a thread that kept producing asks; something I actually did gets intention_done instead.',
+      description: 'I let go of several of my intentions at once: by ids, by a what pattern, by the pondering thread they came from, or by source and trigger. It takes two calls: the first drops nothing and lists exactly what matches with a one-time code; the second, with the same filters and that code, drops exactly those. For ones that aren\'t true any more. Several that circle the same thing I fold with intention_done (ids and went_into), so what they were after isn\'t lost.',
       parameters: {
         type: 'object',
         properties: {
@@ -2435,11 +2430,16 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_done',
-      description: 'I mark an intention genuinely acted on — the payoff. I only call this AFTER I\'ve actually done the thing (said it, filed it, reached out), never as a way to clear the list. For a recurring round this retires it for good (rare); for a one-off it closes it out. Marking done without doing the work is not completing the intention, it is erasing it.',
+      description: 'I mark an intention genuinely acted on — the payoff. I only call this AFTER I\'ve actually done the thing (said it, filed it, reached out), never as a way to clear the list. For a recurring round this retires it for good (rare); for a one-off it closes it out. Marking done without doing the work is not completing the intention, it is erasing it. A question I worked out myself, or several I folded into one, are done too, once I say where that went.',
       parameters: {
         type: 'object',
-        properties: { id: { type: 'string', description: 'The intention id.' } },
-        required: ['id'],
+        properties: {
+          id:        { type: 'string', description: 'The intention id.' },
+          ids:       { type: 'array', items: { type: 'string' }, description: 'Several at once, for folding.' },
+          how:       { type: 'string', enum: ['did', 'said', 'answered', 'folded'], description: 'did (the default), said it, answered it myself, or folded it into something else.' },
+          went_into: { type: 'string', description: 'For answered and folded: the id of the memory, tome entry, graph node or intention that holds it now. The app checks it\'s there.' },
+        },
+        required: [],
       },
     },
   },
@@ -2447,10 +2447,13 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'intention_mark_fired',
-      description: 'I note that a round\'s occurrence has come around and I\'ve seen to it for now, so the same occurrence stops re-offering itself today. A recurring round returns next occurrence; a one-off stays put. This is bookkeeping (I looked, I acted on this occurrence) — completing a round for good is intention_done.',
+      description: 'I note that a round\'s occurrence has come around and I\'ve seen to it for now, so the same occurrence stops re-offering itself today. A recurring round returns next occurrence; a one-off stays put. This is bookkeeping (I looked, I acted on this occurrence) — completing a round for good is intention_done. On a habit it means I caught it, one more time.',
       parameters: {
         type: 'object',
-        properties: { id: { type: 'string', description: 'The intention id.' } },
+        properties: {
+          id:   { type: 'string', description: 'The intention id.' },
+          note: { type: 'string', description: 'For a habit: a few words on when I caught it.' },
+        },
         required: ['id'],
       },
     },
@@ -4839,7 +4842,15 @@ export const TOOL_EXECUTORS = {
   // there's an open-one-shots cap. A cap hit is not a silent drop — I'm told
   // to prune first, with the ids to prune.
 
-  intention_set: async ({ what, why, refs, trigger, condition, source, visibility, closes } = {}) => {
+  intention_set: async ({ id, what, why, refs, trigger, condition, source, visibility, closes } = {}) => {
+    if (typeof id === 'string' && id.trim()) {
+      try {
+        const data = await updateIntention({ id: id.trim(), what, why, trigger, closes });
+        if (data?.ok === false) return `That one wasn't changed: ${data.error ?? 'unknown error'}`;
+        if (!data?.updated) return `I hold no open intention with id ${id.trim()}, so nothing was changed.`;
+        return okResult(`Changed (id: ${id.trim()})${trigger ? ` — ${describeIntentionTrigger(trigger)}` : ''}.${data.warning ? ` ⚠ ${data.warning}` : ''}`, { id: id.trim() });
+      } catch (err) { return `That one wasn't changed: ${err.message}`; }
+    }
     if (!what || typeof what !== 'string' || !what.trim()) return 'Failed to set intention: what (string) is required.';
     const trig = (trigger && typeof trigger === 'object') ? trigger : { kind: 'none' };
     const s = readSettingsSync();
@@ -4858,7 +4869,7 @@ export const TOOL_EXECUTORS = {
           const ids = inPhase.slice(0, 3).map(i => `${i.id} ("${String(i.what).slice(0, 40)}")`).join(', ');
           return `I already hold ${inPhase.length} standing round(s) for the ${phase} phase (my cap is ${cap}). To add another I first let one go with intention_drop — current ${phase} rounds: ${ids}.`;
         }
-      } else {
+      } else if (isToDo({ trigger: trig })) {
         const { open, cap, full } = openOneShots(items, s);
         if (full) {
           // No age-ranked cuts: an old one is often one waiting on my human,
@@ -4887,26 +4898,9 @@ export const TOOL_EXECUTORS = {
         if (!items.length) return `I hold no intention with id ${one}.`;
       }
       if (!items.length) return phase ? `I hold no rounds for the ${phase} phase yet.` : 'I hold no active intentions right now.';
-      // In full (detail, or one by id): the why, when I set it, the condition,
-      // so a long list can be sorted on what each one is for (0.14.161).
-      const full = detail === true || !!one;
-      const lines = items.map(i => {
-        const when = describeIntentionTrigger(i.trigger) || 'no set time';
-        const vis = i.visibility === 'private' ? ' [private]' : '';
-        const caught = i.source === PROMISE_SOURCE ? ' [caught from chat]' : '';
-        const said = i.closes === 'said' ? ' [said]' : '';
-        const status = one && i.status !== 'active' ? ` [${i.status}]` : '';
-        const head = `  - (${i.id}) ${i.what} — ${when}${vis}${caught}${said}${status}`;
-        if (!full) return head;
-        const cond = i.condition && Object.keys(i.condition).length ? JSON.stringify(i.condition) : '';
-        return [
-          head,
-          i.why ? `      why: ${i.why}` : '      why: (none written)',
-          `      set: ${String(i.created_at ?? '').slice(0, 16).replace('T', ' ') || 'unknown'}`,
-          ...(cond ? [`      only if: ${cond}`] : []),
-        ].join('\n');
-      });
-      return `My intentions (${items.length}):\n${lines.join('\n')}`;
+      // In full (detail, or one by id): the whole text, the why, when I set it.
+      if (one) return `One of my intentions, in full:\n${formatIntentionList(items, { one: true })}`;
+      return `My intentions (${items.length}):\n${formatIntentionList(items, { full: detail === true })}`;
     } catch (err) { return `I couldn't read my intentions: ${err.message}`; }
   },
 
@@ -4919,21 +4913,44 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to drop intention: ${err.message}`; }
   },
 
-  intention_done: async ({ id } = {}) => {
-    if (!id || typeof id !== 'string') return 'Failed to complete intention: id is required.';
+  intention_done: async ({ id, ids, how = 'did', went_into } = {}, ctx = {}) => {
+    const all = [...new Set([id, ...(Array.isArray(ids) ? ids : [])].map(x => String(x ?? '').trim()).filter(Boolean))];
+    if (!all.length) return 'Failed to complete intention: id is required.';
     try {
-      const data = await completeIntention({ id: id.trim() });
-      if (data?.ok === false) return `Failed to complete intention: ${data.error ?? 'unknown error'}`;
-      if (data?.already_done) return 'That intention was already marked done.';
-      return okResult('Intention marked done — the follow-through is recorded.');
+      const held = (await listIntentions({ include_done: true, limit: 500 }).catch(() => null))?.intentions ?? [];
+      let trace = null;
+      if (how === 'answered' || how === 'folded') {
+        trace = await findTrace(went_into, { not: all, intentions: held, readMemoryById, readTomes: _toolDeps.readTomes, searchGraphNodes });
+        if (!trace) {
+          return went_into
+            ? `Nothing closed: I can't find "${went_into}" among my memories, tome entries, graph nodes or intentions. It needs the id of where it went.`
+            : 'Nothing closed: "answered" and "folded" need went_into, the id of the memory, tome entry, graph node or intention that holds it now.';
+        }
+      } else if (ctx.noticing || ctx.sitting) {
+        // Outside a conversation nothing gets said to my human except by a
+        // reach-out, which closes its own tell. So a "say" one closes here only
+        // with a trace of where it went.
+        const unsaid = all.filter(x => held.some(i => i.id === x && i.closes === 'said' && i.status === 'active'));
+        if (unsaid.length) return `Nothing closed: ${unsaid.join(', ')} ${unsaid.length > 1 ? 'are things' : 'is something'} to say, and we're not talking right now. I can bring it to them, or, if I worked it out or folded it in, close it with how and went_into.`;
+      }
+      const closed = [], already = [], failed = [];
+      for (const one of all) {
+        const data = await completeIntention({ id: one, outcome: how, ...(trace ? { went_into: trace.id } : {}) });
+        if (data?.ok === false) failed.push(`${one} (${data.error ?? 'unknown error'})`);
+        else (data?.already_done ? already : closed).push(one);
+      }
+      if (!closed.length) return already.length && !failed.length ? 'That intention was already marked done.' : `Failed to complete intention: ${failed.join(', ')}`;
+      return okResult(`Done: ${closed.join(', ')}${trace ? `, kept in the ${trace.kind} ${trace.id}` : ''}.`
+        + (failed.length ? ` Not closed: ${failed.join(', ')}.` : ''));
     } catch (err) { return `Failed to complete intention: ${err.message}`; }
   },
 
-  intention_mark_fired: async ({ id } = {}) => {
+  intention_mark_fired: async ({ id, note } = {}) => {
     if (!id || typeof id !== 'string') return 'Failed to mark intention fired: id is required.';
     try {
-      const data = await markIntentionFired({ id: id.trim() });
+      const data = await markIntentionFired({ id: id.trim(), ...(typeof note === 'string' && note.trim() ? { note: note.trim() } : {}) });
       if (data?.ok === false) return `Failed to mark intention fired: ${data.error ?? 'unknown error'}`;
+      if (Number.isFinite(data?.marks)) return okResult(`Caught it. That's ${data.marks === 1 ? 'the first time' : `${data.marks} times now`}.`);
       return okResult('Noted — this occurrence is seen to; it won\'t re-offer itself today.');
     } catch (err) { return `Failed to mark intention fired: ${err.message}`; }
   },

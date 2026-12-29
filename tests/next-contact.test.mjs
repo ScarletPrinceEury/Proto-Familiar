@@ -89,8 +89,15 @@ describe('[Next time we talk] rendering', () => {
     const items = Array.from({ length: 7 }, (_, n) => ({ id: `i${n}`, what: `item ${n}`, closes: n % 2 ? 'said' : 'done' }));
     const { shown, more } = capNextContact(items);
     assert.equal(shown.length, NEXT_CONTACT_CAP);
-    assert.equal(more, 2);
-    assert.deepEqual(saidIdsOf(shown), ['i1', 'i3']);
+    assert.ok(NEXT_CONTACT_CAP <= 2, 'one or two at a time (ward decision, 0.14.170)');
+    assert.equal(more, 7 - NEXT_CONTACT_CAP);
+    assert.deepEqual(saidIdsOf(shown), ['i1']);
+  });
+
+  it('one that names a day goes before the ones that can wait', () => {
+    const items = [{ id: 'a', what: 'ask about the garden' }, { id: 'b', what: 'ask if the 3 March booking is confirmed' }, { id: 'c', what: 'tell them about the heron', why: 'before Friday' }];
+    assert.deepEqual(capNextContact(items).shown.map(i => i.id), ['b', 'c']);
+    assert.deepEqual(capNextContact([items[0], { id: 'm', what: 'ask what may come of it' }]).shown.map(i => i.id), ['a', 'm'], '"may" is not a date');
   });
 
   it('has an off-switch', () => {
@@ -125,6 +132,10 @@ describe('enrich() brings next-contact intentions back', () => {
             gcal_projection: [], intentions_due: [], bookmarks: [],
             // Unruh lists these only when a contact was passed.
             intentions_next_contact: args.contact_since ? waiting : [],
+            intentions_practice: args.contact_since ? [
+              { id: 'habit-a1', what: 'I stop checking the oven twice', created_at: args.now, marks: [], trigger: { kind: 'practice' } },
+              { id: 'habit-b2', what: 'I stop checking the oven light', created_at: args.now, marks: [], trigger: { kind: 'practice' } },
+            ] : [],
           });
         }
         return text({ ok: true, nodes: [], intentions: [], items: [] });
@@ -137,19 +148,23 @@ describe('enrich() brings next-contact intentions back', () => {
   const tick = () => new Promise(r => setImmediate(r));
   const callsOf = (name) => calls.filter(c => c.name === name);
 
-  it('my human speaking in their own room: five shown, the rest counted, the said ones marked', async () => {
+  it('my human speaking in their own room: two shown, the rest counted, the said one counted as shown', async () => {
     calls.length = 0;
-    const out = await thalamus.enrich('hi, I\'m back', { liveTurn: true, wardSpeaking: true });
+    const out = await thalamus.enrich('hi, I\'m back, I kept checking the oven', { liveTurn: true, wardSpeaking: true });
     await tick();
     assert.match(out.dynamic, /\[Next time we talk\]/);
-    assert.match(out.dynamic, /\(next-4\) next-contact thing 4 · do/);
-    assert.doesNotMatch(out.dynamic, /next-contact thing 5/, 'capped at five');
-    assert.match(out.dynamic, /…and 2 more/);
+    assert.match(out.dynamic, /\(next-1\) next-contact thing 1 · do/);
+    assert.doesNotMatch(out.dynamic, /next-contact thing 2/, 'two at a time');
+    assert.match(out.dynamic, /…and 5 more/);
+    assert.deepEqual(out.nextContactShown.map(i => i.id), ['next-0', 'next-1'], 'handed to the said check');
+    assert.match(out.dynamic, /\[A habit I'm working on\] \(habit-a1\) I stop checking the oven twice — not caught yet/);
+    assert.equal(out.dynamic.split('[A habit').length, 2, 'one habit at most');
     const tc = callsOf('temporal_context').at(-1);
     assert.match(tc.args.contact_since, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/, 'a local-naive contact start, worked out in code');
     const marks = callsOf('intention_mark_surfaced');
     assert.equal(marks.length, 1);
     assert.deepEqual(marks[0].args.ids, ['next-0'], 'only the said one that was shown — next-6 waited behind the cap');
+    assert.equal(marks[0].args.contact_since, tc.args.contact_since, 'counted for this conversation');
   });
 
   it('someone else speaking (a listed web speaker, the bridge): nothing shown, nothing marked', async () => {

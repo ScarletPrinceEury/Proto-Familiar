@@ -12,8 +12,8 @@
  *   - when the current contact started (code works it out from my human's
  *     activity clock, never the model),
  *   - how many items a turn shows (the rest wait behind "+N more"),
- *   - which of the shown items are 'said' (Unruh closes those after this turn;
- *     a 'done' one stays until I mark it).
+ *   - which of the shown items are 'said'. Those close when my reply really says
+ *     them (said-check.js, 0.14.170); a 'done' one stays until I mark it.
  *
  * Off-switch: PROTO_FAMILIAR_NEXT_CONTACT_DISABLED=1. Then no contact is passed,
  * Unruh lists nothing and closes nothing, and the block never renders.
@@ -21,10 +21,15 @@
 
 import { getLastUserActivity, contactSinceFor } from '../sessions/last-activity.js';
 
-// How many next-contact items one turn shows, oldest first. A homecoming used
-// to get the whole queue at once (fifteen and more); five keeps the turn about
-// my human, and the rest come up on later turns as these close.
-export const NEXT_CONTACT_CAP = 5;
+// How many next-contact items one turn shows (ward decision, 0.14.170: one or
+// two at a time). Five at once closed five while I said one; two I can say.
+export const NEXT_CONTACT_CAP = 2;
+// How many of the queue a quiet moment's brief lists.
+export const QUEUE_LIST_CAP = 5;
+
+// An ask that names a day or a date goes before the ones that can wait.
+const DATED = /\b(\d{4}-\d{2}-\d{2}|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|\d{1,2}(st|nd|rd|th)?\.? (jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2})\b/i;
+export const namesADay = (i) => DATED.test(`${i?.what ?? ''} ${i?.why ?? ''}`);
 
 export function nextContactEnabled(env = process.env) {
   return env.PROTO_FAMILIAR_NEXT_CONTACT_DISABLED !== '1';
@@ -56,11 +61,13 @@ export async function readContactSinceMs({ nowMs = Date.now(), getActivity = get
 }
 
 /**
- * Split Unruh's list (already oldest first) into what this turn shows and how
- * many wait. Pure.
+ * Split Unruh's list (already in order: this conversation's first, then the
+ * ones that have come up least) into what this turn shows and how many wait.
+ * Ones that name a day go first. Pure.
  */
 export function capNextContact(items, cap = NEXT_CONTACT_CAP) {
-  const list = Array.isArray(items) ? items.filter(i => i && i.id && i.what) : [];
+  const all = Array.isArray(items) ? items.filter(i => i && i.id && i.what) : [];
+  const list = [...all.filter(namesADay), ...all.filter(i => !namesADay(i))];
   return { shown: list.slice(0, cap), more: Math.max(0, list.length - cap) };
 }
 
@@ -71,17 +78,16 @@ export function saidIdsOf(shown) {
 
 /**
  * The whole "next time we talk" queue, for a quiet moment to look over (D2
- * step 3): every open on_next_contact intention not yet spent (a 'said' one
- * already shown is spent), oldest first. Returns the first `cap` and the total.
+ * step 3): every open on_next_contact intention, oldest first. One that has come
+ * up and wasn't said is still waiting. Returns the first `cap` and the total.
  * Pure; takes the list intention_list returns.
  */
-export function nextContactQueueFrom(intentions, cap = NEXT_CONTACT_CAP) {
+export function nextContactQueueFrom(intentions, cap = QUEUE_LIST_CAP) {
   const open = (Array.isArray(intentions) ? intentions : [])
     .filter(i => i && i.id && i.what
       && (i.status ?? 'active') === 'active'
       && i.trigger?.kind === 'on_next_contact'
-      && !i.last_fired_date
-      && !(i.closes === 'said' && i.surfaced_at))
+      && !i.last_fired_date)
     .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
   return { items: open.slice(0, cap), total: open.length };
 }
@@ -105,7 +111,6 @@ export function pendingTellsFrom(intentions) {
       && (i.status ?? 'active') === 'active'
       && i.trigger?.kind === 'on_next_contact'
       && i.closes === 'said'
-      && !i.surfaced_at
       && !i.last_fired_date
       && BACKGROUND_SOURCES.includes(i.source))
     .sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));

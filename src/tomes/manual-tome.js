@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 54;
+export const MANUAL_TOME_VERSION = 55;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -188,7 +188,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
   );
   add(
     ['next time we talk', 'next contact', 'on_next_contact', 'set aside', 'when my human is back'],
-    `[Manual: Next time we talk] An intention I set for "the next time we talk" comes back on its own. When my human writes after at least half an hour of quiet, that's a new contact, and the ones I set before it show under [Next time we talk], oldest first, five at a time. One I set during a conversation waits for the next one; something I noted in a quiet moment (a "tell" from pondering, or one I set while noticing) comes up the next time my human writes, even mid-conversation. A "say" one (closes: said) is done once it's been in front of me, so I say it in that turn. A "do" one stays there until I've actually done it and marked it (intention_done), or let it go (intention_drop). They only show in my human's own room while they're the one writing: never in a group room, with a villager, or on the Claude Code bridge. In a quiet moment (noticing) I see the whole queue too, so I can check before adding a duplicate and tidy what's gone stale.`,
+    `[Manual: Next time we talk] An intention I set for "the next time we talk" comes back on its own. When my human writes after at least half an hour of quiet, one or two I set before then show up at a time, ones that name a day first, then the ones that have come up least. One noted in a quiet moment comes up the next time they write. A "say" one is done once I've really said it: the app checks my reply, and closes it itself. If I didn't say it, it comes up on a few turns and then waits for our next conversation. A "do" one stays until I mark it. If I answered one myself, or several circle the same thing, intention_done takes how ("answered", "folded") and went_into, the id of where it went. Habits I'm working on are kind "practice": they never come due, I mark each time I catch one with intention_mark_fired, and one can come up when we're talking about it, once a day at most. A "wish" is something I'd like and can't do from here.`,
     { comment: 'Next time we talk' },
   );
   add(

@@ -51,6 +51,7 @@ import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tool
 import { effectiveName } from '../util/effective-call.js';
 import { logTurn, toolNames, turnLogEnabled } from '../diagnostics/turn-log.js';
 import { catchPromisesAfterTurn } from '../schedule/promise-catch.js';
+import { settleSaidAfterTurn } from '../schedule/said-check.js';
 import { saveAsset, MEDIA_MAX_BYTES, IMAGE_MIME_EXT, VIDEO_MIME_EXT, VIDEO_MAX_BYTES, MAX_IMAGES_PER_MESSAGE } from '../vision/media.js';
 import { materializeAttachments, resolveVisionCapable, ensureDescribed, describeAsset } from '../vision/vision.js';
 import { watchLateLook } from '../vision/late-look.js';
@@ -3839,6 +3840,8 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       toolsUsed: ranToolNames,
       surface: 'discord', sessionId: session?.sessionId ?? null,
     }).catch(() => {});
+    // …and what I'd set aside to say is done once this reply said it.
+    settleSaidAfterTurn({ reply: rawReply, shown: enriched?.nextContactShown, surface: 'discord', sessionId: session?.sessionId ?? null });
   }
 }
 

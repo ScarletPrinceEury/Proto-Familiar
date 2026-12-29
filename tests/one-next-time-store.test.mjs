@@ -157,13 +157,13 @@ test('pendingTellsFrom: unsaid quiet-moment said ones only, oldest first', () =>
   const list = [
     { ...base, id: 'b', what: 'second', created_at: '2026-12-05T10:00:00' },
     { ...base, id: 'a', what: 'first', created_at: '2026-12-04T10:00:00' },
-    { ...base, id: 'shown', what: 'x', surfaced_at: '2026-12-05T11:00:00' },
+    { ...base, id: 'shown', what: 'came up, not said', created_at: '2026-12-05T11:00:00', surfaced_at: '2026-12-05T11:00:00' },
     { ...base, id: 'chat', what: 'x', source: 'chat' },
     { ...base, id: 'work', what: 'x', closes: 'done' },
     { ...base, id: 'timed', what: 'x', trigger: { kind: 'at' } },
     { ...base, id: 'done', what: 'x', status: 'done' },
     { ...base, id: 'fired', what: 'x', last_fired_date: '2026-12-05' },
   ];
-  assert.deepEqual(pendingTellsFrom(list).map(t => t.id), ['a', 'b']);
+  assert.deepEqual(pendingTellsFrom(list).map(t => t.id), ['a', 'b', 'shown'], 'shown is not said (0.14.170)');
   assert.deepEqual(BACKGROUND_SOURCES, ['pondering', 'reflection', 'noticing']);
 });
