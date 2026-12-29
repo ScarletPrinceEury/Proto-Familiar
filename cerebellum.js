@@ -115,6 +115,7 @@ import { settleTextToolCalls } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
 import { executeCall, runUseTool, requestedToolsText, planTurnTools, USE_TOOL_NAME } from './src/tools/tools-at-depth.js';
 import { unbackedClaims, claimCheckNote, saysAsIs, withKeptReply } from './src/util/claimed-actions.js';
+import { emptyEnding, withoutReasoning, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
@@ -6994,6 +6995,9 @@ export async function runToolCallLoop({
   // round ran: close in words instead of throwing (0.14.165). Opt-in: noticing
   // keeps throwing, because how its timeouts end decides its retries.
   closeOnCallTimeout = false,
+  // A turn nobody reads the words of (noticing, a sitting): it may end on an
+  // empty message, so that never costs it a round (turn-end.js).
+  background = false,
 }) {
   if (typeof callUpstream !== 'function') throw new Error('callUpstream is required');
   let currentMsgs    = baseMessages;
@@ -7093,9 +7097,12 @@ export async function runToolCallLoop({
     // A reply held for the claim check goes out with this round's words, first.
     const words = (keptReply ? withKeptReply(keptReply.text, message.content) : message.content) || null;
     keptReply = null;
-    toolRounds.push({ toolCalls, results, content: words, timestamp });
+    // One object for both: a caller that checks my words for the room in its hook
+    // (server.js) changes them for everyone who reads the round afterwards.
+    const done = { round, toolCalls, results, content: words, timestamp };
+    toolRounds.push(done);
     if (onToolRound) {
-      try { await onToolRound({ round, toolCalls, results, content: words, timestamp }); }
+      try { await onToolRound(done); }
       catch (err) { console.warn('[tools] recording a tool round failed (the turn goes on):', err?.message ?? err); }
     }
 
@@ -7154,6 +7161,32 @@ export async function runToolCallLoop({
     }
   }
 
+  // My last message is empty and words of mine already went out this turn
+  // (turn-end.js): my thinking is never the reply, and unless I'd only filed
+  // things, I get one round for words.
+  let emptyEnd = null;
+  const endsEmpty = () => (background || signal?.aborted || data?.choices?.[0]?.finish_reason === 'tool_calls'
+    ? null : emptyEnding({ content: data?.choices?.[0]?.message?.content, toolRounds }));
+  if ((emptyEnd = endsEmpty()) === 'ask' && !roundCapHit && !timeCapHit && !callTimedOut) {
+    try {
+      const said = await callUpstream([
+        ...currentMsgs, { role: 'system', content: SAY_WHAT_CAME_OF_IT_NOTE },
+        ...(timeAnchor ? [{ role: 'system', content: timeAnchor }] : []),
+      ], undefined, { forceText: true });
+      usage = addUsage(usage, said?.usage);
+      const textCalls = settleRoundText(said, { closing: true, round: 'closing' });
+      const c = said?.choices?.[0];
+      report({ round: 'closing', finishReason: c?.finish_reason, toolCalls: c?.message?.tool_calls, ran: false,
+        content: c?.message?.content, reasoning: reasoningOf(c?.message), closing: true, textCalls });
+      console.log('[tools] the last message came back empty after a lookup — asked once for words');
+      data = said;
+      emptyEnd = endsEmpty();
+    } catch (err) {
+      console.warn('[tools] asking for words after an empty message failed:', err?.message ?? err);
+    }
+  }
+  if (emptyEnd) data = withoutReasoning(data);
+
   // The reply the claim check asked about goes out as I wrote it, with anything I
   // added behind it. No answer to the check (no time left, the call failed): the
   // reply is still there, and the claim stands unbacked.
@@ -7164,5 +7197,5 @@ export async function runToolCallLoop({
       message: { role: 'assistant', content: withKeptReply(keptReply.text, c?.message?.content) } }] };
   }
 
-  return { data, toolRounds, roundCapHit, timeCapHit, callTimedOut, callCapHit, usage, claimRetried, unbackedClaim };
+  return { data, toolRounds, roundCapHit, timeCapHit, callTimedOut, callCapHit, usage, claimRetried, unbackedClaim, emptyEnd };
 }

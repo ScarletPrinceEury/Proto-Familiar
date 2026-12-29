@@ -52,6 +52,8 @@ import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCa
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
 import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tools-at-depth.js';
 import { effectiveName } from '../util/effective-call.js';
+import { turnWords } from '../util/turn-end.js';
+import { replaceFile, readFileSteady } from '../util/busy-file.js';
 import { logTurn, toolNames, turnLogEnabled } from '../diagnostics/turn-log.js';
 import { catchPromisesAfterTurn } from '../schedule/promise-catch.js';
 import { settleSaidAfterTurn } from '../schedule/said-check.js';
@@ -1155,7 +1157,7 @@ export function stripLeadingSilenceTags(text) {
 // ── Conversation map (location key → session id), persisted ──────
 
 async function readMap() {
-  try { return JSON.parse(await fsp.readFile(MAP_FILE, 'utf8')); }
+  try { return JSON.parse(await readFileSteady(MAP_FILE)); }
   catch { return {}; }
 }
 
@@ -1163,7 +1165,7 @@ async function writeMap(map) {
   await fsp.mkdir(path.dirname(MAP_FILE), { recursive: true });
   const tmp = `${MAP_FILE}.tmp`;
   await fsp.writeFile(tmp, JSON.stringify(map, null, 2), 'utf8');
-  await fsp.rename(tmp, MAP_FILE);
+  await replaceFile(tmp, MAP_FILE);
 }
 
 async function readSessionLog(sessionId) {
@@ -2359,6 +2361,12 @@ async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, sett
     ...priorMessages,
     { id: randomUUID(), role: 'assistant', content: reply, timestamp: now, ...(turnId ? { turnId } : {}) },
   ];
+  await noteDelivered(gw, { conn, audienceTag, session, locationKey, regLoc, at: now });
+  return reply;
+}
+
+// My words are out: save the conversation, count the turn, use its rate slot.
+async function noteDelivered(gw, { conn, audienceTag, session, locationKey, regLoc, at: now = new Date().toISOString() }) {
   session.provider    = conn.provider;
   session.model       = conn.model;
   session.audienceTag = audienceTag;
@@ -2378,7 +2386,6 @@ async function deliverReply(gw, { rawReply, audienceTag, apiMessages, conn, sett
 
   gw.status.turns += 1;
   gw.status.lastTurnAt = session.updatedAt;
-  return reply;
 }
 
 /**
@@ -3501,6 +3508,8 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   let overflowErr = null;   // the request was too big for the model (pass 3b rollover)
   let ranToolNames = [];   // every tool this turn ran (the promise catch reads them)
   let turnUnbackedClaim = null;   // a claim no tool backed, after the retry (claimed-actions.js)
+  let turnEmptyEnd = null;        // my last message was empty after words had gone out (turn-end.js)
+  let alreadySaid = '';           // …and those words were my whole answer
   if (discordTools.length) {
     // The result gate rides in toolCtx: a non-ward turn is wardPrivate:false and
     // carries the room's visible-audience set, so audience-scoped reads (recall)
@@ -3603,7 +3612,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     } : null;
     const turnDiagStart = Date.now();
     try {
-      const { data, toolRounds, usage, unbackedClaim } = await runToolCallLoop({
+      const { data, toolRounds, usage, unbackedClaim, emptyEnd } = await runToolCallLoop({
         // opts.forceText (round-cap closing round): call WITHOUT tools so the
         // model must answer in text instead of ending the turn silent.
         callUpstream: async (msgs, roundTools, opts) => {
@@ -3654,6 +3663,9 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       }
       turnRounds = Array.isArray(toolRounds) ? toolRounds : [];
       turnUnbackedClaim = unbackedClaim ?? null;
+      turnEmptyEnd = emptyEnd ?? null;
+      // My whole answer went out beside the calls, with nothing to add (turn-end.js).
+      if (turnEmptyEnd === 'done') alreadySaid = turnWords(turnRounds);
     } catch (err) {
       closingErr = err;
       if (isTimeoutError(err)) {
@@ -3712,7 +3724,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // did, then a plain no-tools call so it MUST answer in words. Only if that
     // is still empty do we fall through to the quiet path.
     // (Not once the turn deadline has fired — that round could only fail.)
-    if (!overflowErr && (!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient && turnRounds.length && !turnSignal?.aborted) {
+    if (!overflowErr && (!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient && turnRounds.length && !turnEmptyEnd && !turnSignal?.aborted) {
       try {
         const replay = wardClosingReplayMessages(apiMessages, turnRounds);
         rawReply = await plainReply(withAnchor(replay)).catch(err => { closingErr = err; return ''; });
@@ -3729,7 +3741,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // so fall through to deliver the note. For villager/ambient turns, no words
     // is a fine abstain — stay quiet. (Too big for the model: the rollover
     // below handles it.)
-    if (!overflowErr && (!rawReply || !rawReply.trim())) {
+    if (!overflowErr && !alreadySaid && (!rawReply || !rawReply.trim())) {
       if (decision.isWard && !decision.ambient) {
         rawReply = noReplyNote(closingErr);
       } else {
@@ -3784,7 +3796,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // cooldown already started when the dispatcher marked this attempt.
   // Both strategies can now return [pass] — code paces eligibility,
   // model still decides if this specific moment is worth speaking into.
-  if (decision.ambient && isAmbientAbstain(rawReply)) {
+  if (decision.ambient && !alreadySaid && isAmbientAbstain(rawReply)) {
     await rec.finish(null);   // choosing quiet finishes the turn
     // The message was already persisted before the model call — just note it.
     session.updatedAt = new Date().toISOString();
@@ -3820,11 +3832,13 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // My human's message is already in session.messages (persisted before the
   // model call), so deliverReply only appends the assistant reply — no
   // priorMessages, or it would double-record the turn.
-  await deliverReply(gw, {
+  if (alreadySaid) await noteDelivered(gw, { conn, audienceTag, session, locationKey: decision.locationKey, regLoc });
+  else await deliverReply(gw, {
     rawReply, audienceTag, apiMessages, conn, settings,
     channelId: msg.channel_id, session, locationKey: decision.locationKey, regLoc,
     signal: turnSignal, turnId,
   });
+  const saidThisTurn = alreadySaid || rawReply;
   await rec.finish(null);   // deliverReply stored the reply itself
   // The reply says something was done and no tool ran, even after the one
   // retry (claimed-actions.js): the log keeps a note under it, which the web
@@ -3835,14 +3849,14 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // (src/schedule/promise-catch.js) — the same catch the web chat runs.
   if (decision.kind === 'ward-dm' && audienceTag === 'ward-private') {
     catchPromisesAfterTurn({
-      reply: rawReply, heard: content,
+      reply: saidThisTurn, heard: content,
       toolsUsed: ranToolNames,
       surface: 'discord', sessionId: session?.sessionId ?? null,
     }).catch(() => {});
     // …and what I'd set aside to say is done once this reply said it.
-    settleSaidAfterTurn({ reply: rawReply, shown: enriched?.nextContactShown, surface: 'discord', sessionId: session?.sessionId ?? null });
+    settleSaidAfterTurn({ reply: saidThisTurn, shown: enriched?.nextContactShown, surface: 'discord', sessionId: session?.sessionId ?? null });
   }
-  settleHeldThoughts({ reply: rawReply, shown: heldThoughts, name: decision.villager?.name, sessionId: session?.sessionId ?? null, drop: dropVillagerTell });
+  settleHeldThoughts({ reply: saidThisTurn, shown: heldThoughts, name: decision.villager?.name, sessionId: session?.sessionId ?? null, drop: dropVillagerTell });
 }
 
 // ── Gateway connection ────────────────────────────────────────────

@@ -4708,6 +4708,21 @@ function reportNobodyAnswered(tries) {
   }).then(() => fetchOutbox()).catch(() => { /* the error on the page stands */ });
 }
 
+// My last message came back empty. When my answer already came along with my
+// tool calls, what's on the page is the whole reply: it's kept, and no empty
+// bubble goes under it (turn-end.js on the server). False when nothing was said.
+function settleWithNothingToAdd(pendingMsgs, emptyShell = null) {
+  if (!pendingMsgs.some(m => m.role === 'assistant' && String(m.content ?? '').trim())) return false;
+  setTyping(false);
+  emptyShell?.el?.remove();
+  commitTurnMessages(pendingMsgs);
+  saveHistory();
+  if (_rerenderAfterTurn) renderAllMessages(); else refreshTopicGutter();
+  notifyNewMessage();
+  clearRetryStatus();
+  return true;
+}
+
 async function doStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag = null) {
   const userInput = turn.userMessage.content;
   const sequence    = getConnectionSequence();
@@ -4778,6 +4793,8 @@ async function doStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag 
         throw new Error(`All connections returned empty responses (last: "${conn.name}").`);
       }
 
+      if (!trimmed && settleWithNothingToAdd(pendingMsgs, finalShell)) return;
+
       // ── Success — commit. ────────────────────────────────────
       let shell = finalShell;
       if (!shell) {
@@ -4805,6 +4822,18 @@ async function doStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag 
 
   clearRetryStatus();
   throw lastError || new Error('Request failed and no fallback connections succeeded.');
+}
+
+// What I wrote alongside a tool call, as a bubble of its own above the call. A
+// streamed turn shows it as it arrives; a turn that comes whole left it out.
+function appendRoundWords(content, timestamp) {
+  const text = stripDisplayTimestamps(content ?? '').trim();
+  if (!text) return null;
+  const { el, bubble, copyBtn, speakBtn } = appendAssistantShell(timestamp);
+  bubble.innerHTML = renderMarkdown(text);
+  wireCopyButton(copyBtn, () => text);
+  wireSpeakButton(speakBtn, () => text);
+  return el;
 }
 
 async function attemptNonStreamingOnce(conn, apiMessages, domArtifacts, userInput, prevUserMessageAt, moodTag = null, clientAttempt = null, turn = null) {
@@ -4871,6 +4900,8 @@ async function attemptNonStreamingOnce(conn, apiMessages, domArtifacts, userInpu
     for (const m of storedRounds) {
       if (m.role !== 'assistant') continue;
       const ids = new Set((m.tool_calls ?? []).map(tc => tc?.id));
+      const wEl = appendRoundWords(m.content, m.timestamp);
+      if (wEl) domArtifacts.push(wEl);
       const tEl = appendToolUseEl(m.tool_calls, storedRounds.filter(r => r.role === 'tool' && ids.has(r.tool_call_id)));
       if (tEl) domArtifacts.push(tEl);
     }
@@ -4892,6 +4923,8 @@ async function attemptNonStreamingOnce(conn, apiMessages, domArtifacts, userInpu
     pendingMsgs.push({ role: 'assistant', content: round.content || null, tool_calls: calls, timestamp: ts, id: generateId() });
     pendingMsgs.push(...toolResults);
     debugRecord('tool', `server round: ${calls.map(tc => tc?.function?.name).join(', ')}`);
+    const wEl = appendRoundWords(round.content, ts);
+    if (wEl) domArtifacts.push(wEl);
     const tEl = appendToolUseEl(calls, toolResults);
     if (tEl) domArtifacts.push(tEl);
   }
@@ -4965,6 +4998,8 @@ async function doNonStreamingRequest(apiMessages, turn, prevUserMessageAt, moodT
         clearRetryStatus();
         throw new Error(`All connections returned empty responses (last: "${conn.name}").`);
       }
+
+      if (!trimmed && settleWithNothingToAdd(pendingMsgs)) return;
 
       const { el: shellEl, bubble, copyBtn, speakBtn } = appendAssistantShell(timestamp);
       bubble.innerHTML = renderMarkdown(stripDisplayTimestamps(content));
