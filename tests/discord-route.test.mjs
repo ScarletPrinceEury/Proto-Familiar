@@ -16,6 +16,7 @@ const DM = '900000000000000003';
 const NOTE = JSON.stringify({ active_intent: 'I was chatting with my human on Discord.', open_threads: [], covered: ['files', 'the garden'] });
 const textOf = (p) => (p.messages ?? []).map((m) => (typeof m.content === 'string' ? m.content : '')).join('\n');
 const lastUser = (p) => [...(p.messages ?? [])].reverse().find((m) => m.role === 'user')?.content ?? '';
+const SHELF = "Oak, and two brackets.\n\nI've saved the same note twice before, so measure first.";
 const lastIsTool = (p) => (p.messages ?? []).filter((m) => m.role !== 'system').at(-1)?.role === 'tool';
 
 let stub;
@@ -30,6 +31,10 @@ before(async () => {
     if (/writing my note for next time|reading back our conversation/.test(all)) return { content: NOTE };
     if (/too big for me/.test(all)) return { content: 'Okay, this one got huge. Fresh page, and I am bringing my notes.' };
     if (lastIsTool(p)) return { content: 'Found them.' };
+    if (/^SHELF_/.test(said)) {
+      if (!/\[App note: my reply above/.test(all)) return { content: SHELF };
+      return { content: /^SHELF_PAST/.test(said) ? '[as is]' : 'That note had not gone in yet, though.' };
+    }
     if (/BIG_HISTORY/.test(all) && /compost/.test(said)) {
       return { status: 400, json: { error: { message: "This model's maximum context length is 131072 tokens. However, you requested 190000 tokens." } } };
     }
@@ -112,6 +117,19 @@ test('discord route: a turn too big for the model rolls over and is answered in 
   assert.ok(now && now !== old);
   assert.equal(srv.readLog(old).messages.at(-1).noteType, 'rollover');
   assert.ok(srv.readLog(now).messages.some((m) => m.role === 'user' && m.content === 'and the compost?'), 'the message was carried over');
+});
+
+test('discord route: a reply that sounds like a save goes out whole (0.14.175)', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const past = await say('SHELF_PAST what do you think about the shelf?', 1);
+  await new Promise((r) => setTimeout(r, 1500));   // nothing else may follow it
+  assert.deepEqual(discord.posts.slice(-1).map((p) => p.content), past.posts);
+  assert.deepEqual(past.posts, [SHELF]);
+  const open = await say('SHELF_OPEN and now?', 1);
+  assert.equal(open.posts.join('\n\n'), `${SHELF}\n\nThat note had not gone in yet, though.`);
+  const active = await srv.get('/api/session/active');
+  const said = await waitFor(() => { const m = srv.readLog(active.sessionId).messages.filter((x) => x.role === 'assistant' && /brackets/.test(x.content ?? '')); return m.length >= 2 ? m : null; });
+  assert.equal(said?.[0].content, SHELF, 'the conversation keeps it whole too');
 });
 
 test("discord route: a relay lands in the recipient's own conversation and in the relay log", async (t) => {
