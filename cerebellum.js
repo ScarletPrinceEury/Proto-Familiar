@@ -115,6 +115,7 @@ import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
 import { usableConnection } from './src/util/models-gone.js';
+import { anyConnectionFallback, chainCaller, fullConnectionChain } from './src/util/connection-chain.js';
 import { scheduleBatch, intentionBatch, memoryBatch } from './src/tools/batch-delete.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
 import { pushIcsViaCli, resolveWriteCommand } from './src/gcal/gcal-source.js';
@@ -931,6 +932,10 @@ export async function checkAndFirePendingContacts({
 // matches one Discord round-trip: generous for a thinking model, short enough
 // that a stuck call at severe doesn't hold the next look for long.
 export const TRIAGE_CALL_TIMEOUT_MS = 180_000;
+// All the connections of one look together (ward-signed 0.14.168). A used-up
+// plan or a refused call answers at once, so a chain of those costs seconds;
+// only hung providers spend this, and two of them is as long as a look may take.
+export const TRIAGE_TOTAL_TIMEOUT_MS = 360_000;
 
 /**
  * The triage provider call and its failure mapping, on their own so the bound is
@@ -947,20 +952,54 @@ export const TRIAGE_CALL_TIMEOUT_MS = 180_000;
  * distressed ward. A genuine transient failure (now including a timeout) still
  * degrades to the safe action:'wait', never a false reach-out and never a
  * fabricated decision.
+ *
+ * Ward-signed 0.14.168: `chain` is every connection worth trying, in order.
+ * Triage used to know one connection, so a used-up plan failed every look until
+ * it reset, even with other working connections saved. ANY failure moves to the
+ * next one here (also a refused key or a bad request, which stop the walk
+ * elsewhere): a look nobody took is the expensive outcome. With
+ * `readable`, an answer it can't read counts as a failure too. `calls` says what
+ * each connection did, for the event log.
  */
-export async function callTriageDeliberation({ conn, messages, timeoutMs = TRIAGE_CALL_TIMEOUT_MS, fetchFn }) {
+export async function callTriageDeliberation({
+  conn, chain = conn ? [conn] : [], messages, readable = null,
+  timeoutMs = TRIAGE_CALL_TIMEOUT_MS, totalTimeoutMs = TRIAGE_TOTAL_TIMEOUT_MS, fetchFn,
+}) {
+  const calls = [];
   try {
-    const text = await callProviderChat({
-      provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-      messages, temperature: 0.7, maxTokens: 4000, timeoutMs,
-      ...(fetchFn ? { fetchFn } : {}),
+    const signal = chain.length > 1 ? AbortSignal.timeout(totalTimeoutMs) : null;
+    const callVia = chainCaller({
+      chain, signal, worthy: () => true,
+      onCall: (c) => {
+        calls.push(c);
+        if (!c.ok) console.warn(`[triage] ${c.connection} (${c.provider}/${c.model}) didn't answer: ${c.error}`);
+        else if (calls.length > 1) console.log(`[triage] ${c.connection} answered after ${calls.length - 1} other connection(s) didn't`);
+      },
+      call: async (c) => {
+        const text = await callProviderChat({
+          provider: c.provider, apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl,
+          messages, temperature: 0.7, maxTokens: 4000, timeoutMs,
+          ...(signal ? { signal } : {}),
+          ...(fetchFn ? { fetchFn } : {}),
+        });
+        if (readable && !readable(text)) throw new Error('answered, but not with a decision I can read');
+        return text;
+      },
     });
-    return { ok: true, text };
+    const text = await callVia();
+    return { ok: true, text, ...(calls.length > 1 ? { calls } : {}) };
   } catch (err) {
     const error = err?.message ?? String(err);
-    console.warn('[triage] deliberation call failed (safe default: wait):', error);
-    return { ok: false, decision: { action: 'wait', failed: true, error } };
+    console.warn(`[triage] deliberation call failed on ${calls.length || 'no'} connection(s) (safe default: wait):`, error);
+    return { ok: false, decision: { action: 'wait', failed: true, error, ...(calls.length > 1 ? { calls } : {}) } };
   }
+}
+
+/** The JSON decision in a triage answer, or null when there's none to read. */
+function parseTriageDecision(text) {
+  const m = String(text ?? '').match(/\{[\s\S]+\}/);
+  if (!m) return null;
+  try { return JSON.parse(m[0]); } catch { return null; }
 }
 
 // Triage reads the recent conversation WHOLE (ward-signed 0.14.69): every line,
@@ -999,7 +1038,10 @@ export async function decideTriageViaLLM({ threat, silenceMs, signals }) {
   const s = readSettingsSync();
   // Ward-assignable per-feature connection (the ward's explicit, recorded choice
   // to allow this for triage; unset → primary, so the safe default is unchanged).
-  const conn = connectionForFeature(s, 'triage');
+  // It goes first; when it fails, every other connection worth trying follows
+  // (ward-signed 0.14.168): the main one, the ward's fallback order, then the
+  // rest of their saved ones unless they switched that off.
+  const chain = fullConnectionChain(s, connectionForFeature(s, 'triage'), { others: anyConnectionFallback(s) });
   // URL/readiness plumbing only — NOT a change to the triage decision, tiers, or
   // timing. connectionReady accepts a keyless local/custom endpoint the ward
   // chose, so a ward running only a local model still gets triage (before, the
@@ -1009,10 +1051,7 @@ export async function decideTriageViaLLM({ threat, silenceMs, signals }) {
   // unparseable) so the loop doesn't record it as a genuine "I looked and chose
   // to wait". The action stays 'wait' (the safe default — never a false reach-out),
   // and the re-check cool-down still fires, so this is observability, not passivity.
-  if (!connectionReady(conn)) return { action: 'wait', failed: true };
-
-  const url = resolveProviderUrl(conn);
-  if (!url) return { action: 'wait', failed: true };
+  if (!chain.length) return { action: 'wait', failed: true, error: 'no usable connection' };
 
   const nowMs = Date.now();
   // Use plainInterval so a half-minute silence reads as "less than a minute"
@@ -1231,23 +1270,22 @@ The "message" field (to the human) must be 1–2 sentences. First person. Authen
   });
 
   try {
-    const call = await callTriageDeliberation({ conn, messages: llmMessages });
+    const call = await callTriageDeliberation({ chain, messages: llmMessages, readable: parseTriageDecision });
     if (!call.ok) return call.decision;
-    const text = call.text;
-    const m = text.match(/\{[\s\S]+\}/);
-    if (!m) { console.warn('[triage] deliberation returned no parseable JSON (safe default: wait)'); return { action: 'wait', failed: true }; }
-    const parsed = JSON.parse(m[0]);
+    const parsed = parseTriageDecision(call.text);
+    // Which connections were tried rides on the decision into the event log.
+    const tried = call.calls ? { calls: call.calls } : {};
     // Carry nextCheckInMs through to the loop regardless of action.
     // The loop clamps + falls back to a tier default if missing.
     const nextCheckInMs = Number.isFinite(parsed?.nextCheckInMs) ? parsed.nextCheckInMs : null;
     if (parsed?.action !== 'reach_out' || typeof parsed.message !== 'string' || !parsed.message.trim()) {
-      return { action: 'wait', ...(nextCheckInMs != null ? { nextCheckInMs } : {}) };
+      return { action: 'wait', ...(nextCheckInMs != null ? { nextCheckInMs } : {}), ...tried };
     }
     // Strip any hallucinated [HH:MM]/⫸HH:MM⫷ tokens the LLM echoed at the single
     // point the triage message is minted, so every downstream consumer — the
     // outbox banner, the Discord push, and the trusted-contact relay — is clean,
     // and the stored body can't re-inject a fabricated time next turn.
-    const out = { action: 'reach_out', message: stripLlmTimestamps(parsed.message.trim()), ...(nextCheckInMs != null ? { nextCheckInMs } : {}) };
+    const out = { action: 'reach_out', message: stripLlmTimestamps(parsed.message.trim()), ...(nextCheckInMs != null ? { nextCheckInMs } : {}), ...tried };
     // Validate contactHuman strictly — must be an exact name from the configured
     // list. Delivery is DEFERRED: the user receives the outbox item first.
     // The trusted contact is only reached after CONTACT_ESCALATION_DELAY_MS

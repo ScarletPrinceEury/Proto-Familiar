@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-import { bootServer, startStubModel } from './helpers/boot-server.mjs';
+import { bootServer, waitForValue, startStubModel } from './helpers/boot-server.mjs';
 import { startFakeDiscord } from './helpers/fake-discord.mjs';
 
 const { isModelGoneError, markModelGone, isModelGone, usableConnection, __setModelsGoneFileForTest } = await import('../src/util/models-gone.js');
@@ -92,10 +92,10 @@ test('route: a room set to a retired model is answered on the main connection, r
   assert.ok(ok, `a reply arrived: ${srv.log().split('\n').filter((l) => /discord|models-gone/.test(l)).slice(-4).join(' | ')}`);
   assert.equal(discord.posts.at(-1).content, 'Answered on the main connection.');
   const rec = path.join(srv.root, 'tomes', '.models-gone.json');
-  assert.ok(existsSync(rec), 'recorded');
+  assert.ok(await waitForValue(() => existsSync(rec)), 'recorded');
   assert.ok(JSON.parse(readFileSync(rec, 'utf8'))['custom|old-model-1.0']);
-  const outbox = outboxItems();
-  assert.equal(outbox.filter((i) => i.originId === 'model-gone:custom|old-model-1.0').length, 1);
+  const mine = () => outboxItems().filter((i) => i.originId === 'model-gone:custom|old-model-1.0');
+  assert.equal((await waitForValue(() => (mine().length ? mine() : null)))?.length, 1);
 
   // A second message: the room's connection is passed over from the start.
   const goneCallsBefore = gone.requests?.length ?? null;

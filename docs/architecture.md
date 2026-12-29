@@ -969,8 +969,9 @@ Currently owns:
 - **`decideTriageViaLLM({threat, silenceMs, signals})`** — the triage
   deliberation: assembles the [Now]-anchored prompt (identity context,
   recent conversation with relative times, threat signals, trusted
-  contacts, candidate tasks), calls the primary connection, parses the
-  `wait` / `reach_out` / `contactHuman` decision.
+  contacts, candidate tasks), calls the model, parses the
+  `wait` / `reach_out` / `contactHuman` decision. The call walks every
+  connection worth trying (0.14.168, see "When a connection fails").
 - **Channel adapters (push delivery)** — `activePushAdapters()` returns
   the configured push channels: the built-in `discord-dm` (the human's
   own webhook) plus whatever registered factories produce
@@ -1617,7 +1618,8 @@ that ran takes its held note back out. An intention an earlier look already had
 in front of it gets no tries and no note. Failed looks at anything else keep the
 loop's usual pacing. **Fallback connections:** `runNoticingToolLoop` calls through
 `chainCaller` (`src/util/connection-chain.js`): noticing's connection, then my
-human's `fallbackConnectionIds` in order (`connectionChain`), moving on only on a
+human's `fallbackConnectionIds` in order (`connectionChain`; safety checks and live
+replies use the longer `fullConnectionChain`, below), moving on only on a
 usage limit, 5xx/429, timeout or network failure (`fallbackWorthy`), sticky for the
 rest of the turn, never once the deadline has passed. Setting
 `noticingFallbacksEnabled` (default ON). Every provider call lands in the tick's
@@ -4474,6 +4476,34 @@ Familiar ships no face. It provides the piping a face needs (docs/avatar-build-s
   build instruction for the Phylactery milestone (A→B→G→…).
 - [`docs/research/`](research/) — research notes that feed future
   design decisions (task-handling obstacles, etc.).
+
+## When a connection fails (0.14.168)
+
+Triage, Discord replies and calls each knew one connection. When that connection's plan was used
+up, they failed until it reset, even with other working connections saved; a fallback that only
+walked the ward's own order would not have helped, because that order can be empty.
+`fullConnectionChain(settings, first, {others})` (`src/util/connection-chain.js`) is the list
+for calls that must not end in silence: `first`, the main connection, `fallbackConnectionIds`,
+then, with `others`, every other saved connection, those on a different provider than `first`
+first. It skips unready ones, retired models (`isModelGone`) and entries that would send the
+same request. `chainCaller` walks it, sticky, with a `worthy(err)` rule per caller. Setting
+`fallbackAnyConnection` (default ON, Connections modal) governs the `others` step.
+
+| Path | Chain | Moves on when |
+|---|---|---|
+| Triage (`callTriageDeliberation`) | full, with others | any failure, or an answer with no readable decision; one look at most `TRIAGE_TOTAL_TIMEOUT_MS` (6 min) |
+| Discord, my human's own turn (`handleTurn`) | full, with others | `replyFallbackWorthy`: all but an overflow (rollover), an empty answer, or a 400 while tools were offered (plain reply on the same connection first) |
+| Discord, villager and ambient turns | full, without others | the same |
+| Discord revisits | one connection | n/a: unprompted |
+| Voice calls, web and Discord (`voice-chat-turn.js`) | full; others only for my human's own words | no answer after that connection's own retry; the 90 s turn limit covers all of them, so a hung provider uses it up |
+| Web chat (`getConnectionSequence`, public/app.js) | the same order, walked in the page | error or empty reply, before any tool ran |
+| Noticing, vision describe | `connectionChain` / `describeChain` | as signed for each |
+| Claude Code bridge | one connection | n/a: the session is told and can resend |
+
+A Discord turn stays with the connection that answered, so tool rounds are never re-run. A
+connection that can't see gets the picture stand-ins (`messagesFor`). When several were tried
+and none answered, my human reads what each one said (`allConnectionsFailedNote`), in their own
+private chat only. `turn-tools.jsonl` and `triage-events.jsonl` list the tries.
 
 ## Offline ASR model choice (0.11.84)
 
