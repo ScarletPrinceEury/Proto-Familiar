@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createVoiceChatTurn, voiceHttpRetryPlan } from '../src/voice/voice-chat-turn.js';
 
-const conn = { provider: 'p', apiKey: 'k', model: 'm' };
+const conn = { provider: 'nanogpt', apiKey: 'k', model: 'm' };
 const deps = (fetchFn, over = {}) => ({
   port: 1234,
   readSettings: () => ({}),

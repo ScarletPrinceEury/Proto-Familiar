@@ -12,7 +12,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { extractTurnReply } from '../../llm-call.js';
-import { connectionReady } from '../../providers.js';
+import { anyConnectionFallback, connectionLabel, fullConnectionChain } from '../util/connection-chain.js';
 import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { toApiHistory } from '../sessions/turn-record.js';
 import { turnMessages } from '../sessions/session-log.js';
@@ -133,8 +133,13 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
     const text = String(transcript ?? '').trim();
     if (!text) return null;
     const s = readSettings();
-    const conn = connectionForFeature(s, 'chat') || connectionForFeature(s, 'pondering');
-    if (!connectionReady(conn)) {
+    // My usual connection first, then the others worth trying (0.14.168). Only my
+    // human's own words reach past their fallback order into every saved one.
+    const chain = fullConnectionChain(
+      s, connectionForFeature(s, 'chat') || connectionForFeature(s, 'pondering'),
+      { others: !speaker && anyConnectionFallback(s) },
+    );
+    if (!chain.length) {
       log('no usable connection for a voice turn — staying silent');
       return null;
     }
@@ -167,7 +172,7 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
     // caller can decide whether a retry is worth it.
     let sends = 0;
     const handBack = (r) => { try { onRecord?.(r); } catch (err) { log(`keeping the turn record failed: ${err?.message ?? err}`); } };
-    const attempt = async (maxTokens) => {
+    const attempt = async (conn, maxTokens) => {
       const isRetry = sends++ > 0;
       const res = await fetchFn(`http://127.0.0.1:${port}/api/chat`, {
         method: 'POST',
@@ -214,8 +219,9 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
       return { reply, finishReason: data?.choices?.[0]?.finish_reason ?? null, httpOk: true };
     };
 
-    try {
-      let out = await attempt(VOICE_BASE_MAX_TOKENS);
+    // One connection's go: its first send plus the one bounded retry it earns.
+    const tryConnection = async (conn) => {
+      let out = await attempt(conn, VOICE_BASE_MAX_TOKENS);
       // An OK-but-empty reply → ONE bounded retry, the spoken counterpart to the
       // web client's empty-retry (capped at a single extra round-trip so a live
       // call stays responsive; the shared timer still bounds both attempts). If
@@ -225,7 +231,7 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
       if (out.httpOk && !out.reply) {
         const retryCap = out.finishReason === 'length' ? VOICE_RETRY_MAX_TOKENS : VOICE_BASE_MAX_TOKENS;
         log(`voice turn empty after ${Date.now() - started}ms (finish_reason=${out.finishReason}) — retrying once${retryCap !== VOICE_BASE_MAX_TOKENS ? ` with a larger cap (${retryCap})` : ''}`);
-        out = await attempt(retryCap);
+        out = await attempt(conn, retryCap);
       } else if (!out.httpOk) {
         // An HTTP failure retries only when it's transient (voiceHttpRetryPlan):
         // a 5xx/408, or a 429 whose Retry-After names a wait we can afford. A
@@ -234,8 +240,21 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
         if (plan.retry) {
           log(`voice turn HTTP ${out.status} — retrying once in ${plan.delayMs}ms`);
           if (plan.delayMs > 0) await sleep(plan.delayMs);
-          out = await attempt(VOICE_BASE_MAX_TOKENS);
+          out = await attempt(conn, VOICE_BASE_MAX_TOKENS);
         }
+      }
+      return out;
+    };
+
+    try {
+      let out = { reply: '' };
+      for (const [i, conn] of chain.entries()) {
+        out = await tryConnection(conn);
+        // Answered, or its tools already ran on an earlier send (409): done. The
+        // one timer bounds every connection together, so a call never hangs on.
+        if (out.reply || out.status === 409) break;
+        const next = chain[i + 1];
+        if (next) log(`${connectionLabel(conn).connection} gave no answer${out.status ? ` (HTTP ${out.status})` : ''} — trying ${connectionLabel(next).connection}`);
       }
       if (!out.reply) { log(`voice turn still no content after ${Date.now() - started}ms — staying silent so the call can reset`); return null; }
       return out.reply;

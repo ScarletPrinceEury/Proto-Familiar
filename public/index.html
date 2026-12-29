@@ -728,7 +728,7 @@
         </div>
 
         <h3 class="section-label" style="margin-top:16px">Saved connections &amp; fallbacks</h3>
-        <p class="field-hint">Save the fields above as a named connection. The first one is your <strong>primary</strong>; the rest are tried in order as <strong>fallbacks</strong> when a request fails or returns empty content.</p>
+        <p class="field-hint">Save the fields above as a named connection. One is your <strong>primary</strong>. The ones you tick are <strong>fallbacks</strong>, tried in your order when a request fails or returns empty content.</p>
         <ul id="connections-list" class="connections-list" aria-label="Saved connections"></ul>
         <div class="field connection-save-row">
           <input type="text" id="connection-name-input" aria-label="Connection name" placeholder="Name this connection (e.g. Primary, Work, Backup)" maxlength="64" spellcheck="false">
@@ -739,6 +739,11 @@
           <input type="number" id="max-empty-retries" min="0" max="10" step="1" value="2">
           <p class="field-hint">If the model returns no content, retry the same connection this many times before moving to the next fallback.</p>
         </div>
+        <div class="field-row" style="margin-top:8px">
+          <label for="any-connection-toggle">When my fallbacks run out, try my other saved connections too</label>
+          <input type="checkbox" id="any-connection-toggle" checked>
+        </div>
+        <p class="field-hint">Covers replies to me here, on Discord and in calls, and my Familiar's safety checks. Without it, those stop when the ticked ones are used up. Other people's messages never go past the ticked ones.</p>
 
         <h3 class="section-label" style="margin-top:16px">Which connection each feature uses</h3>
         <p class="field-hint">Every background job that calls a model can run on its own connection — handy for pointing cheap/idle work at a cheaper model while chat stays on your best one. "Primary" means it follows your primary connection above.</p>

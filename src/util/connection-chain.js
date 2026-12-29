@@ -22,7 +22,8 @@
  * refuses it answers 400, which ends the call like any bad request.
  */
 
-import { connectionReady } from '../../providers.js';
+import { connectionReady, resolveProviderUrl } from '../../providers.js';
+import { isModelGone } from './models-gone.js';
 import { isTimeoutError, isUsageLimitError, providerErrorStatus } from '../../llm-call.js';
 
 /**
@@ -39,6 +40,48 @@ export function connectionChain(settings, first) {
     if (seen.has(id)) continue;
     const c = conns.find(x => x?.id === id);
     if (c && connectionReady(c)) { chain.push(c); seen.add(id); }
+  }
+  return chain;
+}
+
+/**
+ * Whether my human's OTHER saved connections may be tried once their own
+ * fallback order runs out (setting `fallbackAnyConnection`, default on).
+ */
+export function anyConnectionFallback(settings) {
+  return settings?.fallbackAnyConnection !== false;
+}
+
+/**
+ * Everything worth trying for a call that must not end in silence (a safety
+ * check, a reply to my human): `first`, the main connection, my human's own
+ * fallback order, then, with `others`, every other saved connection.
+ *
+ * Why the last step (ward decision, 0.14.168): the fallback order can be empty,
+ * and then a used-up plan silences everything that knew only that connection,
+ * with working ones saved right there. The others on a DIFFERENT provider than `first` come first, since a used-up plan
+ * or an outage usually takes the whole provider.
+ *
+ * Unlike connectionChain, an unready `first` is skipped, not fatal. A model
+ * the provider retired is passed over, and two entries that would send the
+ * same request (provider, model, address, key) count once.
+ */
+export function fullConnectionChain(settings, first, { others = true } = {}) {
+  const conns = Array.isArray(settings?.connections) ? settings.connections.filter(Boolean) : [];
+  const byId = (id) => conns.find(c => c.id === id);
+  const ids = Array.isArray(settings?.fallbackConnectionIds) ? settings.fallbackConnectionIds : [];
+  const rest = others ? [
+    ...conns.filter(c => c.provider !== first?.provider),
+    ...conns.filter(c => c.provider === first?.provider),
+  ] : [];
+  const seen = new Set();
+  const chain = [];
+  for (const c of [first, byId(settings?.primaryConnectionId), ...ids.map(byId), ...rest]) {
+    if (!c || !connectionReady(c) || !resolveProviderUrl(c) || isModelGone(c)) continue;
+    const key = JSON.stringify([c.provider, String(c.model).trim(), c.baseUrl ?? '', c.apiKey ?? '']);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    chain.push(c);
   }
   return chain;
 }
@@ -64,8 +107,11 @@ export function connectionLabel(conn) {
  * it throws the last error, marked `usageLimited` when EVERY connection in the
  * chain has said its allowance is used up during this caller's life (so trying
  * again soon can't work; one that only timed out still might).
+ *
+ * `worthy(err)` decides whether a failure moves on (default fallbackWorthy, the
+ * rule the ward signed for noticing).
  */
-export function chainCaller({ chain, call, signal = null, onCall = null, now = Date.now }) {
+export function chainCaller({ chain, call, signal = null, onCall = null, worthy = fallbackWorthy, now = Date.now }) {
   if (!Array.isArray(chain) || !chain.length) throw new Error('no connection to call');
   let start = 0;
   const limited = chain.map(() => false);
@@ -86,7 +132,7 @@ export function chainCaller({ chain, call, signal = null, onCall = null, now = D
         report({ ...connectionLabel(conn), ms: now() - t0, ok: false, error: String(err?.message ?? err).slice(0, 200), ...(usageLimit ? { usageLimit } : {}) });
         lastErr = err;
         limited[i] = usageLimit;
-        if (signal?.aborted || !fallbackWorthy(err)) break;
+        if (signal?.aborted || !worthy(err)) break;
       }
     }
     if (lastErr && typeof lastErr === 'object') {

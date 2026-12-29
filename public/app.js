@@ -251,6 +251,7 @@ const state = {
   providerApiKeys:         {},   // { [provider]: apiKey } remembered per provider
   primaryConnectionId:     null, // id of the active/primary connection
   fallbackConnectionIds:   [],   // ordered ids tried when primary fails/returns empty
+  fallbackAnyConnection:   true, // …then every other saved one (replies to me, calls, safety checks; 0.14.168)
   maxEmptyRetries:         2,    // retries per connection when response is empty
   phylacteryConnectionId:  null, // id of the connection whose API key Phylactery uses
   phylacteryLlmMaxTokens:  null, // memory consolidation output cap; null → engine default (8000)
@@ -639,7 +640,7 @@ const SERVER_SYNCED_KEYS = [
   'webSearchGoogleCseId', 'webSearchMaxResults', 'webSearchMaxChars',
   'tomeScanDepth', 'tomeRecursive', 'tomeMaxRecursionSteps',
   'tomeCaseSensitive', 'tomeMatchWholeWords',
-  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'maxEmptyRetries',
+  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'maxEmptyRetries',
   'providerApiKeys',
   'browseEnabled', 'browseIdleMin', 'browseMaxTabs', 'webReadBackend', 'pageWatchEnabled',
   'browseSiteMode', 'browseSiteList', 'browseConfirmDomains', 'browseConfirmMode',
@@ -1312,6 +1313,7 @@ function loadPersisted() {
   if (typeof state.waitStreakEnabled !== 'boolean') state.waitStreakEnabled = true;
   if (typeof state.noticingEnabled !== 'boolean') state.noticingEnabled = true;
   if (typeof state.noticingFallbacksEnabled !== 'boolean') state.noticingFallbacksEnabled = true;
+  if (typeof state.fallbackAnyConnection !== 'boolean') state.fallbackAnyConnection = true;
   if (typeof state.avatarEnabled !== 'boolean') state.avatarEnabled = true;
   if (!Number.isFinite(state.avatarMoodHoldHours) || state.avatarMoodHoldHours < 0.5 || state.avatarMoodHoldHours > 48) state.avatarMoodHoldHours = 4;
   if (typeof state.followupsEnabled !== 'boolean') state.followupsEnabled = true;
@@ -1635,6 +1637,13 @@ function getConnectionSequence() {
     if (c && c.provider && connUsable(c)) {
       seq.push(c);
     }
+  }
+  // Then every other saved connection, other providers first: a used-up plan or
+  // an outage usually takes the whole provider. The server's twin for Discord,
+  // calls and safety checks is fullConnectionChain (connection-chain.js).
+  if (state.fallbackAnyConnection !== false && primary) {
+    const rest = state.connections.filter(c => c && !seq.includes(c) && c.provider && connUsable(c));
+    seq.push(...rest.filter(c => c.provider !== primary.provider), ...rest.filter(c => c.provider === primary.provider));
   }
   return seq;
 }
@@ -5165,6 +5174,7 @@ function readSettingsFromUI() {
   }
   if ($('vision-threat-toggle')) state.visionThreatScoring = $('vision-threat-toggle').checked;
   if ($('vision-fallbacks-toggle')) state.visionDescribeFallbacks = $('vision-fallbacks-toggle').checked;
+  if ($('any-connection-toggle')) state.fallbackAnyConnection = $('any-connection-toggle').checked;
   if ($('crisis-classifier-toggle')) state.crisisClassifierEnabled = $('crisis-classifier-toggle').checked;
   if ($('voice-call-threat-toggle')) state.voiceThreatScoring = $('voice-call-threat-toggle').checked;
   if ($('voice-call-lang') && $('voice-call-lang').value) state.voiceAsrLanguage = $('voice-call-lang').value;
@@ -5410,6 +5420,7 @@ function writeSettingsToUI() {
   if ($('read-aloud-default-toggle')) setIfNotFocused($('read-aloud-default-toggle'), 'checked', state.readAloudByDefault === true);
   if ($('vision-threat-toggle')) setIfNotFocused($('vision-threat-toggle'), 'checked', state.visionThreatScoring !== false);
   if ($('vision-fallbacks-toggle')) setIfNotFocused($('vision-fallbacks-toggle'), 'checked', state.visionDescribeFallbacks !== false);
+  if ($('any-connection-toggle')) setIfNotFocused($('any-connection-toggle'), 'checked', state.fallbackAnyConnection !== false);
   if ($('crisis-classifier-toggle')) setIfNotFocused($('crisis-classifier-toggle'), 'checked', state.crisisClassifierEnabled !== false);
   if ($('voice-call-threat-toggle')) setIfNotFocused($('voice-call-threat-toggle'), 'checked', state.voiceThreatScoring !== false);
   if ($('voice-call-lang')) setIfNotFocused($('voice-call-lang'), 'value', state.voiceAsrLanguage ?? 'en');
@@ -7058,7 +7069,7 @@ function init() {
     'gcal-toggle', 'gcal-ical-url', 'gcal-interval',
     'gcal-source', 'gcal-cli-command', 'gcal-cli-format', 'gcal-lookahead',
     'event-alerts-toggle', 'event-alerts-lead', 'elapsed-stamp-hours',
-    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'crisis-classifier-toggle',
+    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'crisis-classifier-toggle',
     'voice-call-threat-toggle', 'voice-call-lang', 'voice-call-mode', 'voice-offline-asr-model', 'voice-offline-asr-precision',
     'voice-call-offline-toggle', 'voice-call-tools-toggle', 'voice-call-sfx-toggle', 'voice-call-sfx-path', 'voice-call-settle', 'voice-proactive-join-toggle', 'voice-greetings-toggle', 'audio-tagging-toggle',
     'gcal-write-toggle', 'gcal-write-command',

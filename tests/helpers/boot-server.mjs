@@ -95,6 +95,17 @@ export async function startStubModel(respond) {
   };
 }
 
+/** Poll for something the server writes just after it replies (a log, the outbox). */
+export async function waitForValue(read, timeoutMs = 10_000) {
+  const end = Date.now() + timeoutMs;
+  for (;;) {
+    let v = null;
+    try { v = await read(); } catch { /* not written yet, or caught half-written */ }
+    if (v || Date.now() > end) return v;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 /** A tool call in the shape the stub hands back. */
 export const toolCall = (name, args, id = `c-${Math.random().toString(36).slice(2, 8)}`) =>
   ({ id, type: 'function', function: { name, arguments: JSON.stringify(args) } });

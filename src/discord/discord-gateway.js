@@ -38,6 +38,7 @@ import { sessionSlugId } from '../../slug-ids.js';
 import { enrich, withLock, getScheduleWindow, listRecurring, getMemoriesBySubject, listVillagerTells, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
 import { buildAvailabilityBlock, availabilityNodes } from '../schedule/schedule-availability.js';
 import { isModelGoneError, noteModelGone, usableConnection } from '../util/models-gone.js';
+import { anyConnectionFallback, chainCaller, connectionLabel, fallbackWorthy, fullConnectionChain } from '../util/connection-chain.js';
 import { getRegistry, DEFAULT_LOCATION_MODE, DEFAULT_ACTIVE_STRATEGY, DEFAULT_ACTIVE_COOLDOWN_SEC, locationCallMode, DEFAULT_CALL_MODE, upsertLocation } from '../village/village.js';
 import { roomGate, audienceTagFor } from '../village/audience.js';
 import { othersPresentLine } from '../village/outgoing-tripwire.js';
@@ -1326,6 +1327,25 @@ export function discordReplyMaxTokens(settings) {
 const LLM_EMPTY_NOTE = "(The LLM didn't return anything this time. Nudge me and I'll try again.)";
 const LLM_USAGE_NOTE = "(The provider says your usage ran out, so nothing came back — worth checking your account or switching connection.)";
 const LLM_TIMEOUT_NOTE = "(The LLM took too long to answer, so I stopped waiting. Nudge me and I'll try again.)";
+// Every connection worth trying was tried (0.14.168) — names what each one said.
+export function allConnectionsFailedNote(tries) {
+  const said = (t) => t.usageLimit ? 'usage limit reached' : /took|timed? ?out|no answer within|aborted/i.test(t.error ?? '') ? 'no answer in time' : (/returned (\d{3})/.exec(t.error ?? '')?.[1] ? `error ${/returned (\d{3})/.exec(t.error)[1]}` : 'not reachable');
+  return `(None of the connections I can use answered: ${tries.map(t => `${t.connection}: ${said(t)}`).join('; ')}. Nothing came back this time.)`;
+}
+
+/**
+ * Could another connection get this reply through (0.14.168)? Everything a
+ * connection can fail with except two: a request too big for the model (the
+ * rollover handles that), and an answer that came back empty (that one
+ * answered). A 400 while tools were offered is often a model that can't take
+ * them, and the plain no-tools reply on the SAME connection fixes that, so with
+ * `tools` it doesn't move on.
+ */
+export function replyFallbackWorthy(err, { tools = false } = {}) {
+  if (fallbackWorthy(err) || isModelGoneError(err)) return true;
+  if (err?.emptyReply || isContextOverflow(err?.status, err?.message)) return false;
+  return !(tools && err?.status === 400);
+}
 
 // ── Turn deadlines ────────────────────────────────────────────────
 // A Discord turn has nobody to hang up on it: the web chat aborts when the tab
@@ -1469,7 +1489,7 @@ async function callChat({ conn, messages, settings, signal }) {
   // "thinking dump", not an answer. An empty result here throws, and the caller
   // decides (honest note / stay quiet); the user's message is already persisted.
   const content = extractTurnReply(data.choices?.[0]);
-  if (!content.trim()) throw new Error(`provider returned empty content (finish_reason=${data.choices?.[0]?.finish_reason ?? 'unknown'})`);
+  if (!content.trim()) throw Object.assign(new Error(`provider returned empty content (finish_reason=${data.choices?.[0]?.finish_reason ?? 'unknown'})`), { emptyReply: true });
   return content;
 }
 
@@ -3391,8 +3411,65 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // `ensureDescribed` missed when vision shipped.
   await hearVoiceNotes(apiMessages, { rootDir: __dirname, label: 'discord' });
 
+  const beforeVision = apiMessages;
   const vision = await discordTurnVision(apiMessages, { conn, settings, audienceTag, audienceVisible, visionCapable: visionCapableTurn });
   apiMessages = vision.messages;
+
+  // ── Who answers when my connection can't (0.14.168, ward decision) ────────
+  // The room's connection, the main one, my human's fallback order, and, for my
+  // human's own message, every other one they saved. A turn stays with whichever
+  // answered (chainCaller is sticky), so tool rounds that ran are never re-run,
+  // and `conn` follows it: the outgoing gate and the log use the one that's up.
+  const turnConn = conn;
+  const connTries = [];
+  const connChain = fullConnectionChain(settings, conn, {
+    others: decision.isWard && !decision.ambient && anyConnectionFallback(settings),
+  });
+  // Live pictures were prepared for the first connection. One that can't see
+  // gets the stand-ins instead, message for message; tool rounds pass through.
+  const swaps = new Map();
+  const messagesFor = async (c, msgs) => {
+    if (c === turnConn || !vision.visionCapable) return msgs;
+    if (!swaps.has(c)) {
+      const v = await discordTurnVision(beforeVision, { conn: c, settings, audienceTag, audienceVisible });
+      swaps.set(c, v.messages.length === apiMessages.length ? new Map(apiMessages.map((m, i) => [m, v.messages[i]])) : null);
+    }
+    const swap = swaps.get(c);
+    return swap ? msgs.map(m => swap.get(m) ?? m) : msgs;
+  };
+  const walker = (tools) => chainCaller({
+    chain: connChain, signal: turnSignal, worthy: (err) => replyFallbackWorthy(err, { tools }),
+    onCall: (t) => {
+      connTries.push(t);
+      if (!t.ok) console.warn(`[discord] ${t.connection} (${t.provider}/${t.model}) didn't answer in ${decision.locationKey}: ${t.error}`);
+    },
+    call: async (c, run) => {
+      try {
+        const out = await run(c);
+        if (c !== conn) {
+          console.log(`[discord] ${connectionLabel(c).connection} is answering in ${decision.locationKey} instead of ${connectionLabel(conn).connection}`);
+          conn = c;
+        }
+        return out;
+      } catch (err) {
+        // A retired model: recorded, and my human told once (0.14.164).
+        if (isModelGoneError(err)) {
+          noteModelGone({ provider: c.provider, model: c.model, error: err?.message, where: `the Discord room "${regLoc?.label ?? decision.locationKey}"` }).catch(() => {});
+        }
+        throw err;
+      }
+    },
+  });
+  const viaTools = walker(true);
+  const viaPlain = walker(false);
+  const plainReply = (msgs) => viaPlain(async (c) => callChat({ conn: c, messages: await messagesFor(c, msgs), settings, signal: turnSignal }));
+  // What my human reads when nothing came back: one connection's own reason, or
+  // what each of them said when several were tried and all failed. Connection
+  // names are my human's own business, so a shared room gets the plain note.
+  const noReplyNote = (err) => {
+    const failed = [...new Map(connTries.filter(t => !t.ok).map(t => [`${t.connection}|${t.model}`, t])).values()];
+    return err && audienceTag === 'ward-private' && failed.length > 1 && !connTries.some(t => t.ok) ? allConnectionsFailedNote(failed) : providerFailureNote(err);
+  };
   // Pictures still being looked at when the wait ran out: in a room I can come
   // back to (a registered location), the room gets one more turn once they land.
   if (vision.pending.length && decision.kind === 'guild' && regLoc) {
@@ -3526,22 +3603,11 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         // opts.forceText (round-cap closing round): call WITHOUT tools so the
         // model must answer in text instead of ending the turn silent.
         callUpstream: async (msgs, roundTools, opts) => {
-          const go = () => callChatRaw({
-            conn, messages: msgs, settings,
+          return viaTools(async (c) => callChatRaw({
+            conn: c, messages: await messagesFor(c, msgs), settings,
             tools: opts?.forceText ? undefined : (roundTools ?? discordTools),
             signal: turnSignal, timeoutMs: DISCORD_CALL_TIMEOUT_MS,
-          });
-          try { return await go(); }
-          catch (err) {
-            // The room's own model is gone: record it, tell my human once,
-            // and answer this turn on the main connection (0.14.164).
-            if (isModelGoneError(err) && conn !== primaryConn && connectionReady(primaryConn)) {
-              noteModelGone({ provider: conn.provider, model: conn.model, error: err?.message, where: `the Discord room "${regLoc?.label ?? decision.locationKey}"` }).catch(() => {});
-              conn = primaryConn;
-              return go();
-            }
-            throw err;
-          }
+          }));
         },
         baseMessages: apiMessages,
         timeAnchor:   discordTimeAnchor,   // re-appended last every round (web parity)
@@ -3596,11 +3662,16 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         // Too big for the model: a plain call would be too big too (pass 3b).
         overflowErr = err;
         rawReply = '';
+      } else if (connChain.length > 1 && replyFallbackWorthy(err, { tools: true })) {
+        // Every connection was just asked and none answered: asking them all
+        // again right away would only make the person wait twice.
+        console.warn(`[discord] no connection answered in ${decision.locationKey}:`, err?.message ?? err);
+        rawReply = '';
       } else {
         // A whole-loop failure (e.g. provider error) must never cost the person a
         // reply — fall back to a plain no-tools call.
         console.warn('[discord] tool loop failed, falling back to plain reply:', err?.message ?? err);
-        rawReply = await callChat({ conn, messages: withAnchor(apiMessages), settings, signal: turnSignal }).catch(e => { closingErr = e; return ''; });
+        rawReply = await plainReply(withAnchor(apiMessages)).catch(e => { closingErr = e; return ''; });
       }
     }
     ranToolNames = turnRounds.flatMap(r => (r.toolCalls ?? []).map(effectiveName));
@@ -3609,6 +3680,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         ...turnDiag,
         requested: [...(toolCtx._requestedModules ?? [])],
         outcome: closingErr ? 'error' : 'done',
+        ...(connTries.some(t => !t.ok) ? { model: conn?.model ?? null, connectionTries: connTries } : {}),
         ...(closingErr ? { error: String(closingErr?.message ?? closingErr).slice(0, 200) } : {}),
         ms: Date.now() - turnDiagStart,
       });
@@ -3639,7 +3711,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     if (!overflowErr && (!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient && turnRounds.length && !turnSignal?.aborted) {
       try {
         const replay = wardClosingReplayMessages(apiMessages, turnRounds);
-        rawReply = await callChat({ conn, messages: withAnchor(replay), settings, signal: turnSignal }).catch(err => { closingErr = err; return ''; });
+        rawReply = await plainReply(withAnchor(replay)).catch(err => { closingErr = err; return ''; });
         if (rawReply && rawReply.trim()) console.log(`[discord] ward tool turn had no closing text — forced a closing text round in ${decision.locationKey}`);
       } catch (err) {
         closingErr = err;
@@ -3655,7 +3727,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // below handles it.)
     if (!overflowErr && (!rawReply || !rawReply.trim())) {
       if (decision.isWard && !decision.ambient) {
-        rawReply = providerFailureNote(closingErr);
+        rawReply = noReplyNote(closingErr);
       } else {
         await rec.finish(null);   // a quiet ending is still an ending, not a cut-off
         session.updatedAt = new Date().toISOString();
@@ -3670,14 +3742,14 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     // shared empty-handling below decide (honest note for my human, quiet flow
     // otherwise). The user's message is already persisted.
     let plainErr = null;
-    rawReply = await callChat({ conn, messages: withAnchor(apiMessages), settings, signal: turnSignal }).catch(err => {
+    rawReply = await plainReply(withAnchor(apiMessages)).catch(err => {
       plainErr = err;
       console.warn('[discord] plain reply failed/empty:', err?.message ?? err);
       return '';
     });
     if (isContextOverflow(plainErr?.status, plainErr?.message)) overflowErr = plainErr;
     else if ((!rawReply || !rawReply.trim()) && decision.isWard && !decision.ambient) {
-      rawReply = providerFailureNote(plainErr);
+      rawReply = noReplyNote(plainErr);
     }
   }
 
