@@ -96,7 +96,7 @@ import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/w
 import { tellContentTag } from './src/warmth/villager-context.js';
 import { recordReachOut } from './src/warmth/reach-out-log.js';
 import { findVillager, waysToReach } from './src/village/reach-policy.js';
-import { reachPerson, reachContext, deliveryOf, channelIdOf } from './src/village/reach-person.js';
+import { reachPerson, reachRoom, reachContext, deliveryOf, channelIdOf } from './src/village/reach-person.js';
 import { heldForOthersLines } from './src/village/held-thoughts.js';
 import { readWeatherNowLine, weatherEnabled } from './src/weather/weather-mirror.js';
 import { resolveLocation, getForecast, dayDatesFor } from './src/weather/weather-service.js';
@@ -6081,14 +6081,14 @@ export const TOOL_EXECUTORS = {
     const villager = findVillager(reg, to);
     // Nobody asked me to: a quiet moment or a sitting. Then how I may write to
     // someone first is my human's rule (reach-policy.js).
-    const ownIdea = !!villager && !!(ctx.noticing || ctx.sitting);
+    const ownIdea = !!(ctx.noticing || ctx.sitting);
     const location = (reg?.locations ?? []).find(l =>
       l.key.toLowerCase() === q || (l.label ?? '').toLowerCase() === q);
 
     let delivery = null;     // { recipientUserId } | { channelId }
     let targetName = to.trim();
     let audienceTag;
-    if (ownIdea) {
+    if (ownIdea && villager) {
       const { ways, why } = waysToReach(villager, await reachContext(reg));
       if (!ways.length) return `Not sent. I don't write to ${villager.name} first: ${why}. With note_to_tell_villager it comes up when they talk to me.`;
       delivery = deliveryOf(ways[0], villager.name);
@@ -6126,6 +6126,15 @@ export const TOOL_EXECUTORS = {
     }
     if (trip.hold) return holdRelayForWard({ trip, targetName, delivery, message: message.trim(), privateList, thoughtId });
 
+    if (ownIdea && location && !villager) {
+      if (thoughtId) return `Not sent. ${thoughtId} is for one person, so the "to" is their name.`;
+      const sent = await reachRoom({
+        location, message: message.trim(), registry: reg,
+        send: _toolDeps.relayToDiscord, searchRestricted: _toolDeps.searchRestricted,
+      });
+      if (!sent.ok) return `Not sent to ${targetName}: ${sent.error}.`;
+      return afterRelay({ targetName: sent.place, message: message.trim(), recorded: true });
+    }
     if (ownIdea) {
       const sent = await reachPerson({
         villagerId: villager.id, message: message.trim(), thoughtId,

@@ -1,7 +1,7 @@
 /**
  * reach-person.js — I write to someone because I want to (0.14.172).
  *
- * One path for every message of my own to a person who isn't my human: the warm
+ * One path for every message of my own to people who aren't my human: the warm
  * reach-out, and relay_message from a quiet moment or a sitting. It walks the
  * ways reach-policy.js allows. Before each one, the words are checked against
  * who can read there: nothing stored as private for that room, and a held
@@ -30,11 +30,11 @@ export function channelIdOf(key) {
 
 /** Who can read what I say there: the person in a DM, everyone I've seen in a room. Pure. */
 export function readersOf(way, villager, registry, presence) {
-  const person = { id: villager.id, name: villager.name };
-  if (way.how === 'dm') return { participants: [person] };
+  const person = villager ? [{ id: villager.id, name: villager.name }] : [];
+  if (way.how === 'dm') return { participants: person };
   const seen = new Set(Object.keys(presence?.[way.location.key] ?? {}));
-  const others = (registry?.villagers ?? []).filter((v) => seen.has(v.id) && v.id !== villager.id).map((v) => ({ id: v.id, name: v.name }));
-  return { location: way.location.key, participants: [person, ...others] };
+  const others = (registry?.villagers ?? []).filter((v) => seen.has(v.id) && v.id !== villager?.id).map((v) => ({ id: v.id, name: v.name }));
+  return { location: way.location.key, participants: [...person, ...others] };
 }
 
 const placeOf = (way, name) => (way.how === 'dm' ? name : `${name} in ${way.location.label ?? way.location.key}`);
@@ -77,4 +77,23 @@ export async function reachPerson({ villagerId, message, thoughtId = null, loadR
     } catch (err) { tried.push(`${place}: ${err?.message ?? err}`); }
   }
   return { ok: false, error: tried.join('; ') };
+}
+
+/**
+ * I say something to a whole room because I want to: only a server room my
+ * human set to active, with the same check for whoever reads there.
+ * @returns {Promise<{ok: true, place: string} | {ok: false, error: string}>}  never throws
+ */
+export async function reachRoom({ location, message, registry, send, searchRestricted, readPresence }) {
+  const place = location?.label ?? location?.key ?? 'there';
+  if (!/^discord:guild:/.test(location?.key ?? '')) return { ok: false, error: 'that\'s a direct message, so it needs the person\'s name' };
+  if (location.mode !== 'active') return { ok: false, error: `in ${place} I only speak when I'm spoken to` };
+  try {
+    const { presence } = await reachContext(registry, readPresence ? { readPresence } : {});
+    const gate = roomGate(readersOf({ how: 'room', location }, null, registry, presence), registry);
+    const clear = await checkVillagerReach({ villager: { name: place }, draft: message, roomAudience: gate.tag, searchRestricted });
+    if (!clear.ok) return clear;
+    const sent = await send({ channelId: channelIdOf(location.key), message, record: { label: place } });
+    return sent?.ok ? { ok: true, place } : { ok: false, error: sent?.error ?? 'it didn\'t go through' };
+  } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
 }

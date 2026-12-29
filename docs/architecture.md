@@ -4530,6 +4530,8 @@ content tag, one person), not an intention on my own list.
   restricted-memory search on the room's tag, holding when it can't run, and a held tell only where the
   room's gate shows it. The tripwire and the mirror to my human are the relay's own. When my human asks
   for a relay, the stance doesn't apply.
+- **To a whole room** on my own idea (`reachRoom`): a server room set to `active`, same check; a DM by its
+  location key is refused, so the stance can't be sidestepped.
 - **Where I see them.** The noticing brief (context, never a wake condition) and `intention_list` when
   it's just my human and me. `intention_drop` lets one go.
 

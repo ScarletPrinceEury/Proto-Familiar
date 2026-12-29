@@ -272,6 +272,25 @@ test('on my own idea the rule holds, whatever I asked for', async () => {
   assert.equal(got.sent.length + got.mirrored.length, 0);
 });
 
+test('a whole room, on my own idea: only an active one, and held when unsure', async () => {
+  const own = { noticing: true, wardPrivate: true };
+  const got = wire();
+  assert.match(await call('relay_message', { to: 'the garden room', message: 'The moss is back.' }, own), /^Sent to the garden room/);
+  assert.equal(got.sent[0].channelId, '1001');
+  assert.equal(got.mirrored.length, 1);
+  assert.match(await call('relay_message', { to: 'the quiet room', message: 'The moss is back.' }, own), /only speak when I'm spoken to/);
+  assert.match(await call('relay_message', { to: 'the garden room', message: 'About that kiln.', thought: 'kiln-a1' }, own), /is for one person/);
+  const dm = registry(); dm.locations.push({ key: 'discord:dm:504', label: 'Lou\'s DM', mode: 'active' });
+  wire({ getVillageRegistry: async () => dm, relayToDiscord: async (m) => { got.sent.push(m); return { ok: true }; } });
+  assert.match(await call('relay_message', { to: 'Lou\'s DM', message: 'Hello!' }, own), /needs the person's name/);
+  wire({ searchRestricted: async () => ({ hit: false, failed: true }), relayToDiscord: async (m) => { got.sent.push(m); return { ok: true }; } });
+  assert.match(await call('relay_message', { to: 'the garden room', message: 'The moss is back.' }, own), /privacy check couldn't run/);
+  assert.equal(got.sent.length, 1, 'only the first one went');
+  const asked = wire();
+  assert.match(await call('relay_message', { to: 'the quiet room', message: 'Dinner at seven.' }, { wardPrivate: true }), /^Sent to the quiet room/, 'my human asking is different');
+  assert.equal(asked.sent[0].channelId, '1002');
+});
+
 test('a warm friend, on my own idea: sent, my human sees it, and the thought is done', async () => {
   const got = wire();
   const out = await call('relay_message', { to: 'Wren', message: 'That cello suite is still in my head.', thought: 'kiln-a1' }, { noticing: true, wardPrivate: true });
