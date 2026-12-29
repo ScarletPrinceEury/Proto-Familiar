@@ -240,6 +240,11 @@ const TRIGGERS = {
     // ward decision 2026-12-05): without it I answered from memory alone.
     text: /\b(your (files|folder|logs?)|session logs?|our (conversation|chat|talk|sessions?) (on|from|about)|read (the|your) \w+ (file|log|tome)|where (did|do) (i|we|you) (say|mention|talk|bring (it|that) up)|find (that|the|our|where) (conversation|chat|session|thread)|search (my|our|your|the|back through) (logs?|sessions?|chats?|conversations?)|in the (group|other) (chat|room|server)|glance back|(do|did|don'?t|can) you (still )?(remember|recall)|remember (when|that time|the time|how|what) (we|i|you)|(we|you and i|i) (talked|spoke|chatted|were talking) about|the (other|last) time we|(a while|some time) (back|ago) we)\b/i,
     blocks: [],
+    // A file's name ("notes.md", "logs/night.jsonl") or a folder brings them too
+    // (0.14.173): a message that named a file and read_file had none of the words
+    // above, so I had nothing to open it with. Only kinds read_file can open
+    // (text), and not a web address.
+    also: /(?<![\w/@.-])(?!\/\/)(?:[\w.-]*[/\\])*[\w.-]+\.(?:md|txt|jsonl?|csv|log|ya?ml)\b|\b(?:in|from|into|to|inside|open|check) (?:my|your|our|the) (?:[\w-]+ ){0,2}folder\b/i,
   },
   maintenance: {
     text: /\b(convert|tidy|migrate|old ids?|hex ids?|canar(y|ies)|stamps?)\b/i,
@@ -300,6 +305,23 @@ export function trackerTermsRegex(labels = []) {
   return safe.length ? new RegExp(`\\b(${safe.join('|')})\\b`, 'i') : null;
 }
 
+// A tool called by its exact name brings its group up, whatever else the
+// message says (0.14.173). Built from the map, so a new tool is covered the day
+// it's added. Part of a longer name isn't a match.
+const TOOL_NAME_RE = new RegExp(
+  `(?<!\\w)(?:${Object.keys(TOOL_MODULES).filter(n => TOOL_MODULES[n] !== CORE).join('|')})(?!\\w)`, 'gi');
+
+/** The tools named in `text` → Map(module → the names as written). Core is left out: it's always there. */
+export function toolsNamedIn(text) {
+  const out = new Map();
+  for (const [name] of String(text ?? '').matchAll(TOOL_NAME_RE)) {
+    const mod = TOOL_MODULES[name.toLowerCase()];
+    if (!out.has(mod)) out.set(mod, []);
+    if (!out.get(mod).includes(name)) out.get(mod).push(name);
+  }
+  return out;
+}
+
 /**
  * Diagnostic: explain WHY each module would surface for a turn — which regex
  * matched which substrings, which block markers were present, which villager
@@ -314,7 +336,7 @@ export function explainSelection({ turnText = '', dynamicBlock = '', villagerNam
   };
   const out = [];
   for (const [mod, trig] of Object.entries(TRIGGERS)) {
-    const textMatches = collect(trig.text, turnText);
+    const textMatches = [...new Set([...collect(trig.text, turnText), ...collect(trig.also, turnText)])];
     const blockMatches = (trig.blocks || []).filter(b => dynamicBlock.includes(b));
     if (textMatches.length || blockMatches.length) out.push({ module: mod, textMatches, blockMatches });
   }
@@ -324,6 +346,7 @@ export function explainSelection({ turnText = '', dynamicBlock = '', villagerNam
   const trkRe = trackerTermsRegex(trackerLabels);
   const trkMatches = collect(trkRe, turnText);
   if (trkMatches.length) out.push({ module: 'trackers', textMatches: trkMatches, blockMatches: [], via: 'tracker-label' });
+  for (const [mod, names] of toolsNamedIn(turnText)) out.push({ module: mod, textMatches: names, blockMatches: [], via: 'tool-name' });
   return out;
 }
 
@@ -342,13 +365,14 @@ export function explainSelection({ turnText = '', dynamicBlock = '', villagerNam
 export function selectModules({ turnText = '', dynamicBlock = '', villagerNames = [], trackerLabels = [], sticky = new Set() } = {}) {
   const out = new Set(sticky);
   for (const [mod, trig] of Object.entries(TRIGGERS)) {
-    if (trig.text && trig.text.test(turnText)) { out.add(mod); continue; }
+    if (trig.text?.test(turnText) || trig.also?.test(turnText)) { out.add(mod); continue; }
     if (trig.blocks.some(m => dynamicBlock.includes(m))) out.add(mod);
   }
   const nameRe = villagerNameRegex(villagerNames);
   if (nameRe && nameRe.test(turnText)) out.add('village');
   const trkRe = trackerTermsRegex(trackerLabels);
   if (trkRe && trkRe.test(turnText)) out.add('trackers');
+  for (const mod of toolsNamedIn(turnText).keys()) out.add(mod);
   return out;
 }
 
