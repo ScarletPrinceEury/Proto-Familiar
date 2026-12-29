@@ -450,6 +450,7 @@ multi-calendar panel.
 - `POST /api/bridge/claude-code {message, newConversation?}` → `{ok, reply, toolsUsed, sessionId, notes, usage}` (0.14.88, `src/bridge/claude-code-bridge.js`): a Claude Code session's direct line to the Familiar. One ongoing conversation (id in `tomes/.claude-code-bridge.json`, `newConversation` starts another), stored as an ordinary session log (`location: {platform:'bridge', label:'Claude Code bridge'}`) with tool rounds in the web client's shape. Each turn goes through the real `/api/chat` (tools, enrichment, `[Now]`, turn log) with `speaker: 'Claude Code'`, `injectCorePrompts`, ward-private audience, the chat connection's own reasoning effort, max_tokens = the ward's own reply cap (`bridgeMaxTokens`, floor 8000: a fixed 8000 starved an always-on-thinking model at max effort into empty "length" turns, 0.14.96, and that failure now says what ran out), a 9-minute bound. 403 unless "Claude Code" is on `webSpeakers`.
 - `GET /api/identity-canaries` — the Familiar's canary stamps (0.14.79), read-only for the ward: each registered stamp with its state right now (checked against its file and against a ward-context `enrich('', {staticOnly:true})` identity block) plus recent state changes from `logs/identity-canary-events.jsonl`. The Familiar registers and retires stamps with its own tools.
 - `GET /api/turn-diagnostics?limit=N` — per-turn tool-loop diagnostics (each entry carries `tokens`, the turn's whole token cost summed over every round by `addUsage`, 0.14.96) (`src/diagnostics/turn-log.js` → `logs/turn-tools.jsonl`, rotated past 2 MB, 0.14.74): per live turn (web, voice, Discord) the tools offered and surfaced/requested modules, per round the finish reason, the calls the model sent, whether they ran or were **dropped** (calls on a round that didn't end with `finish_reason: 'tool_calls'`), and whether the web client was retrying after tools had already run (`clientAttempt` in the `/api/chat` body). Newest first. Diagnostics only; off-switch `PROTO_FAMILIAR_TURN_LOG_DISABLED=1`.
+- `GET /api/model-calls?limit=N` — one line per request to a model (`src/diagnostics/model-log.js` → `logs/model-calls.jsonl`, rotated past 4 MB, 0.14.177), newest first; the page shows it under Loops & logs → Model requests. See "Request log" below.
 - `GET /api/voice/call-events?limit=N` — one line per finished piece of a call (`src/voice/call-events.js` → `logs/voice-call-events.jsonl`, 0.14.167): outcome, engine, clip/speech seconds, captions removed; no words.
 - `GET /api/discord-writes` — the villager-write audit trail (`discord-write-log.js` → `logs/discord-writes.jsonl`): every state-mutating tool a villager triggered through the Familiar on Discord, with who caused it. Newest first.
 
@@ -4721,3 +4722,31 @@ too (French in a call, Russian on the bench).
   it, then a car alone, through the real worker; it runs only with `PF_REAL_MODELS_DIR` pointing at an
   installed `models/audio` (read-only). On a 48 s synthetic walk at 0 dB broadband noise, endpoint cuts
   kept 54 of 96 reference words and lost a 17 s sentence entirely; detector cuts kept 92.
+
+## Request log (0.14.177)
+
+`src/diagnostics/model-log.js` writes one line for every request to a model, so a cache miss can be
+traced to its cause. The turn log only has totals per turn. Each line has:
+
+- `where` (web, voice, discord, noticing, sitting, triage, memory, pondering, …), conversation,
+  provider, model, status, duration and the provider's request id;
+- `in` / `cached` / `out` tokens. `cached: null` means the provider didn't say, which isn't 0;
+- `sameStart` of `chars`: how much of the request is identical, from the start (tool list, then
+  messages), to the last one from the same place and conversation, and `changedAt`, the first part that
+  differs. Counted in 2,048-character chunks;
+- `sinceLast`: seconds since that last request ended;
+- `between`: what else used the same provider since then. `alongside`: what ran at the same time.
+
+A miss with a high `sameStart` and a short `sinceLast` didn't come from our side. Sizes and hashes are
+kept in memory for the comparison; no message text is written. It never changes a request and never
+throws into a turn. Off-switch: `PROTO_FAMILIAR_MODEL_LOG_DISABLED=1`; it also stays off in test runs.
+
+**Every place that sends a request calls it:** `callProviderChat` (pass `where`, a label that is never
+sent), both `/api/chat` tool loops and the raw path, Discord's `callChatRaw`, and memory extraction. A
+new raw provider call does the same: `startModelCall({…})` before it, `.done({resp, text})` after.
+The describe calls through z.ai's Vision MCP (`zai-vision.js`) aren't chat requests and aren't in it.
+
+**Streams report token counts now (`src/util/stream-usage.js`).** NanoGPT only sends them when the
+request has `stream_options.include_usage`, so streamed turns had none. It's asked for only where the
+provider documents it. The extra event that carries the counts isn't passed on, and the turn log's
+`tokens` now covers streamed turns too.

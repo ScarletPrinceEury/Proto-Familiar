@@ -261,6 +261,6 @@ async function defaultCallLLM({ provider, apiKey, model, baseUrl, prompt }) {
   return callProviderChat({
     provider, apiKey, model, baseUrl,
     messages: familiarDeliberationMessages({ body: prompt, cue: '(a quiet moment)' }),
-    temperature: 0.8, maxTokens: 2000,
+    temperature: 0.8, maxTokens: 2000, where: 'reach-out',
   });
 }

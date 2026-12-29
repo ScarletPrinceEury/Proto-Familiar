@@ -1083,6 +1083,7 @@
           <button class="ke-tab"               data-loops-tab="pagewatch" role="tab">Page watch</button>
           <button class="ke-tab"               data-loops-tab="discord"  role="tab">Discord writes</button>
           <button class="ke-tab"               data-loops-tab="turns"    role="tab">Tool turns</button>
+          <button class="ke-tab"               data-loops-tab="calls"    role="tab">Model requests</button>
           <button class="ke-tab"               data-loops-tab="vision"   role="tab">Pictures</button>
         </div>
 
@@ -1114,6 +1115,11 @@
           <input type="search" id="loops-search-turns" class="vl-search" placeholder="Filter tool turns…" aria-label="Filter tool turns log" autocomplete="off">
           <p class="field-hint">What each live turn's tools actually did: which calls ran, and any that were dropped. Useful when your Familiar says it did something that didn't happen.</p>
           <div id="loops-list-turns" class="loops-log-list"></div>
+        </div>
+        <div class="ke-pane" id="loops-pane-calls">
+          <input type="search" id="loops-search-calls" class="vl-search" placeholder="Filter requests (try: nothing from cache)…" aria-label="Filter model requests log" autocomplete="off">
+          <p class="field-hint">Every single request the app sends to a model, background ones included. Providers remember the start of a request for a few minutes, and the part they remember costs much less. Each line says how much came from that memory, how much of the request was the same as last time, and what else was running.</p>
+          <div id="loops-list-calls" class="loops-log-list"></div>
         </div>
         <div class="ke-pane" id="loops-pane-vision">
           <input type="search" id="loops-search-vision" class="vl-search" placeholder="Filter pictures log…" aria-label="Filter pictures log" autocomplete="off">

@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 61;
+export const MANUAL_TOME_VERSION = 62;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -237,6 +237,11 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['did that work', 'did you actually', "didn't happen", 'you said you did', 'what did you just do', 'tool log', 'diagnostics', 'something seems off', 'cut off', 'try again', 'go on', 'lost my message', 'no reply'],
     `[Manual: Checking what I actually did] When I use a tool, its result comes back into my turn; if I don't see a result, the call didn't run, and I say so rather than claim it. At the start of each turn the app also tells me what my last turn actually ran, and the earlier turns in our history carry the app's own note of which tools they used, so I'm not relying on my memory of what I meant to do. If my reply says I'm opening, reading, filing or saving something and no tool ran that turn, the app tells me right away and I get one more go with my tools. What I'd already written goes out as I wrote it, and anything I add comes after it; if it was only how I put it, I answer [as is] and nobody sees that. And when I've already answered along with my tool calls and have nothing to add, I just stop there: an empty last message sends nothing. If I still don't make the call, {{user}} sees a short note under my reply saying nothing ran. That holds on every surface: web chat, voice calls and Discord all keep each tool round as it runs. If a turn gets cut off partway (the page closed, the connection dropped, a call hung up), what had already happened stays in our conversation: {{user}}'s message, the tools that ran, the words I'd got out, and a short note that the turn was cut off. One reply runs at most as many tool calls as my round budget, and the same call twice runs once; a call over that comes back with a note that it didn't run, and I can make it again. A turn whose tools already ran is never sent again by itself; {{user}} gets a "Go on" button instead, and a message that got no reply and ran nothing gets "Try again". If I ever say I did something that didn't happen, the app keeps a record of each turn: which tools I had, what I called, what ran, and any call that got dropped. {{user}} can read it in Settings → Diagnostics → "Is my Familiar alive?" → the Tool turns tab.`,
     { comment: 'Checking what I did' },
+  );
+  add(
+    ['cache hit', 'cache hits', 'cache miss', 'from cache', 'caching', 'token cost', 'costs so much', 'model requests', 'request log'],
+    `[Manual: What our requests cost] Every time I think, the app sends my whole context to the model. The provider remembers the start of it for a few minutes, and that part costs much less the next time. {{user}} can see how that's going in Settings → Diagnostics → "Is my Familiar alive?" → the Model requests tab: one line per request, background ones too, with how much came from the provider's memory, how much of the request was the same as last time, and what else was running. It keeps sizes and times, never our words.`,
+    { comment: 'What our requests cost' },
   );
 
   add(

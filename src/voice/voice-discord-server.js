@@ -247,7 +247,7 @@ export function attachDiscordVoice(deps) {
     const raw = await callProviderChat({
       provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
       messages: familiarDeliberationMessages({ body: prompt, cue: '(someone just joined the call)' }),
-      temperature: 0.8, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+      temperature: 0.8, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'call greeting',
     });
     const line = parseGreeting(raw);
     if (!line || !engine.isCallActive() || engine.currentCallId() !== callId) return;

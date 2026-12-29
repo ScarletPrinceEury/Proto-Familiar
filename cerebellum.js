@@ -263,7 +263,7 @@ function partLabelCall() {
     messages: familiarDeliberationMessages({
       identity: '', body: substituteMacros(prompt, s), cue: '(making a table of contents for one of my logs)',
     }),
-    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'log contents',
   });
 }
 
@@ -980,7 +980,7 @@ export async function callTriageDeliberation({
       call: async (c) => {
         const text = await callProviderChat({
           provider: c.provider, apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl,
-          messages, temperature: 0.7, maxTokens: 4000, timeoutMs,
+          messages, temperature: 0.7, maxTokens: 4000, timeoutMs, where: 'triage',
           ...(signal ? { signal } : {}),
           ...(fetchFn ? { fetchFn } : {}),
         });

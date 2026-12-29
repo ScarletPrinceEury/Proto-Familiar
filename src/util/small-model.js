@@ -8,12 +8,12 @@ import { connectionReady, resolveReasoningEffort } from '../../providers.js';
 import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
 import { connectionForFeature } from '../../cerebellum.js';
 
-export async function askSmallModel(prompt, settings, { cue } = {}) {
+export async function askSmallModel(prompt, settings, { cue, where = 'after a turn' } = {}) {
   const conn = connectionForFeature(settings, 'memorization');
   if (!connectionReady(conn)) return null;
   return callProviderChat({
     provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
     messages: familiarDeliberationMessages({ identity: '', body: prompt, cue }),
-    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where,
   });
 }

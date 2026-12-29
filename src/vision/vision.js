@@ -678,7 +678,7 @@ async function describeWith(conn, input, prompt, { fetchFn }) {
   try {
     const text = await callProviderChat({
       provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-      messages, maxTokens: 4000, temperature: 0.4, fetchFn,
+      messages, maxTokens: 4000, temperature: 0.4, fetchFn, where: 'picture',
       reasoningEffort: resolveReasoningEffort(conn),
     });
     return { ok: true, text, by };

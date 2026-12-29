@@ -233,6 +233,7 @@ import { wardLocalNowISO } from '../../relative-time.js';
 import { contentWithStandins, getAssetMeta } from '../vision/media.js';
 import { parsePromises, promisesEnabled, backPromises, heldPromisesSince } from '../schedule/promise-catch.js';
 import { createTickGuard } from '../util/tick-guard.js';
+import { startModelCall } from '../diagnostics/model-log.js';
 
 // Vision (§7): fold image stand-ins into a slice's transcript so an image-
 // carrying message is memorable — an image-only message (empty text, one
@@ -750,6 +751,7 @@ async function callProvider({ provider, apiKey, model, baseUrl, messages, timeou
   const url = resolveProviderUrl({ provider, baseUrl });
   if (!url) throw new Error(`Unknown provider: ${provider}`);
 
+  const logged = startModelCall({ where: 'memory', provider, model: model.trim(), messages });
   let resp;
   try {
     resp = await fetch(url, {
@@ -777,12 +779,14 @@ async function callProvider({ provider, apiKey, model, baseUrl, messages, timeou
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
+    logged.done({ error: err });
     if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
       throw new Error(`Extraction timed out after ${Math.round(timeoutMs / 1000)}s`);
     }
     throw err;
   }
-  const text = await resp.text();
+  const text = await resp.text().catch((err) => { logged.done({ resp, error: err }); throw err; });
+  logged.done({ resp, text });
   if (!resp.ok) throw new Error(`Provider ${provider} returned ${resp.status}: ${text.slice(0, 200)}`);
   let data;
   try { data = JSON.parse(text); } catch { throw new Error('Provider returned non-JSON response.'); }

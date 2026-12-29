@@ -137,7 +137,7 @@ export function parsePromises(raw, { key = 'promises', max = MAX_PROMISES } = {}
 // RULE A: callProviderChat (generous cap, reasoning-content recovery). The
 // memorization connection: this is the same kind of reading-back-my-own-words
 // job. null when no connection is ready.
-const callPromiseModel = (prompt, settings) => askSmallModel(prompt, settings, { cue: '(looking back at what I just promised)' });
+const callPromiseModel = (prompt, settings) => askSmallModel(prompt, settings, { where: 'promise catch', cue: '(looking back at what I just promised)' });
 
 // ── The backing ──────────────────────────────────────────────────────
 

@@ -160,7 +160,7 @@ import {
   registerPushAdapterFactory, formatItemForPush,
   // Tool dispatch — the registry + executors live in cerebellum; the
   // multi-round loop runs inside /api/chat below.
-  composeActiveTools, executeToolCall, toolRoundsPerTurn, ROUND_CAP_NOTE, CLOSING_WORDS_NOTE,
+  composeActiveTools, executeToolCall, toolRoundsPerTurn, addUsage, ROUND_CAP_NOTE, CLOSING_WORDS_NOTE,
   trackersEnabled,
   initCerebellumTools, enqueueCrisisResources, runToolCallLoop,
   VALID_MEMORY_GRANULARITIES, VALID_IDENTITY_CATEGORIES, VALID_FILENAME_RE,
@@ -173,6 +173,8 @@ import {
 import { expandWindow } from './src/schedule/recurrence.js';
 import { selectModules, explainSelection, stickyModulesFor, tickSticky, TOOL_MODULES, shouldSurface, toolCeiling, enforceToolCeiling, anchorWithToolRoster } from './tool-surfacing.js';
 import { logTurn, readTurns, describeRound, toolNames, turnLogEnabled } from './src/diagnostics/turn-log.js';
+import { startModelCall, readModelCalls } from './src/diagnostics/model-log.js';
+import { streamUsageField, isUsageOnlyEvent } from './src/util/stream-usage.js';
 import { readCallEvents } from './src/voice/call-events.js';
 import { catchPromisesAfterTurn } from './src/schedule/promise-catch.js';
 import { settleSaidAfterTurn } from './src/schedule/said-check.js';
@@ -1127,7 +1129,13 @@ async function chatTurn(req, res, rec, priorTurn) {
   // lets the draft through.
   const filterCallUpstream = (msgs) => callProviderChat({
     provider, apiKey, baseUrl, model: payload.model, messages: msgs,
-    reasoningEffort: payload.reasoning_effort ?? null, signal: clientSignal,
+    reasoningEffort: payload.reasoning_effort ?? null, signal: clientSignal, where: 'privacy check',
+  });
+  // One line per request to the model (model-log.js): what the cache did, and
+  // what else was going on. Never changes what's sent.
+  const noteRequest = ({ tools, messages: msgs, stream: streamed = false }) => startModelCall({
+    where: enrichMode === 'full' ? (voiceMode ? 'voice' : 'web') : 'app request',
+    sessionId: sessionInfo?.sessionId ?? null, provider, model: payload.model, tools, messages: msgs, stream: streamed,
   });
   // A non-stream completion's reply through the room gate, in place.
   // The Familiar's face tag ([mood:…]) on a streamed reply: set the mood and
@@ -1316,13 +1324,19 @@ async function chatTurn(req, res, rec, priorTurn) {
             // stamping doesn't reach here — stamp the ward's turns per round, and
             // retry bare on a name-field 400 (learn 'no' only if bare succeeds).
             // A fresh deadline per fetch (the bare retry gets its own).
-            const fetchOnce = (m) => fetch(upstreamUrl, {
-              method: 'POST', headers: authHeaders, body: JSON.stringify(mkBody(m)), signal: upstreamSignal(clientSignal),
-            });
+            let logged = null;
+            const fetchOnce = (m) => {
+              const body = mkBody(m);
+              logged = noteRequest(body);
+              return fetch(upstreamUrl, {
+                method: 'POST', headers: authHeaders, body: JSON.stringify(body), signal: upstreamSignal(clientSignal),
+              });
+            };
             let r, text;
             try {
               r = await fetchOnce(nameFieldsOn ? stampNamesOnTurns(msgs, { wardName: nameWard }) : msgs);
               if (r.status === 400 && nameFieldsOn) {
+                logged.done({ resp: r });
                 const bare = await fetchOnce(stampNamesOnTurns(msgs, { stamp: false }));
                 if (bare.ok) recordNameFieldResult(nameJob, 'no');
                 r = bare;
@@ -1332,7 +1346,9 @@ async function chatTurn(req, res, rec, priorTurn) {
               // The body read is under the same signal — a trickle after the
               // headers is exactly what the deadline is for.
               text = await r.text();
+              logged.done({ resp: r, text });
             } catch (err) {
+              logged?.done({ resp: r, error: err });
               const f = upstreamFailure(err, { clientSignal, provider });
               if (f.status === 504) console.warn(`[chat] ${provider}/${payload.model}: ${f.message}`);
               const e = new Error(f.message);
@@ -1493,6 +1509,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       const roundBody = forceTextRound
         ? { ...streamBase, messages: payloadMessages, stream: true }
         : { ...payload, messages: payloadMessages, stream: true };
+      Object.assign(roundBody, streamUsageField(provider));
 
       // A stream carries no wall-clock deadline (a long answer streaming in is
       // legitimate, and my human can stop it) — only the client's disconnect.
@@ -1505,6 +1522,7 @@ async function chatTurn(req, res, rec, priorTurn) {
         return res.end();
       };
       let upstream;
+      const logged = noteRequest(roundBody);
       try {
         upstream = await fetch(upstreamUrl, {
           method:  'POST',
@@ -1513,6 +1531,7 @@ async function chatTurn(req, res, rec, priorTurn) {
           signal:  upstreamSignal(clientSignal, { stream: true }),
         });
       } catch (err) {
+        logged.done({ error: err });
         return failRound(err);
       }
 
@@ -1520,7 +1539,8 @@ async function chatTurn(req, res, rec, priorTurn) {
       if (!upstream.ok || upCt.includes('application/json')) {
         let text;
         try { text = await upstream.text(); }
-        catch (err) { return failRound(err); }
+        catch (err) { logged.done({ resp: upstream, error: err }); return failRound(err); }
+        logged.done({ resp: upstream, text });
         // Mid-turn hard fallback (§3.1): a modality rejection before any SSE
         // has streamed — rebuild this round's messages as stand-ins, flip the
         // capability cache, and retry the same round with degraded sight
@@ -1573,7 +1593,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       // tool-call deltas server-side.
       const reader  = upstream.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = '', fullContent = '', fullReasoning = '', finishReason = null;
+      let buffer = '', fullContent = '', fullReasoning = '', finishReason = null, roundUsage = null, readError = null;
       const toolCallsAcc = {};
       // DSML markup (a call written as text) is held back, never rendered, and
       // so is the face tag (avatar piping).
@@ -1593,6 +1613,8 @@ async function chatTurn(req, res, rec, priorTurn) {
             let forward = line;
             try {
               const evt = JSON.parse(raw);
+              if (evt.usage) roundUsage = evt.usage;
+              if (isUsageOnlyEvent(evt)) continue;
               const choice = evt.choices?.[0];
               if (choice?.finish_reason) finishReason = choice.finish_reason;
               const delta = choice?.delta;
@@ -1618,9 +1640,13 @@ async function chatTurn(req, res, rec, priorTurn) {
         const heldTail = dsmlGuard.end();
         if (heldTail) res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: heldTail } }] })}\n\n`);
       } catch (err) {
+        readError = err;
         if (turnDiag) turnDiag.error = `stream read failed: ${err?.message ?? err}`;
         if (!res.writableEnded) res.end();
         return;
+      } finally {
+        logged.done({ resp: upstream, usage: roundUsage, error: readError });
+        if (turnDiag) turnDiag.tokens = addUsage(turnDiag.tokens ?? null, roundUsage) ?? undefined;
       }
 
       let toolCalls = Object.values(toolCallsAcc);
@@ -1795,15 +1821,23 @@ async function chatTurn(req, res, rec, priorTurn) {
   // Stops with the client; a non-streaming request also carries the wall-clock
   // deadline, fresh per fetch (the bare retry gets its own). The body read below
   // is under the same signal.
-  const sendUpstream = (msgs) => fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', ...authHeader(apiKey) },
-    body: JSON.stringify(msgs ? { ...payload, messages: msgs } : payload),
-    signal: upstreamSignal(clientSignal, { stream: !!stream }),
-  });
+  const askUsage = stream ? streamUsageField(provider) : {};
+  let logged = null;
+  const sendUpstream = (msgs) => {
+    const body = { ...payload, ...(msgs ? { messages: msgs } : {}), ...askUsage };
+    logged?.done({ resp: upstream });
+    logged = noteRequest(body);
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeader(apiKey) },
+      body: JSON.stringify(body),
+      signal: upstreamSignal(clientSignal, { stream: !!stream }),
+    });
+  };
   // Any failed fetch/body read: nothing to send if the client left; otherwise an
   // honest status (504 = no complete answer in time) — never an unhandled throw.
   const failRaw = (err) => {
+    logged?.done({ resp: upstream, error: err });
     const f = upstreamFailure(err, { clientSignal, provider });
     if (f.status === 499) { if (!res.writableEnded) res.end(); return; }
     if (f.status === 504) console.warn(`[chat] ${provider}/${payload.model}: ${f.message}`);
@@ -1840,6 +1874,7 @@ async function chatTurn(req, res, rec, priorTurn) {
     let text;
     try { text = await upstream.text(); }
     catch (err) { return failRaw(err); }
+    logged?.done({ resp: upstream, text });
     // Too big for the model: roll over instead of a dead end (pass 3b).
     if (isContextOverflow(upstream.status, text)) {
       const ro = await rollOverThisTurn();
@@ -1907,6 +1942,7 @@ async function chatTurn(req, res, rec, priorTurn) {
     let text;
     try { text = await upstream.text(); }
     catch (err) { return failRaw(err); }
+    logged?.done({ resp: upstream, text });
     // Too big for the model: roll over instead of a dead end (pass 3b).
     if (isContextOverflow(upstream.status, text)) {
       const ro = await rollOverThisTurn();
@@ -1940,6 +1976,7 @@ async function chatTurn(req, res, rec, priorTurn) {
   const wantsReplyText  = (enrichMode === 'full' && audienceTag === 'ward-private') || !!rec;
   let accumulatedText = '';
   let pendingSse = '';
+  let streamedUsage = null;
 
   const reader = upstream.body.getReader();
   // Whole lines go out through the face-tag guard, so a [mood:…] tag never
@@ -1985,6 +2022,9 @@ async function chatTurn(req, res, rec, priorTurn) {
           else {
             try {
               const evt = JSON.parse(jsonStr);
+              if (evt?.usage) streamedUsage = evt.usage;
+              // Asked for by the app, not by whoever reads this stream.
+              if (askUsage.stream_options && isUsageOnlyEvent(evt)) continue;
               const delta = evt?.choices?.[0]?.delta?.content;
               if (typeof delta === 'string') { accumulatedText += delta; rec?.setPartial(accumulatedText); }
               forward = guardStreamEvent(evt, line, faceGuard);
@@ -1995,7 +2035,10 @@ async function chatTurn(req, res, rec, priorTurn) {
       }
     }
   } catch (err) {
+    logged?.done({ resp: upstream, usage: streamedUsage, error: err });
     if (!res.writableEnded) res.end();
+  } finally {
+    logged?.done({ resp: upstream, usage: streamedUsage });
   }
 }
 
@@ -3599,6 +3642,13 @@ app.post('/api/unreachable/reply-failed', (req, res) => {
     .filter(t => t.connection);
   noteNobodyAnswered({ tries, where: 'when you wrote here' });
   res.json({ ok: true });
+});
+
+// Every request to a model, one line each (model-log.js): cache hits, how much of
+// the request was the same as last time, and what else was running.
+app.get('/api/model-calls', async (req, res) => {
+  const limit = Math.max(1, Math.min(2000, parseInt(req.query?.limit, 10) || 200));
+  res.json(await readModelCalls({ limit }));
 });
 
 // Per-turn tool-loop diagnostics (turn-log.js): offered tools, each round's
@@ -6471,7 +6521,7 @@ app.post('/api/guide-chat', async (req, res) => {
     // cap and read .content directly, returning a blank reply on those models.
     const raw = await callProviderChat({
       provider, apiKey, baseUrl, model: model.trim(), messages: finalMessages,
-      reasoningEffort: resolveReasoningEffort({ provider, reasoningEffort: req.body?.reasoningEffort }),
+      reasoningEffort: resolveReasoningEffort({ provider, reasoningEffort: req.body?.reasoningEffort }), where: 'app guide',
     });
     res.json({ content: stripLlmTimestamps(raw) });
   } catch (err) {
@@ -7007,7 +7057,7 @@ const httpServer = app.listen(PORT, HOST, async () => {
         chain, worthy: () => true, onCall: (t) => { if (t.ok) answered = t.connection; },
         call: async (c) => callProviderChat({
           provider: c.provider, apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl,
-          messages: [{ role: 'user', content: 'Reply with one word: ok' }], temperature: 0, timeoutMs: 60_000,
+          messages: [{ role: 'user', content: 'Reply with one word: ok' }], temperature: 0, timeoutMs: 60_000, where: 'connection check',
         }),
       })();
       return answered;
@@ -7972,7 +8022,7 @@ function startPageWatches() {
         // ≥4000 floor (RULE A) + reasoning_effort for the always-thinking family:
         // 2000 let an always-on-thinking model spend the whole budget reasoning
         // and starve the judgment, so it more readily failed outright.
-        temperature: 0.4, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+        temperature: 0.4, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'page watch',
       });
       return parsePageWatchDecision(raw);
     },

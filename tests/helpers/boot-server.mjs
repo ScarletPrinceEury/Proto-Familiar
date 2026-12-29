@@ -80,11 +80,13 @@ export async function startStubModel(respond) {
         const delta = { role: 'assistant', ...(content ? { content } : {}), ...(r?.reasoning ? { reasoning_content: r.reasoning } : {}), ...(calls.length ? { tool_calls: calls.map((c, index) => ({ index, ...c })) } : {}) };
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
         res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: finish }] })}\n\n`);
+        // The way providers send counts on a stream: one more event, no choices.
+        if (r?.usage) res.write(`data: ${JSON.stringify({ choices: [], usage: r.usage })}\n\n`);
         res.write('data: [DONE]\n\n');
         return res.end();
       }
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ choices: [{ index: 0, finish_reason: finish, message: { role: 'assistant', content, ...(r?.reasoning ? { reasoning_content: r.reasoning } : {}), ...(calls.length ? { tool_calls: calls } : {}) } }] }));
+      res.end(JSON.stringify({ choices: [{ index: 0, finish_reason: finish, message: { role: 'assistant', content, ...(r?.reasoning ? { reasoning_content: r.reasoning } : {}), ...(calls.length ? { tool_calls: calls } : {}) } }], ...(r?.usage ? { usage: r.usage } : {}) }));
     });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));

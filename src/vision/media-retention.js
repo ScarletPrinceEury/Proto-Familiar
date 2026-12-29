@@ -98,7 +98,7 @@ export async function runMediaRetention({
         ? llmFn(messages, { settings })
         : callProviderChat({
             provider: conn?.provider, apiKey: conn?.apiKey, model: conn?.model, baseUrl: conn?.baseUrl,
-            messages, max_tokens: 4000,
+            messages, max_tokens: 4000, where: 'voice clip tidy-up',
           });
       const text = await call;
       const parsed = parseKeepRefs(text);

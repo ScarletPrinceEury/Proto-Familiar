@@ -61,7 +61,7 @@ export async function runTomeTaggingTick() {
     // RULE A: callProviderChat — generous cap + reasoning-content recovery.
     callLLM: (messages) => callProviderChat({
       provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-      messages, temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+      messages, temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'tome sorting',
     }),
     batchSize: DEFAULT_BATCH_SIZE,
   });
