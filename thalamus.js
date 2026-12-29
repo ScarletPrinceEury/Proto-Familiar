@@ -988,32 +988,57 @@ export async function dropIntention({ id }) {
 
 // Change an active intention's what/why in place (0.14.164): a new tell from
 // the same pondering thread joins the one already waiting.
-export async function updateIntention({ id, what, why } = {}) {
+export async function updateIntention({ id, what, why, trigger, closes, note, blocked_on } = {}) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected' };
   try {
     const args = { id };
     if (typeof what === 'string') args.what = what;
     if (typeof why === 'string') args.why = why;
+    if (trigger && typeof trigger === 'object') args.trigger = trigger;
+    if (typeof closes === 'string') args.closes = closes;
+    if (typeof note === 'string') args.note = note;
+    if (typeof blocked_on === 'string') args.blocked_on = blocked_on;
     const r = await unruhClient.callTool({ name: 'intention_update', arguments: args });
     return unruhResult(r);
   } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
 }
 
-export async function completeIntention({ id }) {
+export async function completeIntention({ id, outcome, went_into }) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected' };
   try {
-    const r = await unruhClient.callTool({ name: 'intention_done', arguments: { id } });
+    const r = await unruhClient.callTool({ name: 'intention_done', arguments: { id, ...(outcome ? { outcome } : {}), ...(went_into ? { went_into } : {}) } });
     return unruhResult(r);
   } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
 }
 
-export async function markIntentionFired({ id, now } = {}) {
+/** How a sitting on one of my projects ended: 'done' | 'progress' | 'blocked' (0.14.170). */
+export async function recordSitting({ id, outcome, note, blocked_on }) {
+  await startThalamus();
+  if (!unruhClient) return { ok: false, error: 'unruh not connected' };
+  try {
+    const r = await unruhClient.callTool({ name: 'intention_sitting', arguments: { id, outcome, ...(note ? { note } : {}), ...(blocked_on ? { blocked_on } : {}) } });
+    return unruhResult(r);
+  } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
+}
+
+/** Count a live turn's showing of "say" intentions, or let them rest until the next conversation. */
+export async function markIntentionsSurfaced({ ids, contact_since, rest = false } = {}) {
+  await startThalamus();
+  if (!unruhClient) return { ok: false, error: 'unruh not connected' };
+  try {
+    const r = await unruhClient.callTool({ name: 'intention_mark_surfaced', arguments: { ids, ...(contact_since ? { contact_since } : {}), ...(rest ? { rest } : {}) } });
+    return unruhResult(r);
+  } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
+}
+
+export async function markIntentionFired({ id, now, note } = {}) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected' };
   const args = { id };
   if (now !== undefined) args.now = now;
+  if (note) args.note = note;
   try {
     const r = await unruhClient.callTool({ name: 'intention_mark_fired', arguments: args });
     return unruhResult(r);
@@ -1798,6 +1823,7 @@ function wrapFile(filename, content, promptLabel) {
 // from temporal-format.js directly.
 import { formatTemporalContext } from './src/schedule/temporal-format.js';
 import { nextContactEnabled, readContactSinceMs, capNextContact, saidIdsOf } from './src/schedule/next-contact.js';
+import { practiceFor, formatPracticeLine } from './src/schedule/practice-line.js';
 import { buildStewardshipBlock } from './src/schedule/stewardship.js';
 import { nextProjectionCue, gatherProjectionCandidates } from './src/gcal/gcal-projection.js';
 import { nextTrackerCue } from './src/tracker/tracker-cues.js';
@@ -1925,7 +1951,7 @@ function identitySection(files, order) {
  * @returns {Promise<{ static: string, dynamic: string, surfacedBookmarks: any[] }>}
  */
 export async function enrich(userMessage, { liveTurn = false, staticOnly = false, lastUserMessageAt = null, audience = WARD_PRIVATE, audiences = null, topicGrants = null, recentKey = null, recentEnabled = false, wardSpeaking = false } = {}) {
-  const EMPTY = { static: '', dynamic: '', surfacedBookmarks: [], surfacedTasks: [] };
+  const EMPTY = { static: '', dynamic: '', surfacedBookmarks: [], surfacedTasks: [], nextContactShown: [] };
   await startThalamus();
   if (!mcpClient && !unruhClient) return EMPTY;
 
@@ -2316,6 +2342,12 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
         shownNextContact = shown;
       }
       temporalLines = formatTemporalContext(temporalPayload);
+      // One habit of mine, when what my human just said is about it (0.14.170).
+      // Same rule as above: their own room, them speaking, a live turn.
+      if (!gated && contactSince) {
+        const habit = formatPracticeLine(practiceFor(temporalPayload?.intentions_practice, userMessage, { today: contactSince.slice(0, 10) }));
+        if (habit) temporalLines = [temporalLines, habit].filter(Boolean).join('\n\n');
+      }
     } catch (err) {
       console.error('[thalamus] temporal assembly failed (defaulting to empty):', err?.message ?? err);
     }
@@ -2333,16 +2365,15 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       }).catch(err => console.error('[thalamus] mark handoff consumed failed:', err?.message ?? err));
     }
 
-    // A 'said' next-contact intention closes by being shown: mark the ones this
-    // turn rendered, and Unruh closes them as done at the next contact lookup
-    // (the deferred-tell rule — saying it was the whole action, so it never
-    // waits on me remembering a bookkeeping call). Same live-turn posture as
-    // the handoff above; fire-and-forget, a failure just shows it once more.
+    // Count the 'said' next-contact intentions this turn put in front of me, so
+    // each comes up on a few turns of a conversation and then rests. Being
+    // shown never closes one: the turn path checks my reply (said-check.js) and
+    // closes what I really said. Fire-and-forget, live turns only.
     const saidShown = saidIdsOf(shownNextContact);
     if (nextContactOn && saidShown.length && unruhClient && temporalLines) {
       unruhClient.callTool({
         name: 'intention_mark_surfaced',
-        arguments: { ids: saidShown },
+        arguments: { ids: saidShown, contact_since: contactSince },
       }).catch(err => console.error('[thalamus] marking shown next-contact intentions failed:', err?.message ?? err));
     }
 
@@ -3041,7 +3072,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       console.log(`[thalamus] idle mode: surfacing ${surfacedBookmarks.length} bookmark(s): ${surfacedBookmarks.map(b => b.label).join(', ')}`);
     }
 
-    return { static: staticBlock, dynamic: dynamicBlock, surfacedBookmarks, surfacedTasks };
+    return { static: staticBlock, dynamic: dynamicBlock, surfacedBookmarks, surfacedTasks, nextContactShown: temporalLines ? shownNextContact : [] };
   } catch (err) {
     // Last-resort net. By the time anything reaches this catch, the
     // per-block try/catches above have already absorbed the survivable

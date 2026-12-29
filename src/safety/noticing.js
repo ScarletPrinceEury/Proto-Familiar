@@ -312,7 +312,7 @@ export function buildNoticingPrompt({
     ? `\n\nThings I've been meaning to bring to my human (${queueTotal} in all, oldest first):\n` +
       queueItems.map(i => `- (${i.id}) ${i.what} · ${i.closes === 'said' ? 'say' : 'do'}`).join('\n') +
       (queueTotal > queueItems.length ? `\n- …and ${queueTotal - queueItems.length} more (intention_list shows them).` : '') +
-      `\nThe "say" ones I can bring to them now: I reach out with it and put its id in tell_ids, and it's done once it's sent. A few from the same thread can go in one message. Before I keep a new one for later, I check it isn't already here; if two say the same thing I keep one and drop the other (intention_drop), and one that isn't true any more I let go.`
+      `\nThe "say" ones I can bring to them now: I reach out with it and put its id in tell_ids, and it's done once it's sent. A few from the same thread can go in one message. One I can answer myself, I answer: I write it down somewhere and close it with intention_done, how "answered" and went_into. Several circling the same thing I fold into one the same way. Before I keep a new one for later, I check it isn't already here. One that isn't true any more I let go.`
     : '';
 
   // The next three days at a glance (ward-signed 0.14.163): label, time, id,

@@ -173,6 +173,7 @@ import { selectModules, explainSelection, stickyModulesFor, tickSticky, TOOL_MOD
 import { logTurn, readTurns, describeRound, toolNames, turnLogEnabled } from './src/diagnostics/turn-log.js';
 import { readCallEvents } from './src/voice/call-events.js';
 import { catchPromisesAfterTurn } from './src/schedule/promise-catch.js';
+import { settleSaidAfterTurn } from './src/schedule/said-check.js';
 import { readStewardshipState, recordRoutineReview } from './src/schedule/stewardship.js';
 import { buildNeedsLedger, isRoutineReviewDue, buildRoutineReviewSection, routineReviewHardDisabled } from './src/schedule/routine-review.js';
 import {
@@ -634,6 +635,11 @@ async function chatTurn(req, res, rec, priorTurn) {
       partner: otherSpeaker || 'my human', surface: voiceMode ? 'voice' : 'web',
       sessionId: sessionInfo?.sessionId ?? null,
     }).catch(() => {});
+    // …and what I'd set aside to say is done once this reply said it.
+    settleSaidAfterTurn({
+      reply: replyText, shown: enriched?.nextContactShown,
+      surface: voiceMode ? 'voice' : 'web', sessionId: sessionInfo?.sessionId ?? null,
+    });
   };
 
   // My human actively replying is the escalation VETO for pending check-ins — it
@@ -8067,7 +8073,7 @@ function startReachout() {
       }
       // Saying it was the whole action of a tell, so the knock closes it.
       if (enq?.id && !enq?.deduped && tell?.id) {
-        completeIntention({ id: tell.id })
+        completeIntention({ id: tell.id, outcome: 'said' })
           .catch(err => console.error('[reachout] closing the said tell failed:', err?.message ?? err));
       }
       return { ok: !!enq?.id, deduped: !!enq?.deduped };
@@ -8439,7 +8445,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
         const { close, notWaiting } = tellsToClose(a.tell_ids, heldIntents?.intentions);
         const closed = [];
         for (const id of close) {
-          const r = await completeIntention({ id }).catch(() => null);
+          const r = await completeIntention({ id, outcome: 'said' }).catch(() => null);
           if (r?.ok !== false) closed.push(id);
         }
         return 'Sent — my human will see it.'

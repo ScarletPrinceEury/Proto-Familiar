@@ -37,7 +37,7 @@ const tell = (id, extra = {}) => ({
 });
 
 test('only tells that are really waiting get closed by a reach-out', () => {
-  const list = [tell('heron-a1'), tell('rest-b2'), tell('said-c3', { surfaced_at: '2030-03-02T09:00:00' }),
+  const list = [tell('heron-a1'), tell('rest-b2'), tell('said-c3', { status: 'done', outcome: 'said' }),
     tell('todo-d4', { closes: 'done' }), tell('chat-e5', { source: 'chat' })];
   assert.deepEqual(tellsToClose(['heron-a1', 'rest-b2', 'heron-a1'], list), { close: ['heron-a1', 'rest-b2'], notWaiting: [] });
   assert.deepEqual(tellsToClose(['said-c3', 'todo-d4', 'chat-e5', 'made-up-z9'], list).close, [], 'already said, a do-item, a chat one, an invented id');
