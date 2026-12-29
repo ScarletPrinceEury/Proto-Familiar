@@ -126,7 +126,8 @@ test("discord route: a relay lands in the recipient's own conversation and in th
   assert.equal(sent.content, 'Bring the clay bag on Tuesday.');
   const line = await waitFor(() => {
     const f = path.join(srv.root, 'logs', 'relays.jsonl');
-    return existsSync(f) ? readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((e) => e.channelId === `8${SAM}`) : null;
+    // Finished lines only: the file is there a moment before its first line is.
+    return existsSync(f) ? readFileSync(f, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)).find((e) => e.channelId === `8${SAM}`) : null;
   });
   assert.ok(line, 'logged in logs/relays.jsonl');
   assert.equal(line.locationKey, `discord:dm:8${SAM}`);
