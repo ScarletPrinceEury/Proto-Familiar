@@ -103,7 +103,9 @@ const PHYLACTERY_VENV      = path.join(PHYLACTERY_ROOT, '.venv');
 // the unruh/ root so its ./data/ resolves. UNRUH_PATH overrides the probe.
 // PROTO_FAMILIAR_UNRUH_DISABLED=1 hard-kills it, the same off-switch shape as
 // Phylactery's (tests that import thalamus set it so no real child spawns).
-const UNRUH_ROOT = path.resolve(__dirname, 'unruh');
+// UNRUH_ROOT points an isolated copy of the server (tests/helpers/boot-server.mjs)
+// at an installed Unruh; it always comes with its own UNRUH_DB_PATH.
+const UNRUH_ROOT = path.resolve(process.env.UNRUH_ROOT || path.join(__dirname, 'unruh'));
 const UNRUH_ENTRY = process.env.UNRUH_PATH ?? path.join(UNRUH_ROOT, 'src', 'unruh', '__main__.py');
 const UNRUH_PYPROJECT = path.join(UNRUH_ROOT, 'pyproject.toml');
 const UNRUH_VENV = path.join(UNRUH_ROOT, '.venv');
@@ -1824,6 +1826,7 @@ function wrapFile(filename, content, promptLabel) {
 import { formatTemporalContext } from './src/schedule/temporal-format.js';
 import { nextContactEnabled, readContactSinceMs, capNextContact, saidIdsOf } from './src/schedule/next-contact.js';
 import { practiceFor, formatPracticeLine } from './src/schedule/practice-line.js';
+import { takeWorkedOnBlock } from './src/pondering/project-sitting.js';
 import { buildStewardshipBlock } from './src/schedule/stewardship.js';
 import { nextProjectionCue, gatherProjectionCandidates } from './src/gcal/gcal-projection.js';
 import { nextTrackerCue } from './src/tracker/tracker-cues.js';
@@ -1990,6 +1993,19 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
     const doGraph    = eligibility.graph;
     const doTemporal = eligibility.temporal;
 
+    // Next-contact intentions (D2 step 1): only on a live turn in my human's own
+    // room with my human speaking. Then Unruh gets when this contact started and
+    // lists what's waiting. Anywhere else no contact is passed, so nothing is.
+    // Read BEFORE the lookups below start: an await between starting them and the
+    // allSettled that listens for their failure let a failed one go unheard, and
+    // with Phylactery down that ended the whole process on a live turn (0.14.171).
+    const nextContactOn = liveTurn && !staticOnly && !gated && wardSpeaking && nextContactEnabled();
+    let contactSince = null;
+    if (nextContactOn) {
+      const sinceMs = await readContactSinceMs();
+      if (Number.isFinite(sinceMs)) contactSince = wardLocalNowISO(wardTimeZoneSetting(), sinceMs);
+    }
+
     if (mcpClient) {
       const extras = staticOnly ? '' : [
         doMemory  ? 'memory_search'      : null,
@@ -2043,16 +2059,6 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       console.error('[thalamus] idle-mode check failed (defaulting to non-idle):', err?.message ?? err);
     }
     if (isIdle) console.log(`[thalamus] idle mode active (last user msg: ${lastUserMessageAt})`);
-    // Next-contact intentions (D2 step 1): only on a live turn in my human's own
-    // room with my human speaking. Then Unruh gets when this contact started,
-    // closes the 'said' ones an earlier turn showed, and lists what's waiting.
-    // Anywhere else no contact is passed, so nothing is listed or closed.
-    const nextContactOn = liveTurn && !staticOnly && !gated && wardSpeaking && nextContactEnabled();
-    let contactSince = null;
-    if (nextContactOn) {
-      const sinceMs = await readContactSinceMs();
-      if (Number.isFinite(sinceMs)) contactSince = wardLocalNowISO(wardTimeZoneSetting(), sinceMs);
-    }
     const unruhArgs = { now: nowTs, ...(isIdle ? { mode: 'idle' } : {}), ...(contactSince ? { contact_since: contactSince } : {}) };
     const unruhPromise = (unruhClient && !staticOnly && doTemporal)
       ? Promise.race([
@@ -2346,7 +2352,9 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       // Same rule as above: their own room, them speaking, a live turn.
       if (!gated && contactSince) {
         const habit = formatPracticeLine(practiceFor(temporalPayload?.intentions_practice, userMessage, { today: contactSince.slice(0, 10) }));
-        if (habit) temporalLines = [temporalLines, habit].filter(Boolean).join('\n\n');
+        // What I got done on my own since we last talked, once (project-sitting.js).
+        const worked = await takeWorkedOnBlock().catch(() => '');
+        temporalLines = [temporalLines, worked, habit].filter(Boolean).join('\n\n');
       }
     } catch (err) {
       console.error('[thalamus] temporal assembly failed (defaulting to empty):', err?.message ?? err);

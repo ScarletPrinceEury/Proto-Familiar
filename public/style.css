@@ -125,6 +125,8 @@ body {
   border-radius: var(--radius-sm);
   color: var(--text);
 }
+/* In a column (the log tabs) the row width above would become a height. */
+.ke-pane > .vl-search { flex: 0 0 auto; }
 .vl-count { font-size: 0.76rem; color: var(--text-dim); white-space: nowrap; }
 .vl-grant-known {
   display: grid;

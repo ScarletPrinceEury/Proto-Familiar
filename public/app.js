@@ -286,6 +286,7 @@ const state = {
   // PROTO_FAMILIAR_PONDERING_DISABLED=1 env var on the server.
   ponderingEnabled:        true,
   ponderingIntervalScale:  1,
+  projectSittingsPerDay:   2,     // times a day my Familiar works on its own projects, with its tools (0.14.171)
   // Chance [0,1] a free-cycle ponder hops to a related topic (a thread edge)
   // instead of staying on its weighted pick — Settings → "Wander chance".
   ponderThreadChance:      0.35,
@@ -647,7 +648,7 @@ const SERVER_SYNCED_KEYS = [
   'browseSiteMode', 'browseSiteList', 'browseConfirmDomains', 'browseConfirmMode',
   'phylacteryConnectionId', 'phylacteryLlmMaxTokens', 'phylacteryLlmTimeoutS', 'identityBudgetTokens', 'identityGraduationPaused',
   'thalamusDynamicDepth', 'handoffEnabled',
-  'ponderingEnabled', 'ponderingIntervalScale', 'ponderThreadChance', 'followupsEnabled',
+  'ponderingEnabled', 'ponderingIntervalScale', 'projectSittingsPerDay', 'ponderThreadChance', 'followupsEnabled',
   'ponderWebEnabled', 'ponderWebRoundsPerTick', 'ponderWebReadsPerDay',
   'warmthEnabled', 'warmthQuietHoursStart', 'warmthQuietHoursEnd',
   'avatarEnabled', 'avatarMoodHoldHours',
@@ -914,6 +915,7 @@ function closeConnectionsModal() {
 // always uses the primary + fallbacks and isn't listed.
 const FEATURE_CONNECTIONS = [
   { key: 'pondering',      label: 'Autonomous pondering' },
+  { key: 'projects',       label: 'Working on its own projects' },
   { key: 'memorization',   label: 'Memorization & coverage sweep' },
   { key: 'triage',         label: 'Crisis triage (safety check-ins)' },
   { key: 'reachout',       label: 'Warm reach-outs' },
@@ -5100,6 +5102,10 @@ function readSettingsFromUI() {
     const n = parseFloat($('pondering-scale').value);
     state.ponderingIntervalScale = Number.isFinite(n) && n >= 1 && n <= 10 ? n : 1;
   }
+  if ($('project-sittings')) {
+    const n = parseInt($('project-sittings').value, 10);
+    state.projectSittingsPerDay = Number.isFinite(n) ? Math.max(0, Math.min(8, n)) : 2;
+  }
   if ($('pondering-thread-chance')) {
     const n = parseInt($('pondering-thread-chance').value, 10);
     state.ponderThreadChance = Number.isFinite(n) && n >= 0 && n <= 100 ? n / 100 : 0.35;
@@ -5363,6 +5369,7 @@ function writeSettingsToUI() {
   setIfNotFocused($('streaming-toggle'),'checked', state.streaming);
   if ($('handoff-toggle')) setIfNotFocused($('handoff-toggle'), 'checked', state.handoffEnabled !== false);
   if ($('pondering-toggle')) setIfNotFocused($('pondering-toggle'), 'checked', state.ponderingEnabled !== false);
+  if ($('project-sittings')) setIfNotFocused($('project-sittings'), 'value',   state.projectSittingsPerDay ?? 2);
   if ($('pondering-scale'))  setIfNotFocused($('pondering-scale'),  'value',   state.ponderingIntervalScale ?? 1);
   if ($('pondering-thread-chance')) {
     const pct = Math.round((state.ponderThreadChance ?? 0.35) * 100);
@@ -7067,7 +7074,7 @@ function init() {
   const settingsIds = [
     'provider-select', 'base-url-input', 'api-key', 'model-input', 'streaming-toggle',
     'temperature', 'max-tokens', 'thalamus-dynamic-depth', 'handoff-toggle',
-    'pondering-toggle', 'pondering-scale', 'pondering-thread-chance', 'ponder-web-toggle', 'ponder-web-reads',
+    'pondering-toggle', 'pondering-scale', 'project-sittings', 'pondering-thread-chance', 'ponder-web-toggle', 'ponder-web-reads',
     'ponder-consolidation-toggle',
     'warmth-toggle', 'warmth-quiet-start', 'warmth-quiet-end',
     'avatar-toggle', 'avatar-hold-hours',
@@ -7500,6 +7507,7 @@ function init() {
     el.addEventListener('click', () => loopsSwitchTab(el.dataset.loopsTab));
   });
   $('loops-search-noticing')?.addEventListener('input',  () => renderLoopsLog('noticing'));
+  $('loops-search-sittings')?.addEventListener('input',  () => renderLoopsLog('sittings'));
   $('loops-search-reachout')?.addEventListener('input',  () => renderLoopsLog('reachout'));
   $('loops-search-triage')?.addEventListener('input',    () => renderLoopsLog('triage'));
   $('loops-search-pagewatch')?.addEventListener('input', () => renderLoopsLog('pagewatch'));
@@ -14399,9 +14407,10 @@ async function teLoadRounds() {
 // and a stuck one don't look the same from here. Each log's raw fetch is
 // cached so a per-log filter box re-renders instantly on every keystroke
 // instead of re-fetching (the shared list-search pattern).
-const LOOPS_TABS = ['noticing', 'reachout', 'triage', 'pagewatch', 'discord', 'turns', 'vision'];
+const LOOPS_TABS = ['noticing', 'sittings', 'reachout', 'triage', 'pagewatch', 'discord', 'turns', 'vision'];
 const LOOPS_LOG_ENDPOINTS = {
   noticing:  '/api/noticing-events',
+  sittings:  '/api/project-sittings',
   reachout:  '/api/reachout-events',
   triage:    '/api/triage-events',
   pagewatch: '/api/page-watch-events',
@@ -14683,6 +14692,18 @@ function loopsRowSummary(kind, e) {
       ward_active: 'stood down — my human is active',
     };
     return { at, label: REASONS[e.reason] || (e.reason || '—'), meta: e.error ? `error: ${e.error}` : '', reason: e.messagePreview || '' };
+  }
+  if (kind === 'sittings') {
+    const word = { done: 'finished', progress: 'got further with', blocked: 'got stuck on' };
+    const rs = Array.isArray(e.results) ? e.results : [];
+    const named = (r) => { const w = String(r.what || r.id); return w.length > 120 ? `${w.slice(0, 119)}…` : w; };
+    const label = rs.length ? rs.map(r => `${word[r.outcome] || r.outcome}: ${named(r)}`).join(' · ') : (e.error ? 'didn\'t get going' : 'nothing written down');
+    const n = Array.isArray(e.tools) ? e.tools.length : 0;
+    const bits = [`${n} tool call${n === 1 ? '' : 's'}`, Number.isFinite(e.ms) ? `${Math.max(1, Math.round(e.ms / 60000))} min` : ''];
+    if (Number.isFinite(e.usage?.prompt_tokens)) bits.push(`${Math.round((e.usage.prompt_tokens + (e.usage.completion_tokens || 0)) / 1000)}k tokens`);
+    if (e.connection) bits.push(e.connection);
+    if (e.timedOut) bits.push('ran out of time');
+    return { at, label, meta: bits.filter(Boolean).join(' · '), reason: rs.map(r => r.note).filter(Boolean).join('\n') || e.error || '' };
   }
   if (kind === 'triage') {
     const label = e.acted ? 'reached out' : (e.reason === 'llm_said_wait' ? 'considered, chose to wait' : (e.reason || '—'));
