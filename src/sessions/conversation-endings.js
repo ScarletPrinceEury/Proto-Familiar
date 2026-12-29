@@ -48,7 +48,7 @@ export function handoffCaller(settings = readSettingsSync(), { withIdentity = tr
     return callProviderChat({
       provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
       messages: familiarDeliberationMessages({ identity, body: substituteMacros(body, settings), cue }),
-      temperature: 0.3, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+      temperature: 0.3, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'handoff',
     });
   };
 }

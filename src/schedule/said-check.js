@@ -101,7 +101,7 @@ async function defaults() {
   ]);
   return {
     readSettings: readSettingsSync,
-    askModel: (prompt, settings) => askSmallModel(prompt, settings, { cue: '(checking what I just said)' }),
+    askModel: (prompt, settings) => askSmallModel(prompt, settings, { where: 'said check', cue: '(checking what I just said)' }),
     complete: completeIntention,
     markSurfaced: markIntentionsSurfaced,
     log: (entry) => appendJsonl(path.join(REPO_ROOT, 'logs', 'said-events.jsonl'), entry),

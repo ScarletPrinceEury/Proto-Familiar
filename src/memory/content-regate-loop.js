@@ -68,7 +68,7 @@ async function runTick() {
     // reasoning-content recovery. temperature low — this is careful judgment.
     callLLM: (messages) => callProviderChat({
       provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-      messages, temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn),
+      messages, temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'private-notes review',
     }),
     updateMemory: ({ id, audience, contentTag }) => updateMemoryById({
       id, ...(audience ? { audience } : {}), ...(contentTag ? { contentTag } : {}),

@@ -7548,6 +7548,7 @@ function init() {
   $('loops-search-pagewatch')?.addEventListener('input', () => renderLoopsLog('pagewatch'));
   $('loops-search-discord')?.addEventListener('input',   () => renderLoopsLog('discord'));
   $('loops-search-turns')?.addEventListener('input',     () => renderLoopsLog('turns'));
+  $('loops-search-calls')?.addEventListener('input',     () => renderLoopsLog('calls'));
   $('loops-search-vision')?.addEventListener('input',    () => renderLoopsLog('vision'));
 
   // Trigger tracer (regex/keyword diagnostic)
@@ -14442,7 +14443,7 @@ async function teLoadRounds() {
 // and a stuck one don't look the same from here. Each log's raw fetch is
 // cached so a per-log filter box re-renders instantly on every keystroke
 // instead of re-fetching (the shared list-search pattern).
-const LOOPS_TABS = ['noticing', 'sittings', 'reachout', 'triage', 'pagewatch', 'discord', 'turns', 'vision'];
+const LOOPS_TABS = ['noticing', 'sittings', 'reachout', 'triage', 'pagewatch', 'discord', 'turns', 'calls', 'vision'];
 const LOOPS_LOG_ENDPOINTS = {
   noticing:  '/api/noticing-events',
   sittings:  '/api/project-sittings',
@@ -14451,6 +14452,7 @@ const LOOPS_LOG_ENDPOINTS = {
   pagewatch: '/api/page-watch-events',
   discord:   '/api/discord-writes',
   turns:     '/api/turn-diagnostics',
+  calls:     '/api/model-calls?limit=300',
   vision:    '/api/vision-events',
 };
 // kind -> array (loaded) | null (failed — distinct from "loaded, empty") | undefined (not yet loaded)
@@ -14782,7 +14784,27 @@ function loopsRowSummary(kind, e) {
       + (r.calls?.length ? ` (${r.dropped ? 'dropped' : 'ran'}: ${r.calls.join(', ')})` : '')).join(' · ');
     return { at, label, meta: bits.filter(Boolean).join(' · '), reason };
   }
+  if (kind === 'calls') return modelCallRow(e);
   return { at, label: '—', meta: '', reason: '' };
+}
+
+// One request to a model (model-log.js), in words.
+function modelCallRow(e) {
+  const secs = (s) => (s < 90 ? `${s} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`);
+  const cache = e.status == null || e.status >= 400 ? (e.status ? `refused (${e.status})` : 'no answer')
+    : e.cached == null || !(e.in > 0) ? 'the provider didn\'t say what came from cache'
+    : e.cached === 0 ? `nothing from cache (${e.in.toLocaleString()} tokens)`
+    : `${Math.round(100 * Math.min(e.cached, e.in) / e.in)}% of ${e.in.toLocaleString()} tokens from cache`;
+  const meta = [e.model, Number.isFinite(e.ms) ? `took ${(e.ms / 1000).toFixed(1)} s` : '', e.error || ''].filter(Boolean).join(' · ');
+  const why = [];
+  if (e.sameStart == null) why.push('first request from here since the app started');
+  else {
+    if (Number.isFinite(e.sinceLast)) why.push(`${secs(e.sinceLast)} after the last one from here`);
+    why.push(`${e.chars > 0 ? Math.round(100 * e.sameStart / e.chars) : 0}% the same as that one${e.changedAt ? `, then different from ${e.changedAt}` : ''}`);
+  }
+  if (e.between?.length) why.push(`in between: ${e.between.join(', ')}`);
+  if (e.alongside?.length) why.push(`at the same time: ${e.alongside.join(', ')}`);
+  return { at: e.at || '', label: `${e.where || 'request'}: ${cache}`, meta, reason: why.join(' · ') };
 }
 
 // How much of a turn's input the provider served from its cache, when it says

@@ -4,7 +4,9 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { EventEmitter } from 'node:events';
 import { createAudioWorker, DEFAULT_THREADS } from '../src/voice/audio-worker-host.js';
+import { encodeJson, createFrameReader } from '../src/voice/audio-frame.js';
 
 /**
  * A stub child that speaks the real framed protocol but runs no models.
@@ -209,6 +211,39 @@ test('stop() is not a crash — it does not trigger a restart', async () => {
     const back = await w.request({ op: 'ping' }, { timeoutMs: 3000 });
     assert.equal(back.ok, true, 'and turning voice back on works');
   } finally { w.stop(); await cleanup(); }
+});
+
+test('an old worker that ends late leaves the new one\'s requests alone', async () => {
+  // Off and straight back on: the first process reports its end only after the
+  // second has been asked something. Its end used to fail that request.
+  const procs = [];
+  const spawnImpl = () => {
+    const proc = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), asked: [], kill() {} });
+    const reader = createFrameReader({ onFrame: (f) => proc.asked.push(f.message) });
+    proc.stdin = { write: (b) => reader.push(b), end() {} };
+    proc.answer = () => { const m = proc.asked.shift(); proc.stdout.emit('data', encodeJson({ reqId: m.reqId, ok: true })); };
+    procs.push(proc);
+    return proc;
+  };
+  const events = [];
+  const w = createAudioWorker({ spawnImpl, idleMs: 0, backoffMs: [5], onEvent: (e) => events.push(e.type) });
+  const asked = async (i) => { while (!procs[i]?.asked.length) await new Promise((r) => setImmediate(r)); };
+  try {
+    const first = w.request({ op: 'ping' });
+    await asked(0);
+    procs[0].answer();
+    assert.equal((await first).ok, true);
+
+    w.stop();
+    w.resume();
+    const second = w.request({ op: 'ping' }, { timeoutMs: 3000 });
+    await asked(1);
+    procs[0].stdout.emit('data', encodeJson({ op: 'state', loadedModels: ['old'] }).subarray(0, 5));   // a torn last word
+    procs[0].emit('exit', null, 'SIGTERM');
+    procs[1].answer();
+    assert.deepEqual([(await second).ok, w.status().running], [true, true]);
+    assert.ok(!events.includes('restarting'));
+  } finally { w.stop(); }
 });
 
 test('the thread caps reach the worker as environment, not as hope', async () => {

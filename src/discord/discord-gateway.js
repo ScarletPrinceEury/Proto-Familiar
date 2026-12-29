@@ -115,6 +115,7 @@ import { takeReplyMood } from '../avatar/avatar-state.js';
 import { noteReply } from '../avatar/avatar-feed.js';
 import { buildTimeAnchorBlock } from '../../relative-time.js';
 import { modelSignal } from '../diagnostics/model-signal.js';
+import { startModelCall } from '../diagnostics/model-log.js';
 import { readWeatherNowLine, readWeatherVagueLine } from '../weather/weather-mirror.js';
 import { sanitizeExternal } from '../../injection-guard.js';
 import { recordEvent as hippoRecord } from '../memory/hippocampus.js';
@@ -464,7 +465,7 @@ async function fireRevisit(item) {
   ], { conn, settings, audienceTag, audienceVisible });
   recordOutgoingPrompt('discord-revisit', { messages: apiMessages, model: conn?.model, provider: conn?.provider });
 
-  const rawReply = await callChat({ conn, messages: apiMessages, settings });
+  const rawReply = await callChat({ conn, messages: apiMessages, settings, sessionId: session.sessionId ?? null });
 
   if (isAmbientAbstain(rawReply)) {
     console.log(`[discord] revisit: dropped (abstained) in ${item.locationKey}`);
@@ -1393,7 +1394,7 @@ export function providerFailureNote(err) {
 // names the caller in the timeout log line; only a Discord turn's timeout is
 // recorded on the gateway status the Village panel shows (noticing also uses
 // this call, and its timeouts are not a Discord problem).
-export async function callChatRaw({ conn, messages, settings, tools, signal, timeoutMs, surface = 'discord' }) {
+export async function callChatRaw({ conn, messages, settings, tools, signal, timeoutMs, surface = 'discord', sessionId = null }) {
   const url = resolveProviderUrl(conn);
   if (!url) throw new Error(`unknown provider: ${conn.provider}`);
   const effort = resolveReasoningEffort(conn);
@@ -1409,6 +1410,7 @@ export async function callChatRaw({ conn, messages, settings, tools, signal, tim
   const wardName = (settings?.userName || '').trim() || 'my human';
   const send = async (msgs) => {
     const t0 = Date.now();
+    const logged = startModelCall({ where: surface, sessionId, provider: conn.provider, model: conn.model.trim(), tools, messages: msgs });
     let resp, text;
     try {
       resp = await fetch(url, {
@@ -1430,7 +1432,9 @@ export async function callChatRaw({ conn, messages, settings, tools, signal, tim
         signal: fetchSignal(),
       });
       text = await resp.text();
+      logged.done({ resp, text });
     } catch (err) {
+      logged.done({ resp, error: err });
       // A deadline expiry is a failure that matters — say so loudly, and on the
       // status the Village panel shows, so a hung provider never reads as calm.
       if (isTimeoutError(err)) {
@@ -1487,8 +1491,8 @@ export function discordPromptParts({ staticBlock = '', coreSeg = '', lore = {}, 
 
 // Every Discord-turn call is bounded per round-trip; `signal` adds the turn's
 // own deadline when the caller runs inside one (enqueueTurn).
-async function callChat({ conn, messages, settings, signal }) {
-  const data = await callChatRaw({ conn, messages, settings, signal, timeoutMs: DISCORD_CALL_TIMEOUT_MS });
+async function callChat({ conn, messages, settings, signal, sessionId = null }) {
+  const data = await callChatRaw({ conn, messages, settings, signal, timeoutMs: DISCORD_CALL_TIMEOUT_MS, sessionId });
   // extractTurnReply recovers an answer a proxy parked in reasoning_content, but
   // will NOT surface raw chain-of-thought when a thinking model ran out of budget
   // mid-thought (finish_reason=length, empty content) — that's the GLM-5.3
@@ -3470,7 +3474,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   });
   const viaTools = walker(true);
   const viaPlain = walker(false);
-  const plainReply = (msgs) => viaPlain(async (c) => callChat({ conn: c, messages: await messagesFor(c, msgs), settings, signal: turnSignal }));
+  const plainReply = (msgs) => viaPlain(async (c) => callChat({ conn: c, messages: await messagesFor(c, msgs), settings, signal: turnSignal, sessionId: session.sessionId ?? null }));
   // What my human reads when nothing came back: one connection's own reason, or
   // what each of them said when several were tried and all failed. Connection
   // names are my human's own business, so a shared room gets the plain note.
@@ -3619,7 +3623,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
           return viaTools(async (c) => callChatRaw({
             conn: c, messages: await messagesFor(c, msgs), settings,
             tools: opts?.forceText ? undefined : (roundTools ?? discordTools),
-            signal: turnSignal, timeoutMs: DISCORD_CALL_TIMEOUT_MS,
+            signal: turnSignal, timeoutMs: DISCORD_CALL_TIMEOUT_MS, sessionId: session.sessionId ?? null,
           }));
         },
         baseMessages: apiMessages,

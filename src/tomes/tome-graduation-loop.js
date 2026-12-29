@@ -115,7 +115,7 @@ async function callLLM({ provider, apiKey, model, baseUrl, identity, body }) {
       body,
       cue: '(a quiet moment to tidy my tomes)',
     }),
-    temperature: 0.3, maxTokens: 3000,
+    temperature: 0.3, maxTokens: 3000, where: 'tome graduation',
   });
 }
 

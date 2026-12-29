@@ -26,6 +26,7 @@
 
 import { resolveProviderUrl, authHeader } from './providers.js';
 import { isModelGoneError, noteModelGone } from './src/util/models-gone.js';
+import { startModelCall } from './src/diagnostics/model-log.js';
 
 const DEFAULT_MAX_TOKENS = 4000;
 
@@ -213,6 +214,7 @@ export async function callProviderChat({
   maxTokens = DEFAULT_MAX_TOKENS, temperature = 0.7, fetchFn = fetch,
   reasoningEffort = null,
   timeoutMs = null, signal = null,
+  where = 'background',   // who is asking, for the request log only (model-log.js); never sent
 }) {
   const url = resolveProviderUrl({ provider, baseUrl });
   if (!url) throw new Error(`Unknown provider: ${provider}`);
@@ -221,6 +223,7 @@ export async function callProviderChat({
   // null/undefined → the default bound; only an explicit 0 opts out.
   const fetchSignal = deadlineSignal({ signal, timeoutMs: timeoutMs ?? providerCallTimeoutMs() });
   const t0 = Date.now();
+  const logged = startModelCall({ where, provider, model: String(model ?? '').trim(), messages: msgs });
   let resp, text;
   try {
     resp = await fetchFn(url, {
@@ -246,7 +249,9 @@ export async function callProviderChat({
     // The body read is under the same signal — a trickle after the headers is
     // exactly the case the deadline exists for.
     text = await resp.text();
+    logged.done({ resp, text });
   } catch (err) {
+    logged.done({ resp, error: err });
     if (isTimeoutError(err) && !signal?.aborted) {
       const e = new Error(`Provider ${provider} (${String(model ?? '').trim()}) gave no complete answer within ${((Date.now() - t0) / 1000).toFixed(1)}s — stopped waiting`, { cause: err });
       e.name = 'TimeoutError';
