@@ -236,17 +236,21 @@ export function createAudioWorker({
         },
       });
 
-      proc.stdout.on('data', (chunk) => reader?.push(chunk));
+      proc.stdout.on('data', (chunk) => { if (child === proc) reader?.push(chunk); });
       proc.stderr.on('data', (chunk) => emit({ type: 'worker-stderr', text: String(chunk).trim().slice(0, 500) }));
 
       proc.on('error', (err) => emit({ type: 'worker-error', detail: String(err?.message ?? err) }));
 
       proc.on('exit', (code, signal) => {
-        const wasChild = child === proc;
-        if (wasChild) { child = null; reader = null; }
+        // One we already let go (stop, idle) can end after the next one has
+        // started. Its own requests were settled then; what's pending now
+        // belongs to the next one (0.14.178).
+        if (child !== proc) return;
+        child = null;
+        reader = null;
         clearIdle();
         failPending('worker-died', `exited ${signal ?? code}`);
-        if (stopped || !wasChild) return;
+        if (stopped) return;
 
         emit({ type: 'exit', code, signal });
         if (!recordCrash(code, signal)) {
