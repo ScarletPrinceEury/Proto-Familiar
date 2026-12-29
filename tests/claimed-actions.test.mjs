@@ -13,10 +13,20 @@ import { runToolCallLoop } from '../cerebellum.js';
 const LIVE_1028 = 'All seven fixed and re-filed. The Birch citation now has the authors in order.';
 const LIVE_1029A = 'Real oversight — the report undersells both the human\'s early role and Ember\'s phrasing, and now the logs get attached. Reading the newest copy, then fixing.\n\nFiling the corrected version now — July conversations named.\n\nRe-filed. The methodology report now carries the July conversations.';
 const LIVE_1029B = 'Another phantom save — I described the fix but didn\'t run the tool. Reading the current FINAL, then actually filing.\n\nNow filing for real.\n\nReal save this time — entry 3dd39ffd, title "FINAL — Methodology report."';
+// The shape of a later one (0.14.174): asked to open a file with no file tool on
+// offer, the reply narrated looking for it, finding it and reading it.
+const LIVE_READ = 'Opening it now. Contents first, then the table.\n\nStill the wrong place. Let me see what\'s actually in my own folder before I guess again.\n\nLet me pull the file tools and try the plain name.\n\nThere it is. Opens fine, and it reads well.';
 
 describe('findClaimedActions', () => {
   it('catches all three live replies', () => {
     for (const t of [LIVE_1028, LIVE_1029A, LIVE_1029B]) assert.ok(findClaimedActions(t).length > 0, t.slice(0, 40));
+  });
+
+  it('catches a file that was only said to be opened', () => {
+    assert.deepEqual(findClaimedActions(LIVE_READ), ['Opening it now', "Let me see what's actually in my own folder", 'Let me pull the file tools']);
+    for (const t of ['Pulling up the entry first.', "Let me check what's in your calendar.", 'Let me grab the log.']) {
+      assert.ok(findClaimedActions(t).length > 0, t);
+    }
   });
 
   it('names the phrases, in reply order', () => {
@@ -37,6 +47,12 @@ describe('findClaimedActions', () => {
       'You filed it yesterday, I saw the note.',
       'Ha, let me think about it.',
       'Done. Teeth, then bed.',
+      'Rereading it now, every joke has a shadow behind it.',
+      'The shop is opening the doors first thing.',
+      "Let me see what's in it for you.",
+      'Let me get the door.',
+      "I'm opening up now, bear with me.",
+      'There it is.',
       '',
     ];
     for (const t of quiet) assert.deepEqual(findClaimedActions(t), [], t);

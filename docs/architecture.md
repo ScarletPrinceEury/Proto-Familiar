@@ -631,7 +631,8 @@ Currently owns:
   loops check the round that would end the turn with the same pure gate,
   `unbackedClaims`: no tool ran this turn, the round has no calls, tools were
   on offer, not the closing round, and a narrow first-person matcher finds an
-  announced or finished tool-shaped action. Then ONE more round runs, tools
+  announced or finished tool-shaped action (saving, filing, reading, and since
+  0.14.174 opening a file or looking in a folder). Then ONE more round runs, tools
   still on, with `claimCheckNote` (a plain app fact) after the claimed reply.
   `runToolCallLoop` (web non-stream, the bridge, Discord, noticing) replaces
   the reply with the retry's, so nobody sees the claim; the streaming loop has

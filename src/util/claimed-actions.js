@@ -30,6 +30,9 @@ const WRITE = 're-?file|file|save|store|log|write (?:it|that|this) down|schedule
 // about a message already in front of me doesn't.
 const READ = 're-?read|read|open|pull up|look up|search|fetch|grab|check';
 const STORE = '(?:tome|entry|entries|note|notes|memory|memories|file|files|log|logs|report|draft|section|FINAL|schedule|calendar|reminder|copy|version|list)';
+// Things I open with a tool, so "opening the doors now" and "let me get the door"
+// don't count.
+const OPENABLE = '(?:tools?|files?|folder|logs?|entry|entries|tome|report|draft|list)';
 const DONE = 're-?filed|filed|saved|stored|logged|updated|edited|scheduled|deleted|removed|written|added|created|set up';
 // A sentence of its own ("Re-filed."). Narrower than DONE: "Noted." and
 // "Added." are everyday chat.
@@ -42,6 +45,13 @@ const PATTERNS = [
   new RegExp(`\\blet me (?:just |quickly |now |actually )?(?:${WRITE})\\b`, 'i'),
   // "let me read the current FINAL" / "let me check my notes"
   new RegExp(`\\blet me (?:just |quickly |now |actually )?(?:${READ})\\b(?:\\s+\\S+){0,3}?\\s+${STORE}\\b`, 'i'),
+  // "Opening it now" / "pulling up the entry first" (0.14.174): a file that was
+  // only said to be opened. Not "rereading it now", which is everyday chat.
+  new RegExp(`\\b(?:opening|pulling up|looking up) (?:it|that|them|the (?:[\\w-]+ )?${OPENABLE}) (?:now|first(?! thing))\\b`, 'i'),
+  // "let me pull the file tools" / "let me grab the log"
+  new RegExp(`\\blet me (?:just |quickly |now |actually )?(?:pull|grab|get|open) (?:up )?the (?:[\\w-]+ ){0,2}${OPENABLE}\\b`, 'i'),
+  // "let me see what's actually in my own folder"
+  /\blet me (?:see|look at|check) what(?:'s|’s| is) (?:actually )?in (?:my|the|your) (?:own )?(?:folder|files?|logs?|tomes?|calendar|schedule|pantry|list)\b/i,
   // "Now filing for real" / "filing it now" / "saving that first"
   /\bnow (?:actually )?(?:re-?filing|filing|saving|storing|logging|reading|re-?reading|updating|editing|writing|scheduling|deleting)\b/i,
   /\b(?:re-?filing|filing|saving|storing|logging|updating|scheduling|deleting) (?:it |that |this |them )?(?:now|first|for real)\b/i,
