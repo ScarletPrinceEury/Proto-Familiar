@@ -906,5 +906,48 @@ import { explainSelection } from '../tool-surfacing.js';
   assert.ok(!selectModules({ turnText: 'remember to drink water' }).has('files'), 'a plain reminder is not a look back');
 }
 
+{
+  // A tool called by its name brings itself up (0.14.173). A message once said
+  // "read_file with path notes.md opens it" and none of its words brought the
+  // file tools, so nothing was opened. Every tool in the map, so a new one is
+  // covered the day it's added.
+  const quiet = { turnText: 'xx', dynamicBlock: '' };
+  assert.equal(selectModules(quiet).size, 0);
+  for (const [name, mod] of Object.entries(TOOL_MODULES)) {
+    const got = selectModules({ turnText: `xx ${name} xx` });
+    if (mod === CORE) assert.equal(got.has(CORE), false, `${name} is always there, nothing to bring up`);
+    else assert.ok(got.has(mod), `${name} should bring up ${mod}`);
+  }
+  // Written the way people write it: in backticks, with brackets, in capitals.
+  for (const turnText of ['use `browse_open` xx', 'browse_open(url) xx', 'BROWSE_OPEN xx']) {
+    assert.ok(selectModules({ turnText }).has('browser'), turnText);
+  }
+  // Part of a longer name isn't the tool.
+  assert.ok(!selectModules({ turnText: 'my_browse_opener xx' }).has('browser'));
+  assert.ok(!selectModules({ turnText: 'browse_open_later xx' }).has('browser'));
+  // The tracer says why.
+  const why = explainSelection({ turnText: 'xx browse_open xx' }).find(e => e.via === 'tool-name');
+  assert.deepEqual([why.module, why.textMatches], ['browser', ['browse_open']]);
+}
+
+{
+  // A file's name, or a folder, brings the file tools (0.14.173).
+  for (const turnText of [
+    "It's saved as Notes.md, have a look",
+    'xx tomes/.garden.json xx',
+    'xx C:\\Stuff\\plan.v2.txt xx',
+    'xx `logs/night.jsonl` xx',
+    'I put it in the Proto-Familiar folder',
+    'xx from our shared folder xx',
+  ]) assert.ok(selectModules({ turnText }).has('files'), turnText);
+  // An address on the web, a file read_file can't open, and plain words don't.
+  for (const turnText of [
+    'xx https://example.org/data/list.json xx',
+    'xx letter.pdf xx',
+    'xx the laundry is in a big pile xx',
+    'xx readme at example.com xx',
+  ]) assert.ok(!selectModules({ turnText }).has('files'), turnText);
+}
+
 console.log('[tool-surfacing] All tests passed');
 
