@@ -13,6 +13,7 @@
 import { randomUUID } from 'node:crypto';
 import { extractTurnReply } from '../../llm-call.js';
 import { anyConnectionFallback, connectionLabel, fullConnectionChain } from '../util/connection-chain.js';
+import { noteAnswered, noteNobodyAnswered } from '../safety/unreachable.js';
 import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { toApiHistory } from '../sessions/turn-record.js';
 import { turnMessages } from '../sessions/session-log.js';
@@ -202,7 +203,7 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
       }
       if (!res.ok) {
         log(`voice turn /api/chat returned ${res.status}: ${JSON.stringify(data)?.slice(0, 300)}`);
-        return { reply: '', finishReason: null, httpOk: false, status: res.status, retryAfter: res.headers?.get?.('retry-after') ?? null };
+        return { reply: '', finishReason: null, httpOk: false, status: res.status, error: `returned ${res.status}: ${JSON.stringify(data)?.slice(0, 200)}`, retryAfter: res.headers?.get?.('retry-after') ?? null };
       }
       if (Array.isArray(data?._turnRecord?.messages)) {
         handBack({ messages: data._turnRecord.messages, prior: data._priorTurnRecord ?? null, alreadyRan: false });
@@ -248,13 +249,19 @@ export function createVoiceChatTurn({ port, readSettings, connectionForFeature, 
 
     try {
       let out = { reply: '' };
+      const tries = [];
       for (const [i, conn] of chain.entries()) {
         out = await tryConnection(conn);
+        tries.push({ ...connectionLabel(conn), ok: out.httpOk === true || out.status === 409, error: out.error ?? '' });
         // Answered, or its tools already ran on an earlier send (409): done. The
         // one timer bounds every connection together, so a call never hangs on.
         if (out.reply || out.status === 409) break;
         const next = chain[i + 1];
         if (next) log(`${connectionLabel(conn).connection} gave no answer${out.status ? ` (HTTP ${out.status})` : ''} — trying ${connectionLabel(next).connection}`);
+      }
+      if (!speaker) {
+        if (tries.some(t => t.ok)) noteAnswered({ connection: tries.find(t => t.ok).connection });
+        else noteNobodyAnswered({ tries, where: 'when you spoke on a call' });
       }
       if (!out.reply) { log(`voice turn still no content after ${Date.now() - started}ms — staying silent so the call can reset`); return null; }
       return out.reply;

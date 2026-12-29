@@ -744,6 +744,11 @@
           <input type="checkbox" id="any-connection-toggle" checked>
         </div>
         <p class="field-hint">Covers replies to me here, on Discord and in calls, and my Familiar's safety checks. Without it, those stop when the ticked ones are used up. Other people's messages never go past the ticked ones.</p>
+        <div class="field-row" style="margin-top:8px">
+          <label for="unreachable-alert-toggle">Tell me when no connection can answer</label>
+          <input type="checkbox" id="unreachable-alert-toggle" checked>
+        </div>
+        <p class="field-hint">One message here and on Discord when a reply to me or a safety check has failed everywhere, and one when it works again. It comes from the app, not my Familiar. When concern for me is high, it includes crisis lines. Nobody else is contacted.</p>
 
         <h3 class="section-label" style="margin-top:16px">Which connection each feature uses</h3>
         <p class="field-hint">Every background job that calls a model can run on its own connection — handy for pointing cheap/idle work at a cheaper model while chat stays on your best one. "Primary" means it follows your primary connection above.</p>

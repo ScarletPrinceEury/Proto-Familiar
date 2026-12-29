@@ -115,7 +115,9 @@ import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
 import { usableConnection } from './src/util/models-gone.js';
-import { anyConnectionFallback, chainCaller, fullConnectionChain } from './src/util/connection-chain.js';
+import { anyConnectionFallback, chainCaller, connectionLabel, fullConnectionChain } from './src/util/connection-chain.js';
+import { noteAnswered, noteNobodyAnswered } from './src/safety/unreachable.js';
+import { crisisResourcesText } from './src/safety/crisis-lines.js';
 import { scheduleBatch, intentionBatch, memoryBatch } from './src/tools/batch-delete.js';
 import { rekeyPonderingUids } from './src/pondering/pondering.js';
 import { pushIcsViaCli, resolveWriteCommand } from './src/gcal/gcal-source.js';
@@ -610,6 +612,7 @@ export function formatItemForPush({ kind, title, body, meta, heldRelayId, sendab
              : kind === 'crisis_resources' ? '🆘'
              : kind === 'page_watch'      ? '👁'
              : kind === 'relay_held'      ? '✋'
+             : kind === 'unreachable'     ? '🔌'
              : '📨';
   const head = title ? `${lead} **${title}**` : lead;
   // A held relay my human can okay from their DM (held-relays.js).
@@ -991,7 +994,7 @@ export async function callTriageDeliberation({
   } catch (err) {
     const error = err?.message ?? String(err);
     console.warn(`[triage] deliberation call failed on ${calls.length || 'no'} connection(s) (safe default: wait):`, error);
-    return { ok: false, decision: { action: 'wait', failed: true, error, ...(calls.length > 1 ? { calls } : {}) } };
+    return { ok: false, decision: { action: 'wait', failed: true, error, ...(calls.length > 1 ? { calls } : {}) }, tries: calls };
   }
 }
 
@@ -1271,7 +1274,15 @@ The "message" field (to the human) must be 1–2 sentences. First person. Authen
 
   try {
     const call = await callTriageDeliberation({ chain, messages: llmMessages, readable: parseTriageDecision });
-    if (!call.ok) return call.decision;
+    if (!call.ok) {
+      // Nobody could take this look: my human hears it from the app itself.
+      // (An answer that just couldn't be read means the connection works.)
+      if (!call.tries.some(t => /not with a decision I can read/.test(t.error ?? ''))) {
+        noteNobodyAnswered({ tries: call.tries, where: 'for a check on how you\'re doing', tier: threat?.tier ?? null });
+      }
+      return call.decision;
+    }
+    noteAnswered({ connection: call.calls?.at(-1)?.connection ?? connectionLabel(chain[0]).connection });
     const parsed = parseTriageDecision(call.text);
     // Which connections were tried rides on the decision into the event log.
     const tried = call.calls ? { calls: call.calls } : {};
@@ -1427,16 +1438,7 @@ export async function enqueueCrisisResources() {
     kind:     'crisis_resources',
     originId: `crisis-resources-${Math.floor(Date.now() / 3_600_000)}`,
     title:    'If you need immediate support',
-    body: [
-      '**Crisis resources — always available:**',
-      '',
-      '🆘 **International directory:** https://www.iasp.info/resources/Crisis_Centres/',
-      '🇺🇸 **988 Suicide & Crisis Lifeline (US):** call or text **988**',
-      '🇺🇸 **Crisis Text Line (US):** text HOME to **741741**',
-      '🇬🇧 **Samaritans (UK):** call **116 123** (free, 24/7)',
-      '🇦🇺 **Lifeline (AU):** call **13 11 14**',
-      '🌐 **findahelpline.com** — searchable global directory',
-    ].join('\n'),
+    body:     crisisResourcesText(readSettingsSync()?.wardTimeZone ?? null),
   });
 }
 

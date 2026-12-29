@@ -42,11 +42,15 @@ before(async () => {
 after(async () => { await srv?.stop(); await discord?.close(); await limited?.close(); await working?.close(); });
 
 const tail = () => srv.log().split('\n').filter((l) => /\[discord\]/.test(l)).slice(-5).join(' | ');
-async function say(content, expectPosts = 1, who = { authorId: WARD, username: 'ward', channelId: DM }) {
-  const from = discord.posts.length;
-  discord.sendMessage({ ...who, content });
-  const ok = await discord.waitForPosts(from + expectPosts, 30_000);
-  return { ok, posts: discord.posts.slice(from).map((p) => p.content) };
+// My human's own chat only: the app's alert goes to their bot DM (ALERTS).
+const ALERTS = `8${WARD}`;
+const inChat = () => discord.posts.filter((p) => p.channelId === DM).map((p) => p.content);
+const alerts = () => discord.posts.filter((p) => p.channelId === ALERTS).map((p) => p.content);
+async function say(content, expectPosts = 1) {
+  const from = inChat().length;
+  discord.sendMessage({ authorId: WARD, username: 'ward', channelId: DM, content });
+  const ok = await waitForValue(() => inChat().length >= from + expectPosts, 30_000);
+  return { ok, posts: inChat().slice(from) };
 }
 
 test('discord: my human gets an answer from the other connection, with an empty fallback order', async (t) => {
@@ -81,8 +85,30 @@ test('discord: when nobody answers, my human reads what each connection said', a
   const before = [limited.requests.length, working.requests.length];
   const r = await say('anyone?');
   assert.ok(r.ok, tail());
-  assert.match(r.posts[0], /None of the connections I can use answered: Main plan: usage limit reached; Spare: error 503/);
+  assert.match(r.posts[0], /None of the connections I can use answered: Main plan: usage limit reached, resets 2026-01-01 00:00; Spare: error 503/);
   assert.deepEqual([limited.requests.length - before[0], working.requests.length - before[1]], [1, 1], 'each asked once');
+  // …and the app says so itself, once, in their DM.
+  assert.ok(await waitForValue(() => alerts().length), 'the alert reached Discord');
+  assert.match(alerts()[0], /App notice: .* can't answer right now/);
+  assert.match(alerts()[0], /Main plan: usage limit reached.*\n- Spare: error 503/);
+  await say('still nobody?');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(alerts().length, 1, 'a second failure is not a second alert');
+  workingSays = () => ({ content: 'Back.' });
+  assert.deepEqual((await say('and now?')).posts, ['Back.']);
+  assert.ok(await waitForValue(() => alerts().length === 2), 'told when it works again');
+  assert.match(alerts()[1], /can answer again[\s\S]*Spare is answering/);
+});
+
+test('web: the page reports a message nobody answered, and the banner waits in the outbox', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const r = await srv.post('/api/unreachable/reply-failed', { tries: [{ connection: 'Main plan', provider: 'custom', model: 'main-model', error: 'fetch failed' }] });
+  assert.equal(r.status, 200);
+  const item = await waitForValue(async () => (await srv.get('/api/outbox?pending=1')).items.find((i) => i.kind === 'unreachable' && /when you wrote here/.test(i.body)));
+  assert.ok(item, `the banner is there: ${srv.log().split('\n').filter((l) => /\[unreachable\]|\[outbox\]/.test(l)).slice(-6).join(' | ')}`);
+  assert.match(item.title, /can't answer right now/);
+  assert.match(item.body, /Main plan: not reachable/);
+  assert.equal((await srv.post('/api/unreachable/reply-failed', { tries: 'nonsense' })).status, 200);
 });
 
 test('discord: someone else\'s message doesn\'t reach into my human\'s other connections', async (t) => {
