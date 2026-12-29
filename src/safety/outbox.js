@@ -24,6 +24,7 @@ import { EventEmitter } from 'events';
 import { outboxSlugId, isLegacyId } from '../../slug-ids.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
+import { readFileSteady, replaceFile } from '../util/busy-file.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_TOMES_DIR = path.join(REPO_ROOT, 'tomes');
 const FILENAME = '.outbox.json';
@@ -54,8 +55,13 @@ function withLock(fn) {
 }
 
 async function readAll(tomesDir) {
+  // Only a file that isn't there, or can't be parsed, reads as an empty queue. A
+  // file that stays busy throws instead: calling it empty here would let the
+  // next write save a queue with everything in it gone.
+  let raw;
+  try { raw = await readFileSteady(file(tomesDir)); }
+  catch (err) { if (err?.code === 'ENOENT') return []; throw err; }
   try {
-    const raw = await fsp.readFile(file(tomesDir), 'utf8');
     const data = JSON.parse(raw);
     return Array.isArray(data?.items) ? data.items : [];
   } catch {
@@ -68,7 +74,7 @@ async function writeAll(tomesDir, items) {
   const trimmed = items.slice(-HISTORY_CAP);
   const tmp = file(tomesDir) + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify({ items: trimmed }, null, 2), 'utf8');
-  await fsp.rename(tmp, file(tomesDir));
+  await replaceFile(tmp, file(tomesDir));
 }
 
 /**

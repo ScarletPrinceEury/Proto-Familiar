@@ -38,7 +38,8 @@ import { sessionSlugId } from '../../slug-ids.js';
 import { enrich, withLock, getScheduleWindow, listRecurring, getMemoriesBySubject, listVillagerTells, confirmConsentMemories, dropPendingMemories } from '../../thalamus.js';
 import { buildAvailabilityBlock, availabilityNodes } from '../schedule/schedule-availability.js';
 import { isModelGoneError, noteModelGone, usableConnection } from '../util/models-gone.js';
-import { anyConnectionFallback, chainCaller, connectionLabel, fallbackWorthy, fullConnectionChain } from '../util/connection-chain.js';
+import { anyConnectionFallback, chainCaller, connectionLabel, failureReason, fallbackWorthy, fullConnectionChain } from '../util/connection-chain.js';
+import { noteAnswered, noteNobodyAnswered } from '../safety/unreachable.js';
 import { getRegistry, DEFAULT_LOCATION_MODE, DEFAULT_ACTIVE_STRATEGY, DEFAULT_ACTIVE_COOLDOWN_SEC, locationCallMode, DEFAULT_CALL_MODE, upsertLocation } from '../village/village.js';
 import { roomGate, audienceTagFor } from '../village/audience.js';
 import { othersPresentLine } from '../village/outgoing-tripwire.js';
@@ -1329,8 +1330,7 @@ const LLM_USAGE_NOTE = "(The provider says your usage ran out, so nothing came b
 const LLM_TIMEOUT_NOTE = "(The LLM took too long to answer, so I stopped waiting. Nudge me and I'll try again.)";
 // Every connection worth trying was tried (0.14.168) — names what each one said.
 export function allConnectionsFailedNote(tries) {
-  const said = (t) => t.usageLimit ? 'usage limit reached' : /took|timed? ?out|no answer within|aborted/i.test(t.error ?? '') ? 'no answer in time' : (/returned (\d{3})/.exec(t.error ?? '')?.[1] ? `error ${/returned (\d{3})/.exec(t.error)[1]}` : 'not reachable');
-  return `(None of the connections I can use answered: ${tries.map(t => `${t.connection}: ${said(t)}`).join('; ')}. Nothing came back this time.)`;
+  return `(None of the connections I can use answered: ${tries.map(t => `${t.connection}: ${failureReason(t)}`).join('; ')}. Nothing came back this time.)`;
 }
 
 /**
@@ -3446,6 +3446,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     call: async (c, run) => {
       try {
         const out = await run(c);
+        noteAnswered({ connection: connectionLabel(c).connection });
         if (c !== conn) {
           console.log(`[discord] ${connectionLabel(c).connection} is answering in ${decision.locationKey} instead of ${connectionLabel(conn).connection}`);
           conn = c;
@@ -3468,6 +3469,9 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // names are my human's own business, so a shared room gets the plain note.
   const noReplyNote = (err) => {
     const failed = [...new Map(connTries.filter(t => !t.ok).map(t => [`${t.connection}|${t.model}`, t])).values()];
+    // Nothing reached a model for my human's own message: the app says so
+    // itself, with the crisis resources when concern is high (unreachable.js).
+    if (err && !err.emptyReply) noteNobodyAnswered({ tries: connTries, where: 'when you wrote on Discord' });
     return err && audienceTag === 'ward-private' && failed.length > 1 && !connTries.some(t => t.ok) ? allConnectionsFailedNote(failed) : providerFailureNote(err);
   };
   // Pictures still being looked at when the wait ran out: in a room I can come

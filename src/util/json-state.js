@@ -12,6 +12,7 @@
 import path from 'path';
 import os from 'os';
 import { promises as fsp, readFileSync } from 'fs';
+import { readFileSteady, replaceFile } from './busy-file.js';
 
 /**
  * Where a runtime store lives: `livePath`, except under `node --test` (the
@@ -26,7 +27,7 @@ export function runtimeStatePath(livePath, name) {
 
 export async function readJsonState(file, fallback = {}) {
   try {
-    const raw = await fsp.readFile(file, 'utf8');
+    const raw = await readFileSteady(file);
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : fallback;
   } catch {
@@ -53,7 +54,7 @@ export async function writeJsonState(file, state) {
     await fsp.mkdir(path.dirname(file), { recursive: true });
     const tmp = file + '.tmp';
     await fsp.writeFile(tmp, JSON.stringify(state ?? {}, null, 2), 'utf8');
-    await fsp.rename(tmp, file); // atomic replace
+    await replaceFile(tmp, file); // atomic replace
   } catch (err) {
     console.error(`[json-state] failed to persist ${path.basename(file)}:`, err?.message ?? err);
   }

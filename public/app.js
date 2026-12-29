@@ -251,6 +251,7 @@ const state = {
   providerApiKeys:         {},   // { [provider]: apiKey } remembered per provider
   primaryConnectionId:     null, // id of the active/primary connection
   fallbackConnectionIds:   [],   // ordered ids tried when primary fails/returns empty
+  unreachableAlertEnabled: true, // the app itself tells me when no connection can answer (0.14.169)
   fallbackAnyConnection:   true, // …then every other saved one (replies to me, calls, safety checks; 0.14.168)
   maxEmptyRetries:         2,    // retries per connection when response is empty
   phylacteryConnectionId:  null, // id of the connection whose API key Phylactery uses
@@ -640,7 +641,7 @@ const SERVER_SYNCED_KEYS = [
   'webSearchGoogleCseId', 'webSearchMaxResults', 'webSearchMaxChars',
   'tomeScanDepth', 'tomeRecursive', 'tomeMaxRecursionSteps',
   'tomeCaseSensitive', 'tomeMatchWholeWords',
-  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'maxEmptyRetries',
+  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'unreachableAlertEnabled', 'maxEmptyRetries',
   'providerApiKeys',
   'browseEnabled', 'browseIdleMin', 'browseMaxTabs', 'webReadBackend', 'pageWatchEnabled',
   'browseSiteMode', 'browseSiteList', 'browseConfirmDomains', 'browseConfirmMode',
@@ -1314,6 +1315,7 @@ function loadPersisted() {
   if (typeof state.noticingEnabled !== 'boolean') state.noticingEnabled = true;
   if (typeof state.noticingFallbacksEnabled !== 'boolean') state.noticingFallbacksEnabled = true;
   if (typeof state.fallbackAnyConnection !== 'boolean') state.fallbackAnyConnection = true;
+  if (typeof state.unreachableAlertEnabled !== 'boolean') state.unreachableAlertEnabled = true;
   if (typeof state.avatarEnabled !== 'boolean') state.avatarEnabled = true;
   if (!Number.isFinite(state.avatarMoodHoldHours) || state.avatarMoodHoldHours < 0.5 || state.avatarMoodHoldHours > 48) state.avatarMoodHoldHours = 4;
   if (typeof state.followupsEnabled !== 'boolean') state.followupsEnabled = true;
@@ -4695,6 +4697,15 @@ function cutOffAfterTools(err, pendingMsgs) {
   return err;
 }
 
+// Every connection failed on a message of mine: the server sends the app's own
+// alert (unreachable.js), which reaches Discord too and brings the crisis
+// resources when concern is high. The page has already shown the errors.
+function reportNobodyAnswered(tries) {
+  fetch('/api/unreachable/reply-failed', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tries }),
+  }).then(() => fetchOutbox()).catch(() => { /* the error on the page stands */ });
+}
+
 async function doStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag = null) {
   const userInput = turn.userMessage.content;
   const sequence    = getConnectionSequence();
@@ -4705,6 +4716,7 @@ async function doStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag 
 
   let lastError = null;
   let priorToolsRan = false;   // a failed try of this message had already run tools (diagnostics)
+  const failedTries = [];      // what each connection said, when none could answer
   _rerenderAfterTurn = false;
 
   for (let connIdx = 0; connIdx < sequence.length; connIdx++) {
@@ -4734,11 +4746,13 @@ async function doStreamingRequest(apiMessages, turn, prevUserMessageAt, moodTag 
           setRetryStatus(`Request to "${conn.name}" failed (${err.message}). Retrying ${attempt + 1}/${maxRetries}…`);
           continue;
         }
+        failedTries.push({ connection: conn.name, provider: conn.provider, model: conn.model, error: String(err.message ?? err) });
         if (connIdx < sequence.length - 1) {
           appendErrorMessage(`Connection "${conn.name}" failed: ${err.message}. Trying next fallback…`);
           break;
         }
         clearRetryStatus();
+        if (failedTries.length === sequence.length) reportNobodyAnswered(failedTries);
         throw err;
       }
 
@@ -4894,6 +4908,7 @@ async function doNonStreamingRequest(apiMessages, turn, prevUserMessageAt, moodT
 
   let lastError = null;
   let priorToolsRan = false;   // a failed try of this message had already run tools (diagnostics)
+  const failedTries = [];      // what each connection said, when none could answer
   _rerenderAfterTurn = false;
 
   for (let connIdx = 0; connIdx < sequence.length; connIdx++) {
@@ -4923,11 +4938,13 @@ async function doNonStreamingRequest(apiMessages, turn, prevUserMessageAt, moodT
           setRetryStatus(`Request to "${conn.name}" failed (${err.message}). Retrying ${attempt + 1}/${maxRetries}…`);
           continue;
         }
+        failedTries.push({ connection: conn.name, provider: conn.provider, model: conn.model, error: String(err.message ?? err) });
         if (connIdx < sequence.length - 1) {
           appendErrorMessage(`Connection "${conn.name}" failed: ${err.message}. Trying next fallback…`);
           break;
         }
         clearRetryStatus();
+        if (failedTries.length === sequence.length) reportNobodyAnswered(failedTries);
         throw err;
       }
 
@@ -5175,6 +5192,7 @@ function readSettingsFromUI() {
   if ($('vision-threat-toggle')) state.visionThreatScoring = $('vision-threat-toggle').checked;
   if ($('vision-fallbacks-toggle')) state.visionDescribeFallbacks = $('vision-fallbacks-toggle').checked;
   if ($('any-connection-toggle')) state.fallbackAnyConnection = $('any-connection-toggle').checked;
+  if ($('unreachable-alert-toggle')) state.unreachableAlertEnabled = $('unreachable-alert-toggle').checked;
   if ($('crisis-classifier-toggle')) state.crisisClassifierEnabled = $('crisis-classifier-toggle').checked;
   if ($('voice-call-threat-toggle')) state.voiceThreatScoring = $('voice-call-threat-toggle').checked;
   if ($('voice-call-lang') && $('voice-call-lang').value) state.voiceAsrLanguage = $('voice-call-lang').value;
@@ -5421,6 +5439,7 @@ function writeSettingsToUI() {
   if ($('vision-threat-toggle')) setIfNotFocused($('vision-threat-toggle'), 'checked', state.visionThreatScoring !== false);
   if ($('vision-fallbacks-toggle')) setIfNotFocused($('vision-fallbacks-toggle'), 'checked', state.visionDescribeFallbacks !== false);
   if ($('any-connection-toggle')) setIfNotFocused($('any-connection-toggle'), 'checked', state.fallbackAnyConnection !== false);
+  if ($('unreachable-alert-toggle')) setIfNotFocused($('unreachable-alert-toggle'), 'checked', state.unreachableAlertEnabled !== false);
   if ($('crisis-classifier-toggle')) setIfNotFocused($('crisis-classifier-toggle'), 'checked', state.crisisClassifierEnabled !== false);
   if ($('voice-call-threat-toggle')) setIfNotFocused($('voice-call-threat-toggle'), 'checked', state.voiceThreatScoring !== false);
   if ($('voice-call-lang')) setIfNotFocused($('voice-call-lang'), 'value', state.voiceAsrLanguage ?? 'en');
@@ -7069,7 +7088,7 @@ function init() {
     'gcal-toggle', 'gcal-ical-url', 'gcal-interval',
     'gcal-source', 'gcal-cli-command', 'gcal-cli-format', 'gcal-lookahead',
     'event-alerts-toggle', 'event-alerts-lead', 'elapsed-stamp-hours',
-    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'crisis-classifier-toggle',
+    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'unreachable-alert-toggle', 'crisis-classifier-toggle',
     'voice-call-threat-toggle', 'voice-call-lang', 'voice-call-mode', 'voice-offline-asr-model', 'voice-offline-asr-precision',
     'voice-call-offline-toggle', 'voice-call-tools-toggle', 'voice-call-sfx-toggle', 'voice-call-sfx-path', 'voice-call-settle', 'voice-proactive-join-toggle', 'voice-greetings-toggle', 'audio-tagging-toggle',
     'gcal-write-toggle', 'gcal-write-command',
@@ -15025,7 +15044,7 @@ function formatOutboxAsMessageContent(item) {
     if (body) return body;
     return title ? `*(reminder)* ${title}` : '';
   }
-  if (item.kind === 'relay_held') {
+  if (item.kind === 'relay_held' || item.kind === 'unreachable') {
     const head = title ? `**${title}**` : '';
     return head && body ? `${head}\n\n${body}` : head || body;
   }

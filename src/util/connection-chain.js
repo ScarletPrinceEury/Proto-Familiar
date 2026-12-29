@@ -96,6 +96,18 @@ export function fallbackWorthy(err) {
   return NETWORK_RE.test(String(err?.message ?? err ?? ''));
 }
 
+/** Why a try failed, in a few words my human can act on. `t` is an onCall entry. */
+export function failureReason(t = {}) {
+  const e = String(t.error ?? '');
+  if (t.usageLimit || isUsageLimitError(e)) {
+    const reset = /reset(?:s)? at (\d{4}-\d{2}-\d{2} \d{2}:\d{2})/i.exec(e)?.[1];
+    return `usage limit reached${reset ? `, resets ${reset}` : ''}`;
+  }
+  if (/took|timed? ?out|no (complete )?answer within|aborted/i.test(e)) return 'no answer in time';
+  const status = /returned (\d{3})/.exec(e)?.[1];
+  return status ? `error ${status}` : 'not reachable';
+}
+
 /** What a call log line says about a connection: never its key. */
 export function connectionLabel(conn) {
   return { connection: conn?.name || conn?.model || conn?.id || '?', provider: conn?.provider ?? null, model: conn?.model ?? null };

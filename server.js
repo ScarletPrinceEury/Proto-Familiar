@@ -77,7 +77,7 @@ import { startNoticingLoop, stopNoticingLoop, resetNoticingCooldown, isRunning a
 import { buildNoticingPrompt, noticingMessages, runNoticingToolLoop, AGING_TASK_MS, OVERDUE_EVENT_GRACE_MS, agingUntriggered } from './src/safety/noticing.js';
 import { readAskedMap, writeAskedMap, filterRecentlyAsked, stampAsked, pruneAsked } from './src/safety/noticing-outcomes.js';
 import { holdForChat, releaseHeld } from './src/safety/noticing-held.js';
-import { connectionChain } from './src/util/connection-chain.js';
+import { anyConnectionFallback, chainCaller, connectionChain, fullConnectionChain } from './src/util/connection-chain.js';
 import { getContactBaseline, weekdayClass } from './src/safety/contact-baselines.js';
 import { getWaitStreak, recordWait, recordProactive } from './src/safety/wait-streak.js';
 import {
@@ -120,6 +120,7 @@ import {
 } from './src/gcal/gcal-attribution.js';
 import { listOutbox, acknowledgeOutbox, clearAcknowledged, acknowledgePendingByKind, markOutboxSeen } from './src/safety/outbox.js';
 import { startSilenceTriageLoop, stopSilenceTriageLoop, DEFAULT_RECHECK_MS } from './src/safety/silence-triage-loop.js';
+import { configureUnreachable, noteAnswered, noteNobodyAnswered } from './src/safety/unreachable.js';
 import { startReachoutLoop, stopReachoutLoop, reachoutBucketOriginId, isRunning as reachoutRunning } from './src/warmth/reachout-loop.js';
 import { startMemorySweepLoop, stopMemorySweepLoop, isRunning as memorySweepRunning } from './src/memory/memory-sweep-loop.js';
 import { startTomeGraduationLoop, stopTomeGraduationLoop } from './src/tomes/tome-graduation-loop.js';
@@ -1095,6 +1096,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       };
       const startedAt = Date.now();
       res.on('close', () => {
+        if (!turnDiag.error && res.writableFinished && res.statusCode < 400) noteAnswered({ connection: model ?? '' });
         logTurn({ ...turnDiag, outcome: turnDiag.error ? 'error' : (res.writableFinished ? 'done' : 'client-gone'), ms: Date.now() - startedAt });
       });
     }
@@ -3531,6 +3533,17 @@ app.get('/api/discord-writes', async (_req, res) => {
   } catch {
     res.json([]);
   }
+});
+
+// The page tried every connection for my human's message and none answered:
+// the app's own alert goes out (unreachable.js).
+app.post('/api/unreachable/reply-failed', (req, res) => {
+  const str = (v, n) => String(v ?? '').slice(0, n);
+  const tries = (Array.isArray(req.body?.tries) ? req.body.tries : []).slice(0, 20)
+    .map(t => ({ connection: str(t?.connection, 80), provider: str(t?.provider, 40), model: str(t?.model, 120), error: str(t?.error, 300), ok: false }))
+    .filter(t => t.connection);
+  noteNobodyAnswered({ tries, where: 'when you wrote here' });
+  res.json({ ok: true });
 });
 
 // Per-turn tool-loop diagnostics (turn-log.js): offered tools, each round's
@@ -6920,6 +6933,28 @@ const httpServer = app.listen(PORT, HOST, async () => {
   // `!held` / `!send <id>` in my human's DM — the Discord twin of the chat's
   // Send it / Drop it buttons, through the same runners.
   setHeldRelayRunners(heldRelayRunners);
+  // The app's own word to my human when no model can answer (unreachable.js).
+  configureUnreachable({
+    send: enqueueAndDispatch,
+    readSettings: () => readSettingsSync() || {},
+    getTier: async () => (await getThreat())?.tier ?? null,
+    log: (m) => console.log(`[unreachable] ${m}`),
+    // Is anyone back? One tiny question down the same list, only while it's out.
+    probe: async () => {
+      const s = readSettingsSync() || {};
+      let answered = null;
+      const chain = fullConnectionChain(s, connectionForFeature(s, 'triage'), { others: anyConnectionFallback(s) });
+      if (!chain.length) return null;
+      await chainCaller({
+        chain, worthy: () => true, onCall: (t) => { if (t.ok) answered = t.connection; },
+        call: async (c) => callProviderChat({
+          provider: c.provider, apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl,
+          messages: [{ role: 'user', content: 'Reply with one word: ok' }], temperature: 0, timeoutMs: 60_000,
+        }),
+      })();
+      return answered;
+    },
+  });
   // Bot-DM push channel: when the gateway can DM my human (token + ward's
   // Discord user id configured), every outbox item — reminders, event
   // alerts, warm reach-outs, triage check-ins — reaches them as a real

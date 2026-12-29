@@ -4505,6 +4505,28 @@ connection that can't see gets the picture stand-ins (`messagesFor`). When sever
 and none answered, my human reads what each one said (`allConnectionsFailedNote`), in their own
 private chat only. `turn-tools.jsonl` and `triage-events.jsonl` list the tries.
 
+**The app says so when nobody can answer (`src/safety/unreachable.js`, 0.14.169, ward-approved).** A
+failed safety check looks like a calm one from outside, so when a triage look, or a reply to my
+human (Discord, a call, or the web chat via `POST /api/unreachable/reply-failed`), fails on every
+connection tried, `noteNobodyAnswered` sends one code-built outbox item (`kind: 'unreachable'`,
+banner + the push channels) with each connection's reason (`failureReason`). At high/severe it
+carries the crisis lines; if concern first gets there during the outage, one more message brings
+them. `noteAnswered` (any success on those paths) sends the all-clear. State in
+`tomes/.unreachable.json` survives a restart. While it's on, a probe walks the same chain every 10
+minutes (30 after the first hour). A look whose answers just couldn't be read doesn't count: the
+connection works. Never contacts anyone else. Setting `unreachableAlertEnabled` (default ON);
+hard-off `PROTO_FAMILIAR_UNREACHABLE_ALERT_DISABLED=1`. The crisis text has one source,
+`src/safety/crisis-lines.js` (also `show_crisis_resources`): the line for my human's time zone
+first, every other line always after it.
+
+**A busy file is waited out (`src/util/busy-file.js`, 0.14.169).** State files are written to
+`<file>.tmp` and renamed over the old one. On Windows that fails with EPERM while anything has the
+old file open, even for a one-millisecond read, so an outbox item could be lost to the page's poll.
+`replaceFile` / `readFileSteady` retry for about a second and a half; the outbox and `json-state.js`
+use them. The outbox also no longer reads a busy file as an empty queue, which would have let the
+next save drop everything in it. Other modules with their own `fsp.rename(tmp, file)` still have the
+plain rename; a new state writer uses `replaceFile`.
+
 ## Offline ASR model choice (0.11.84)
 
 The voice-note / call FINAL transcription model is ward-selectable. `offline-asr-models.js`
