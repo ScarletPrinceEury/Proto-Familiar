@@ -905,8 +905,7 @@ function openConnectionsModal() {
   $('connections-modal')?.classList.remove('hidden');
   bindResizableModal('connections-modal-inner', 'pf-connections-modal-size');
   writeSettingsToUI();        // populate provider/key/model/params from state
-  renderConnectionsList();    // saved connections + fallback order
-  renderFeatureConnectionRows(); // per-feature "which connection" dropdowns
+  renderConnectionsList();    // saved connections + fallback order + per-feature dropdowns
 }
 function closeConnectionsModal() {
   $('connections-modal')?.classList.add('hidden');
@@ -931,29 +930,38 @@ const FEATURE_CONNECTIONS = [
 
 // Build the per-feature connection dropdowns. Options are the saved connections
 // (by id) plus "Primary (default)". Selection persists to state.featureConnections
-// and syncs to the server, where the loops read it.
+// and syncs to the server, where the loops read it. The butler's is also in
+// Settings → Tools, under its switch; both show the same choice.
 function renderFeatureConnectionRows() {
-  const host = $('feature-connection-rows');
-  if (!host) return;
   const conns = Array.isArray(state.connections) ? state.connections : [];
   const assigned = (state.featureConnections && typeof state.featureConnections === 'object') ? state.featureConnections : {};
-  host.innerHTML = FEATURE_CONNECTIONS.map(f => {
-    const cur = assigned[f.key] || '';
+  const picker = (key, id) => {
+    const cur = assigned[key] || '';
     const opts = ['<option value="">Primary (default)</option>']
       .concat(conns.map(c => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name || c.model || c.id)}</option>`))
       .join('');
-    return `<div class="field-row"><label for="fc-${f.key}">${esc(f.label)}</label>` +
-           `<select id="fc-${f.key}" class="ke-select" data-feature="${f.key}">${opts}</select></div>`;
-  }).join('');
-  host.querySelectorAll('select[data-feature]').forEach(sel => {
-    sel.addEventListener('change', () => {
-      const next = { ...(state.featureConnections || {}) };
-      if (sel.value) next[sel.dataset.feature] = sel.value;
-      else delete next[sel.dataset.feature];
-      state.featureConnections = next;
-      saveSettings();
+    return `<select id="${id}" class="ke-select" data-feature="${key}">${opts}</select>`;
+  };
+  const fill = (host, html) => {
+    // Leave it alone while a picker in it is in use: a redraw would close it.
+    if (!host || host.contains(document.activeElement)) return;
+    host.innerHTML = html;
+    host.querySelectorAll('select[data-feature]').forEach(sel => {
+      sel.addEventListener('change', () => setFeatureConnection(sel.dataset.feature, sel.value));
     });
-  });
+  };
+  fill($('feature-connection-rows'), FEATURE_CONNECTIONS.map(f =>
+    `<div class="field-row"><label for="fc-${f.key}">${esc(f.label)}</label>${picker(f.key, `fc-${f.key}`)}</div>`).join(''));
+  fill($('butler-connection'), `<label for="butler-connection-select">Connection for looking things up</label>${picker('butler', 'butler-connection-select')}`);
+}
+
+function setFeatureConnection(key, id) {
+  const next = { ...(state.featureConnections || {}) };
+  if (id) next[key] = id;
+  else delete next[key];
+  state.featureConnections = next;
+  document.querySelectorAll(`select[data-feature="${key}"]`).forEach(sel => { sel.value = id; });
+  saveSettings();
 }
 
 // The sync-health line in the gcal modal: when the last real attempt ran,
@@ -1795,6 +1803,9 @@ function renderConnectionsList() {
   // (add/remove/rename/set-primary all route through here). Runs even when the
   // Connections modal itself isn't mounted.
   renderActiveConnectionChip();
+  // The per-feature pickers list the saved connections, so a new one shows up
+  // in them right away.
+  renderFeatureConnectionRows();
   const ul = $('connections-list');
   if (!ul) return;
   ul.innerHTML = '';
@@ -5673,7 +5684,7 @@ const SIDEBAR_NAV = [
       keywords: 'webhook push notifications', onOpen: () => { try { refreshDiscordStatus(); } catch {} } },
   ]},
   { group: 'Advanced', advanced: true, items: [
-    { id: 'section-tools',      icon: 'handyman',     title: 'Tools',            desc: 'Tool use & custom tools' },
+    { id: 'section-tools',      icon: 'handyman',     title: 'Tools',            desc: 'Tool use, the butler, web search' },
     { id: 'section-debug',      icon: 'monitor_heart', title: 'Diagnostics',     desc: 'Debug info & prompt logs' },
   ]},
 ];
@@ -14870,7 +14881,7 @@ function renderLoopsLog(kind) {
   if (!Array.isArray(raw)) { list.innerHTML = '<p class="logs-empty">Loading…</p>'; return; }
   if (!raw.length) {
     list.innerHTML = kind === 'butler'
-      ? '<p class="logs-empty">No orders yet. They show up here once the butler is switched on (in Connections) and your Familiar sends it off.</p>'
+      ? '<p class="logs-empty">No orders yet. They show up here once the butler is switched on (in Settings, under Tools) and your Familiar sends it off.</p>'
       : '<p class="logs-empty">Nothing logged yet — this loop hasn’t reached a decision.</p>';
     return;
   }
