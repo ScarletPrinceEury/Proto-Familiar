@@ -87,15 +87,18 @@ def test_a_weekly_summary_with_it_inside_stays_private_too(conn, already_rolled)
     [week] = [r for r in _rows(conn).values() if r["granularity"] == "weekly"]
     assert week["content"] == "Kettle and garden, the week."
     assert week["audience"] == "ward-private"
-    assert _open_ones(conn) == set()
+    assert json.loads(week["source_json"])["stays_private"] is True
 
 
 def test_a_week_with_nothing_private_in_it_is_as_before(conn):
+    memory.create("The week so far.", "weekly", date_key="2026-06-01", audience="ward-content-gated", conn=conn)
     for d, text in (("2026-06-02", "Lamp on."), ("2026-06-03", "Garden plans.")):
         _keep(conn, text, date_key=d)
     with patch.object(consolidate, "_call_llm", lambda *_: "Lamp and garden."):
         consolidate.consolidate_to_weekly(conn, {}, date(2026, 6, 4))
-    assert len(_open_ones(conn)) == 1
+    [week] = [r for r in _rows(conn).values() if r["granularity"] == "weekly"]
+    assert (week["content"], week["audience"]) == ("Lamp and garden.", "ward-content-gated")
+    assert "stays_private" not in (week["source_json"] or "")
 
 
 def test_a_pattern_drawn_from_it_stays_private(conn):

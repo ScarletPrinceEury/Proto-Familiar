@@ -11054,7 +11054,8 @@ async function keOpenMemory(m) {
       const contentTag = tagTopic ? `${tagTopic}:${tagLevel}` : '';
       const r = await fetch(`/api/entity/memories/by-id/${encodeURIComponent(id)}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: body, audience: aud, careWeight: cw || '', contentTag }),
+        // Who may see it goes along only when it was changed: picking "just us" is a decision, saving a typo isn't.
+        body: JSON.stringify({ content: body, ...(aud !== audience ? { audience: aud } : {}), careWeight: cw || '', contentTag }),
       });
       if (!r.ok) { alert(`Save failed: ${(await r.json()).error ?? r.status}`); return; }
       keLoadMemories();
@@ -15870,7 +15871,7 @@ function vlRenderPersonDetail(villager) {
       <label class="vl-consent-line"><input type="checkbox" id="vl-p-consent-villager" ${villager?.standingConsent?.villagerAgreed ? 'checked' : ''}> This person has agreed too</label>
     </div>
     <div>
-      <div class="vl-field-label" id="vl-p-disclosure-lbl">Disclosure <span class="field-hint">(per category, which circle facts about this person may surface in — default keeps them to the room the memory was made in; pick a category to widen, or Ward-private to keep them to just us)</span></div>
+      <div class="vl-field-label" id="vl-p-disclosure-lbl">Disclosure <span class="field-hint">(who may hear facts about this person, per category. Default keeps them to the room the memory was made in; pick a circle to widen, or Ward-private to keep them to just us. My Familiar goes by this when it opens older notes, too)</span></div>
       <div id="vl-p-disclosure" class="vl-rem-grid" role="group" aria-labelledby="vl-p-disclosure-lbl">${discRows}</div>
     </div>
     ${graphNodeHtml}

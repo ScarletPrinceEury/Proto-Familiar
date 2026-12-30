@@ -329,6 +329,6 @@ test('runOneRetagTick: the reflection rides as SYSTEM, never a user turn (entity
   assert.equal(users.length, 1, 'exactly one user turn');
   assert.match(users[0].content, /^\(.*\)$/, 'the sole user turn is a bare bracketed cue, not the reflection');
   // Match a phrase unique to the reflection body (not shared with the cue).
-  assert.ok(captured.some(m => m.role === 'system' && /How I decide, honestly/.test(m.content)), 'the reflection is a system message');
-  assert.ok(!users.some(m => /How I decide, honestly/.test(m.content)), 'the reflection is never in a user turn');
+  assert.ok(captured.some(m => m.role === 'system' && /How I pick:/.test(m.content)), 'the reflection is a system message');
+  assert.ok(!users.some(m => /How I pick:/.test(m.content)), 'the reflection is never in a user turn');
 });

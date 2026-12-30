@@ -20,30 +20,34 @@ import { connectionReady } from '../../providers.js';
 import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
 import { resolveReasoningEffort } from '../../providers.js';
 import { substituteMacros } from '../../macros.js';
-import { runOneRetagTick, DEFAULT_BATCH_SIZE } from './content-regate.js';
+import { runOneRetagTick, runOneRereadTick, batchAfter, FIRST_LINES_CHARS } from './content-regate.js';
 import { createTickGuard } from '../util/tick-guard.js';
 
 const DEFAULT_TICK_MS = 30 * 60_000;   // 30 min — draining a backlog wants no urgency
 const CANDIDATE_LIMIT = 40;
+const REREAD_LIMIT    = 1000;          // everything opened on its first lines, listed once
 // One batched judgment (≤300s) + the re-tag writes.
 const WATCHDOG_MS     = 30 * 60_000;
 
 let _started  = false;
 let _interval = null;
 let _guard    = null;
+let _misses   = 0;     // answers in a row I couldn't read
 
 function hardDisabled() {
   return process.env.PROTO_FAMILIAR_CONTENT_REGATE_DISABLED === '1';
 }
 
-function isEnabled() {
-  if (hardDisabled()) return false;
-  return readSettingsSync().contentRegateEnabled === true;   // opt-in
+/** One tick, wired up. `over` lets a test bring its own Village and state files. */
+export async function runContentRegateTick(opts = {}) {
+  const r = await tick(opts);
+  if (r.reason === 'no_answer') _misses += 1;
+  else if (r.reason === 'reread' || r.reason === 'reviewed') _misses = 0;
+  return r;
 }
 
-async function runTick() {
-  if (!isEnabled()) return { reason: 'disabled' };
-  const s = readSettingsSync();
+async function tick({ settings: s = readSettingsSync(), over = {} }) {
+  if (hardDisabled() || s.contentRegateEnabled !== true) return { reason: 'disabled' };   // opt-in
   const conn = connectionForFeature(s, 'contentRegate');
   if (!connectionReady(conn)) return { reason: 'no_connection' };
 
@@ -51,9 +55,9 @@ async function runTick() {
   // voice; degrades to none. Fetched once per tick.
   const { static: identity } = await enrich('', { staticOnly: true }).catch(() => ({ static: '' }));
 
-  const summary = await runOneRetagTick({
-    getCandidates: () => listContentGateCandidates({ limit: CANDIDATE_LIMIT }),
+  const io = {
     getRegistry:   () => getRegistry(),
+    names:         { userName: s.userName, charName: s.charName },
     // Entity-as-subject: this reflection is the Familiar's OWN thinking, so it
     // rides as a system message beside identity, not a `user` turn handed TO
     // them; a bare user cue keeps providers that need a user turn happy. Macro
@@ -61,21 +65,36 @@ async function runTick() {
     // for consistency with the rule).
     buildMessages: ({ prompt }) => familiarDeliberationMessages({
       identity,
-      body: substituteMacros(prompt, readSettingsSync()),
+      body: substituteMacros(prompt, s),
       cue: '(reviewing my private notes about my human)',
     }),
     // Reasoning model room (RULE A): callProviderChat gives a generous cap +
     // reasoning-content recovery. temperature low — this is careful judgment.
     callLLM: (messages) => callProviderChat({
       provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-      messages, temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'private-notes review',
+      messages, temperature: 0.2, maxTokens: 8000, reasoningEffort: resolveReasoningEffort(conn), where: 'private-notes review',
     }),
     updateMemory: ({ id, audience, contentTag }) => updateMemoryById({
       id, ...(audience ? { audience } : {}), ...(contentTag ? { contentTag } : {}),
     }),
-    batchSize: DEFAULT_BATCH_SIZE,
-  });
+    ...batchAfter(_misses),
+    ...over,
+  };
 
+  // What I opened on its first lines alone gets its second look before anything new.
+  const again = await runOneRereadTick({ ...io, getOpened: () => listContentGateCandidates({ limit: REREAD_LIMIT, openedOver: FIRST_LINES_CHARS }) });
+  if (again.reason !== 'done') {
+    const line = `[regate] second look at ${again.looked}: ${again.closed} back to private, ${again.left ?? '?'} still to go`;
+    if (again.reason === 'reread' && !again.errors.length) console.log(line);
+    else console.warn(`${line} (${again.error ?? again.errors[0]?.error ?? again.reason})`);
+    return again;
+  }
+
+  const summary = await runOneRetagTick({ ...io, getCandidates: ({ judged }) => listContentGateCandidates({ limit: CANDIDATE_LIMIT, exclude: judged }) });
+
+  if (summary.error || summary.reason === 'no_answer' || summary.reason === 'village_unavailable') {
+    console.warn(`[regate] nothing judged this time: ${summary.error ?? summary.reason}`);
+  }
   if (summary.opened || summary.errors?.length) {
     console.log(`[regate] reviewed ${summary.reviewed}: opened ${summary.opened}, kept ${summary.kept}`
       + (summary.errors?.length ? `, errors ${summary.errors.length}` : ''));
@@ -96,7 +115,7 @@ export function startContentRegateLoop({ tickMs = DEFAULT_TICK_MS, watchdogMs = 
     // The guard never overlaps ticks, and releases one that hangs.
     _guard.run(async () => {
       if (await isCallActiveFromFile()) return;   // governor (§4.3): defer during a live call
-      await runTick().catch(err => console.warn('[regate] tick error:', err?.message ?? err));
+      await runContentRegateTick().catch(err => console.warn('[regate] tick error:', err?.message ?? err));
     });
   }, tickMs);
   _interval.unref?.();

@@ -67,7 +67,7 @@ export const BUTLER_TOOL = {
               reply_to: { type: 'string', description: 'Only to go on with an earlier order: its id, like tea-tin-x7. Otherwise I leave it out.' },
               save: { type: 'string', description: 'My words, just how I want to read them again.' },
               to: { type: 'string', enum: SAVE_PLACES, description: 'Where they go. memory: something I want to remember. tome: a note that pops up when its keywords come up. reminder: {{user}} gets my words at that time. task: something {{user}} has to do. event: something in the calendar. intention: something I want to do myself.' },
-              about: { type: 'array', items: { type: 'string' }, description: 'For a memory: who it\'s about. "{{user}}", "me", a friend\'s name, or "unsure". Things about other people stay between {{user}} and me.' },
+              about: { type: 'array', items: { type: 'string' }, description: 'For a memory: who it\'s about. "{{user}}", "me", a friend\'s name, or "unsure".' },
               just_us: { type: 'boolean', description: 'true when it stays between {{user}} and me. For a memory or a tome note.' },
               stays_true: { type: 'boolean', description: 'For a memory: true when it\'s simply true, like a habit or a favourite. Left out, it\'s something from today.' },
               care: { type: 'boolean', description: 'For a memory: true when I need it in front of me to look after {{user}}.' },
