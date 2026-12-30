@@ -22,10 +22,10 @@ const endOf   = (n) => String(n?.end ?? n?.end_ts ?? '').replace('Z', '').slice(
  * @param {Function} [p.keep]        which items count (applied to series too)
  * @returns {Promise<{ok:boolean, error?:string, nodes:Array}>}
  */
-export async function nodesInSpan({ fromMs, toMs, getWindow, listRecurring = null, keep = () => true, limit = 400 }) {
+export async function nodesInSpan({ fromMs, toMs, getWindow, listRecurring = null, keep = () => true, limit = 400, includeResolved = false }) {
   const [win, rec] = await Promise.all([
     getWindow({ from_ts: localNaiveIso(fromMs), to_ts: localNaiveIso(toMs), limit }),
-    typeof listRecurring === 'function' ? listRecurring().catch(() => ({ nodes: [] })) : { nodes: [] },
+    typeof listRecurring === 'function' ? listRecurring({ includeResolved }).catch((err) => ({ ok: false, error: err?.message, nodes: [] })) : { nodes: [] },
   ]);
   if (win?.ok === false) return { ok: false, error: win.error ?? 'Unruh unavailable', nodes: [] };
   const windowNodes = (Array.isArray(win) ? win : (win?.nodes ?? []))
@@ -38,11 +38,23 @@ export async function nodesInSpan({ fromMs, toMs, getWindow, listRecurring = nul
     const endMs = endOf(n) ? new Date(endOf(n)).getTime() : NaN;
     const lengthMs = Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs ? endMs - startMs : null;
     const { recurrence, ...payload } = n.payload;
-    for (const occ of expandOccurrences(n, fromMs, toMs)) {
-      occurrences.push({ ...n, when: localNaiveIso(occ), end: lengthMs != null ? localNaiveIso(occ + lengthMs) : null, payload });
+    for (const occ of expandOccurrences(n, fromMs, toMs, { includeResolved })) {
+      const when = localNaiveIso(occ);
+      // A series that ended has no dates after it ended, and how it ended says
+      // nothing about its other dates.
+      if (n.resolution && n.updated_at && when > String(n.updated_at).slice(0, 19) && occ !== startMs) continue;
+      const resolution = payload.resolutions?.[when.slice(0, 10)] ?? (occ === startMs ? n.resolution : null) ?? null;
+      occurrences.push({
+        ...n, when, end: lengthMs != null ? localNaiveIso(occ + lengthMs) : null, payload, resolution,
+        repeats: recurrence.freq, ...(n.resolution ? { seriesEnded: n.resolution } : {}),
+      });
     }
   }
-  return { ok: true, nodes: [...windowNodes, ...occurrences] };
+  const partial = [
+    ...(rec?.ok === false ? ['repeating items couldn\'t be read'] : []),
+    ...((win?.nodes ?? []).length >= limit ? [`only the first ${limit} were read`] : []),
+  ];
+  return { ok: true, nodes: [...windowNodes, ...occurrences], ...(partial.length ? { partial } : {}) };
 }
 
 // What "coming up" means: anything with a time that's still open. Phases are

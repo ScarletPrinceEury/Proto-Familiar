@@ -61,6 +61,7 @@ export async function startStubModel(respond) {
   const requests = [];
   const srv = http.createServer((req, res) => {
     let body = '';
+    req.setEncoding('utf8');   // a chunk can end in the middle of a character
     req.on('data', (d) => { body += d; });
     req.on('end', async () => {
       let p = {};
@@ -191,13 +192,18 @@ export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh =
     if (crashed) throw new Error(`the server ended while starting: ${why.trim()}`);
     return { skip: `the server didn't come up: ${why.trim()}`, log };
   }
+  // "fetch failed" alone doesn't say whether the server is still there.
+  const call = (p, init) => fetch(`${base}${p}`, init).catch((err) => {
+    const state = child.exitCode === null && child.signalCode === null ? 'still running' : `gone (code ${child.exitCode}, signal ${child.signalCode})`;
+    throw new Error(`${init?.method ?? 'GET'} ${p} got no answer (${err?.cause?.code ?? err?.message}); the server is ${state}. Its last lines:\n${out.split('\n').slice(-25).join('\n')}`, { cause: err });
+  });
   const post = async (p, body) => {
-    const r = await fetch(`${base}${p}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await call(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const text = await r.text();
     let json = null; try { json = JSON.parse(text); } catch { /* SSE or text */ }
     return { status: r.status, text, json };
   };
-  const get = async (p) => { const r = await fetch(`${base}${p}`); return r.json().catch(() => null); };
+  const get = async (p) => { const r = await call(p); return r.json().catch(() => null); };
   return {
     base, port, root, post, get, stop,
     log: () => out,

@@ -78,7 +78,7 @@ export async function startNewConversation({
   let placedMsg = null;
   const settled = (async () => {
     const r = typeof callLLM === 'function'
-      ? await writeHandoff({ session: oldSession, callLLM, store })
+      ? await writeHandoff({ session: oldSession, callLLM, store, timeZone })
       : { ok: false, error: 'no model is set up for it' };
     const msg = r.ok
       ? handoffNoteMessage({ content: formatHandoffNote({ handoff: r.handoff, session: oldSession, timeZone }), noteType: HANDOFF_NOTE_TYPE, at: now() })

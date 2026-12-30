@@ -768,7 +768,13 @@ Currently owns:
   (0.11.51)**: a one-line header + `[HH:MM] speaker: text` lines (day
   dividers on change), with no per-message ids or JSON scaffolding.
   Non-session files are read as text; a corrupt or non-session-shaped
-  log falls back to text.
+  log falls back to text. **Times are on my human's clock (0.14.186)**: logs
+  store UTC, and the transcript used to show it as it was, an hour or two off
+  and past midnight on the wrong day. Each message is converted on its own
+  (`wardTimeZone`, summer and winter right), the header says so, and
+  `search_sessions` dates and handoff notes go by the same clock. Raw files
+  (`.jsonl`, `.outbox.json`) are shown as they are. Part labels are still keyed
+  by the UTC text, so the ones already written fit and nothing is asked again.
 - **Long files in parts (0.14.145, `src/files/`)** — `read_file` used to
   show only the newest 48k characters of a log (and the first 64 KB of
   anything else), so the front of a long conversation was out of reach.
@@ -1634,7 +1640,20 @@ item (event, task, reminder, hold; series expanded) with day, time, label and id
 (`src/schedule/schedule-span.js`: `nodesInSpan` + `formatComingUp`, max 40), so
 "did I wrap things up" is one read instead of a run of `schedule_find` guesses.
 An empty span says so; a failed read leaves the section out, never a false
-"nothing". `nodesInSpan` is also what the availability views read through.
+"nothing". `nodesInSpan` is also what the availability views read through. It
+names what it couldn't read in `partial` (repeating items, or a full page of
+results), so a caller can say the list isn't whole.
+**What's on between two days (0.14.186, `src/schedule/schedule-dates.js`):**
+`schedule_find` takes `from`/`to` beside a name. It lists what touches those
+days, soonest first, with dates written out: each date of a series, things that
+began up to 31 days earlier and are still going, all-day items on their own days
+only. `include_resolved` adds finished ones and which dates of a series were
+done; a series that ended has no dates after its end. Open tasks without a time and
+daily phases stay out. At most 92 days and 60 lines, and it says how many more
+there are. Only in my human's own room (`ctx.wardPrivate === true`): a name has
+to be guessed, days would lay the whole calendar open. For villagers
+`schedule_find` comes with the `full` schedule grant only; `coarse` is
+free/busy, and until 0.14.186 it had the name search too, labels included.
 **Tells get delivered (ward-approved 0.14.164):** pondering turned ~27 thoughts
 a day into 'said' next-contact tells and almost none closed (warm reach-out,
 which used to carry them, stands down at moderate+ concern; a quiet moment's
@@ -4853,7 +4872,8 @@ both set `featureConnections.butler`.
 set only on a butler's lookups), each item gets a mark, and `hand_back` names marks. What the Familiar
 reads is cut out of the lookup's own result by position. A line that is only the start of something (a
 cut memory, a tome entry in a list) carries `more`, the call that fetches all of it. A long text without
-items comes in pieces. A list with no items ("nothing found") has nothing to mark. **A new or changed lookup
+items comes in pieces. The one sentence the butler writes itself (its note) is marked "In its own words, not
+checked" (0.14.186): it once said a stretch of days was empty when it had only searched by name. A list with no items ("nothing found") has nothing to mark. **A new or changed lookup
 in `FINDERS` reports its items the same way** (`tests/butler-lookups.test.mjs` checks each one).
 
 **What it can't do.** `FINDERS` is checked when a call runs, not only when tools are offered, so text in a

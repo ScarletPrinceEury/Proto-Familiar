@@ -103,7 +103,7 @@ test('a search that found nothing has nothing to bring', async () => {
   ), { execute: async () => 'I looked back and found nothing about "tea".' });
   assert.ok(!/\[r1\]/.test(lastOf(requests[1])));
   assert.match(lastOf(requests[2]), /there is no r1\. There are no results yet\./);
-  assert.match(text, /^Found nothing that fits .*\nIt says: "Nothing\."\nWhere it looked:\n- search_conversation "tea": it said "I looked back and found nothing about "tea"\."$/);
+  assert.match(text, /^Found nothing that fits .*\nIn its own words, not checked: "Nothing\."\nWhere it looked:\n- search_conversation "tea": it said "I looked back and found nothing about "tea"\."$/);
 });
 
 test('a lookup may report its items in two goes', async () => {
@@ -151,7 +151,7 @@ test('an order: search, hand back, originals and the trail', async () => {
     n === 1 ? reply(call('search_conversation', { query: 'tea tin' })) : reply(call('hand_back', { bring: ['[r1]'], note: 'Says where it is.' }))
   ), { execute: teaSearch });
   assert.equal(requests.length, 2, 'nothing is asked after hand_back');
-  assert.match(text, /^Found 1 thing for "where the tea tin lives" \[where-the-tea-tin-[a-z0-9]{2}\]\.\nIt says: "Says where it is\."\nWhere it looked:\n- search_conversation "tea tin": 2 things\n\nsearch_conversation "tea tin", word for word:\n/);
+  assert.match(text, /^Found 1 thing for "where the tea tin lives" \[where-the-tea-tin-[a-z0-9]{2}\]\.\nIn its own words, not checked: "Says where it is\."\nWhere it looked:\n- search_conversation "tea tin": 2 things\n\nsearch_conversation "tea tin", word for word:\n/);
   assert.ok(text.includes(teaLines[0]));
   assert.match(text, /Also came up, not brought along:\n- - \[Them · 2 days ago\]/);
   const first = requests[0];

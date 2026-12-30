@@ -79,7 +79,7 @@ export function describeCall(name, args = {}) {
   const val = (v) => (typeof v === 'string' ? `"${clip(oneLine(v), 120)}"` : clip(JSON.stringify(v), 80));
   const [first, ...rest] = given;
   if (!first) return name;
-  const lead = typeof first[1] === 'string' ? val(first[1]) : `${first[0]}: ${val(first[1])}`;
+  const lead = typeof first[1] === 'string' && !/^(from|to)$/.test(first[0]) ? val(first[1]) : `${first[0]}: ${val(first[1])}`;
   return [`${name} ${lead}`, ...rest.map(([k, v]) => `${k}: ${val(v)}`)].join(', ');
 }
 
