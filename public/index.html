@@ -2480,14 +2480,25 @@
              webhook moved to the Discord section) -->
         <div class="ke-pane" id="vl-pane-contacts">
           <div class="ke-detail" style="padding:14px 18px">
-            <p class="field-hint hint-keep">People your Familiar may reach out to <em>about you</em> when threat is severe and you've been quiet a long time. The Familiar can only contact someone listed here — and every outbound also lands in your chat outbox so you can see exactly what was sent. Leave empty to disable outreach entirely.</p>
+            <p class="field-hint hint-keep">People your Familiar may write to <em>about you</em> in a crisis, when it thinks you need somebody there in person. Only the people on this list count: the Emergency Contacts circle doesn't put anyone on it. You always see exactly what was sent. If the list is empty, nobody gets a message.</p>
             <div id="contacts-list" style="margin-top: 8px"></div>
+            <div class="field" style="margin-top: 14px">
+              <label for="contact-villager">Add someone from your Village</label>
+              <div style="display: flex; gap: 8px; flex-wrap: wrap">
+                <select id="contact-villager" class="ke-select"></select>
+                <button id="contact-villager-add" class="btn-secondary" type="button">+ Add</button>
+              </div>
+              <p class="field-hint" id="contact-villager-hint">They get a Discord DM from your Familiar's bot, so they need to share a server with it and allow DMs from there. Your Familiar remembers what it wrote when they answer. You can pick anyone in the Village who has a Discord account in their entry and isn't blocked. Their nicknames work too.</p>
+            </div>
+            <details style="margin-top: 10px">
+            <summary>Add someone else, with a webhook</summary>
             <div style="display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap">
               <input type="text" id="contact-name"    aria-label="Contact name" placeholder="Name (e.g. Sam)" style="flex: 1; min-width: 8em">
               <input type="text" id="contact-webhook" aria-label="Contact Discord webhook URL" placeholder="Discord webhook URL" style="flex: 2; min-width: 14em">
               <button id="contact-add" class="btn-secondary">+ Add</button>
             </div>
             <p class="field-hint" style="margin-top: 6px"><strong>How to make a Discord webhook:</strong> on the contact's side, in their Discord server's channel settings → Integrations → Webhooks → New Webhook → Copy URL. Paste it here.</p>
+            </details>
           </div>
         </div>
 

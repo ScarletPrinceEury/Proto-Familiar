@@ -989,6 +989,7 @@ export async function migrateTrustedContacts(contacts, { filePath = DEFAULT_VILL
     let imported = 0;
     for (const c of contacts) {
       if (!c || typeof c.name !== 'string' || !c.name.trim()) continue;
+      if (c.villagerId) continue; // picked from the Village, so not somebody to import into it
       const name = c.name.trim();
       if (reg.villagers.some(v => v.name === name)) continue;
       reg.villagers.push({
