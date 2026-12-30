@@ -634,14 +634,19 @@ def memory_drop_villager_tell(id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def memory_list_content_gate_candidates(limit: int = 40) -> dict[str, Any]:
+def memory_list_content_gate_candidates(
+    limit: int = 40, opened_over: Optional[int] = None, exclude: Optional[list[str]] = None,
+) -> dict[str, Any]:
     """List my ward-about-self memories still tagged coarse 'ward-private' — the
     input to my content-gating re-tag pass, where I decide (with full context)
     which of my own facts about my human should be governed by content rules vs
-    kept strictly private. Only facts with NO third-party subject are returned,
-    so this can never touch something about someone else. Returns
-    { items: [{ id, date, content, content_tag, category }] }."""
-    items = mem.list_content_gate_candidates(limit=limit, conn=_c())
+    kept strictly private. Facts recorded with a third-party subject aren't
+    returned, and neither are summaries and day journals. `about` is who I said a
+    memory is about when I saved it, `exclude` the ids I've judged already. With
+    `opened_over`, the ones already open that are longer than that many characters,
+    or a summary. Returns
+    { items: [{ id, date, content, content_tag, category, about, unsure_who?, many_things? }] }."""
+    items = mem.list_content_gate_candidates(limit=limit, opened_over=opened_over, exclude=exclude, conn=_c())
     return {"items": items}
 
 

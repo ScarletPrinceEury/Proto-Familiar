@@ -221,6 +221,7 @@ import { applyMemoryIntegrityGate } from '../safety/memory-integrity.js';
 import { getRegistry, standingConsentActive } from '../village/village.js';
 import { withoutBlockedLines } from '../village/blocklist.js';
 import { namesToSpot, personCalled } from '../village/names.js';
+import { aboutWhom } from './about-whom.js';
 import { speakerOf, labelAsSpeaker } from '../village/web-speakers.js';
 import { effectiveCall } from '../util/effective-call.js';
 import { disclosableVillagerFields } from '../village/village-card.js';
@@ -597,6 +598,7 @@ My notes read —
       "temporality": "episodic",
       "fictional":  false,
       "about_me":   false,
+      "their_business": false,
       "confidence": 0.85${CONTENT_TAG_JSON_LINE}${scheduleFieldLine}${trackerFieldLine}
     }
   ],
@@ -633,6 +635,8 @@ subjects — the names of whoever this fact is about. Empty list [] if it's just
 fictional — true ONLY when this fact is about a made-up character or the canon of a show, game, book or film ({{user}} and I discussing who Sailor Moon dates, a character in a game they play). Those aren't real people, so there's nothing to keep private and I remember them freely. NEVER true for a real person — a real friend, family member, or acquaintance is not fictional no matter how little I know them. Leave it out or false the rest of the time.
 
 about_me — true when the fact is about ME: something I said I think, like, dislike or want, a stance I took, a thing I decided or promised. False for a fact about {{user}} or anyone else. My own views are worth keeping as mine, not filed under my human.
+
+their_business — true when the fact tells something that's somebody else's own business: their health, money, love life, where they live, how to reach them, something they told us in confidence. Then it stays between {{user}} and me. False when they're just in it ("Sam came over for tea"), when it's harmless, and when it's about a pet or a place.
 ${CONTENT_TAG_FIELD_RULE}
 
 temporality — did this HAPPEN, or is it just TRUE now?
@@ -1080,6 +1084,23 @@ export function factStorage(fact, { factDate, hasNamedSubjects = false } = {}) {
   };
 }
 
+/** Kinds of facts that are somebody's own business until I say they aren't. */
+const PRIVATE_KINDS = new Set(['emotional_content', 'health_info', 'relationships', 'whereabouts']);
+
+/**
+ * Does a fact my human told me privately tell somebody else's own business?
+ * People from the Village I named as subjects are looked after by
+ * deriveMemoryAudience. This is for the two kinds it can't see: somebody who isn't
+ * in the Village (the name drops out of the subjects, and the fact looked like one
+ * about my human), and a fact about my human that gives somebody else away. Pure.
+ * @param {string[]} strangers the named people who aren't in the Village
+ */
+export function tellsTheirBusiness(fact, { category, strangers = [] } = {}) {
+  if (fact?.fictional === true) return false;
+  if (typeof fact?.their_business === 'boolean') return fact.their_business;
+  return strangers.length > 0 && PRIVATE_KINDS.has(category);
+}
+
 /**
  * Log passive tracker observations (§5.2) parsed from the kept facts. Each logs
  * as source:'inferred'; a refusal (off-schema payload, entry cap) is Unruh's
@@ -1419,7 +1440,11 @@ export async function processJob(job, deps = {}) {
     // Derive WHERE this fact may surface (audience), in code — the extractor is
     // never asked for it. Widen+tighten: a subject's explicit disclosure pref can
     // raise/lower it; otherwise it's bounded by the session tag + sensitivity.
-    const factAudience = deriveMemoryAudience({
+    // Somebody else's own business, told to me in private, stays between us until
+    // I've had a proper look at it (content-regate.js); it knows who it's about.
+    const strangers = aboutWhom(namedOthers, { registry, userName: wardName, charName: settings?.charName })?.others ?? [];
+    const theirs = direct && (!subjectIds.length || strangers.length > 0) && tellsTheirBusiness(fact, { category, strangers });
+    const factAudience = theirs ? 'ward-private' : deriveMemoryAudience({
       category, subjects: subjectVillagers, sessionTag: audience, registry,
     });
 
@@ -1460,7 +1485,10 @@ export async function processJob(job, deps = {}) {
       confidence,
       ...(attributionConfidence !== undefined ? { attributionConfidence } : {}),
       slug,
-      ...(scheduleRefs.length ? { sourceMeta: { schedule_refs: scheduleRefs } } : {}),
+      ...(scheduleRefs.length || (theirs && strangers.length) ? { sourceMeta: {
+        ...(scheduleRefs.length ? { schedule_refs: scheduleRefs } : {}),
+        ...(theirs && strangers.length ? { about: strangers } : {}),
+      } } : {}),
     };
 
     // ── Memory-integrity gate (Stage 1) — a NEW gate beside consent ──────────────

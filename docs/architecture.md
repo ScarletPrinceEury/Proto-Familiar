@@ -65,7 +65,8 @@ server.js  (Express, Node 22+, ESM)
     ├── util/connection-chain.js ── server-side fallback chain: my connection, then my human's fallbacks (D1, noticing first)
     ├── memory/memory-connection.js ── the same for memory work: its connection, the main one, the ticked fallbacks (0.14.179)
     ├── butler/             ── finds things for the Familiar with a small model (0.14.180), puts its words away with none (0.14.182)
-    ├── memory/about-whom.js ── who a memory the Familiar saves is about, and which ones may never be opened for sharing (0.14.182)
+    ├── memory/about-whom.js ── who a memory the Familiar saves is about, and which ones are locked for good (0.14.182)
+    ├── village/others-business.js ── may a note with somebody else in it be opened, and to whom: what they said about themselves, then the Familiar's judgment (0.14.183)
     │
     │  ── village (audience gating + external presence) ───────────
     ├── village.js          ── registry: categories/grants, villagers, locations
@@ -132,9 +133,9 @@ ponderings injection, care-check framing) and as background loops
 ├── silence-triage-loop.js   Autonomous singleton loop; LLM-deliberated proactive check-ins
 ├── reachout-loop.js         Autonomous singleton loop; warm non-crisis outreach (companionship). Stands down at moderate+ threat (triage owns distress); quiet-hours + cooldown gated
 ├── tome-graduation-loop.js  Autonomous singleton loop (Phase 4, opt-in/default-OFF); drains durable facts stranded in tomes into Phylactery (identity + memory + graph; relational facts resolve-or-create nodes + dedup edges). Pure logic in tome-graduation.js. Code-gated candidates → one batched LLM judgment (Phase-3 rubric; leans toward graduating — consolidation back-end prunes over-gathering) → route via thalamus wrappers (ward memory consent-gated) → tidy only after confirmed route (delete/pointer). Off-switch PROTO_FAMILIAR_TOME_GRADUATION_DISABLED=1; distinct from Pillar H (identity→RAG); per-tome opt-out `graduationExempt` (0.8.106): ward-toggleable in the Tomes modal, stamped on runtime tomes at creation, exposed via GET/PATCH /api/tomes — the name-exclusion list stays as belt-and-suspenders
-├── content-regate-loop.js   Autonomous singleton loop (ward-disclosure Phase B, opt-in/default-OFF); the Familiar reviews EXISTING ward-private ward-self memories and, with a batched judgment, opens the ones that may be content-gated (`audience → ward-content-gated`, optionally correcting the coarse backfill `content_tag`) while keeping the rest private. Pure logic in content-regate.js. Conservative (parser fails closed to keep); code-selects candidates (memory_list_content_gate_candidates — ward-private + no third-party subject only, never touches a third-party fact); reviewed-tracker judges each once; every opening writes a `[DISCLOSURE NOTICE]` (enrich(), ward-visible) settled by `acknowledge_disclosure` / reverted by `keep_memory_private`. Off-switch PROTO_FAMILIAR_CONTENT_REGATE_DISABLED=1 + "Review my private notes for content-sharing" toggle
+├── content-regate-loop.js   Autonomous singleton loop (ward-disclosure Phase B, opt-in/default-OFF); the Familiar reviews EXISTING ward-private ward-self memories and, with a batched judgment, opens the ones that may be content-gated (`audience → ward-content-gated`, optionally correcting the coarse backfill `content_tag`) while keeping the rest private. Pure logic in content-regate.js. Conservative (parser fails closed to keep); code-selects candidates (memory_list_content_gate_candidates — ward-private, no recorded third-party subject, no summary or day journal, minus what's judged already); reviewed-tracker judges each once; before anything new, one second look at what was opened on its first 500 characters (0.14.183); every opening writes a `[DISCLOSURE NOTICE]` (enrich(), ward-visible) settled by `acknowledge_disclosure` / reverted by `keep_memory_private`. Off-switch PROTO_FAMILIAR_CONTENT_REGATE_DISABLED=1 + "Review my private notes for content-sharing" toggle
 ├── tome-tagging-loop.js     Autonomous singleton loop (0.14.92, opt-in/default-OFF, `tomeTaggingEnabled`); I sort my older UNSORTED tome notes for shared rooms, one batch of 12 per 10-min tick on the memorization connection. Pure logic in src/tomes/tome-tagging.js: code picks the batch (enabled entries in enabled 'content' tomes with no share tag), one judgment (self / private / topic:level / unsure), code checks every tag (tome-tags.js `checkTomeTag`: a note naming my human or a villager is held at sensitive), writes via the locked `modifyTomeFile` only if the entry is still unsorted. Careful by default: unsure/unparseable/left-out stays unsorted (out of shared rooms); 3 misses → marked looked-at. Log logs/tome-tagging-events.jsonl, status GET /api/tome-tagging. Defers during a live call. Off-switch PROTO_FAMILIAR_TOME_TAGGING_DISABLED=1
-├── content-regate.js        Pure Phase-B logic: selectBatch / parseRetagDecision (fail-closed) / summarizeCircles / buildRetagPrompt + injectable runOneRetagTick; reviewed-tracker (tomes/.content-regate-reviewed.json) + disclosure notices (tomes/.disclosure-notices.json) and the review helpers (0.14.138): disclosureReviewList / markDisclosuresFine / keepFactPrivate (shared by Knowledge → Opened for sharing and my tools), formatDisclosureLine + takeDisclosureLine (my one line, what's new since my last live turn via tomes/.disclosure-seen.json), formatOpenedFactsList (list_opened_facts)
+├── content-regate.js        Pure Phase-B logic: selectBatch (whole notes, a batch closes by size) / parseRetagDecision (fail-closed) / summarizeCircles / buildRetagPrompt + injectable runOneRetagTick and runOneRereadTick (the second look, tomes/.content-regate-reread.json); reviewed-tracker (tomes/.content-regate-reviewed.json, also what the ward set private by hand: settlePrivate) + disclosure notices (tomes/.disclosure-notices.json) and the review helpers (0.14.138): disclosureReviewList / markDisclosuresFine / keepFactPrivate (shared by Knowledge → Opened for sharing and my tools), formatDisclosureLine + takeDisclosureLine (my one line, what's new since my last live turn via tomes/.disclosure-seen.json), formatOpenedFactsList (list_opened_facts)
 ├── needs-tracking-loop.js   Autonomous singleton loop (Pass 2, opt-in/default-OFF); marks a recurring need-window's occurrence `missed` once its [when,end] elapses unresolved (builds the needs-fulfilment ledger). Pure selection in needs-tracking.js. Stands down at moderate+ threat (never competes with triage); only the LAPSE is made factual — projected consequence edges are untouched. Off-switch PROTO_FAMILIAR_NEEDS_TRACKING_DISABLED=1
 ├── needs-tracking.js        Pure Pass-2 logic: isNeedWindow / selectMissedOccurrences / summarizeNeedsForDay (the live "Needs today" view)
 ├── tracker-projection-loop.js  Autonomous singleton loop (T-C.3a, rides trackersEnabled/default-ON); each tick calls ONE atomic Unruh reconcile (tracker_project → tracker_projection.py) that mints/updates/resolves the ward-private projection NODES: a `reminder` per near-expiry pantry item (fires once on window-entry, deduped on the item's stock_ref; resolved `done` when the item leaves the window or is used up) and one `hold` per predicted menses window (negative-space, deduped on cycle_index). Both carry payload.sensitive. Stands down at moderate+ threat; code-only (never in the Familiar's toolset). Off-switch PROTO_FAMILIAR_TRACKER_PROJECTION_DISABLED=1
@@ -2786,6 +2787,20 @@ The sibling `[Opened for sharing]` line (ward-disclosure Phase B) covers the
 content-gating re-tag pass: when `content-regate.js` opens one of the ward's own
 formerly-private facts to be governed by content rules, nothing opens behind the
 ward's back.
+- **What gets opened (0.14.183, ward decision).** The Familiar reads each note
+  whole (it used to get the first 500 characters, so summaries were opened on
+  their opening lines). Weekly, monthly and yearly summaries and day journals are
+  never offered: no one topic fits them. For every note it says what the note
+  tells about somebody else, and `src/village/others-business.js` decides from
+  that: a name alone locks nothing; Memory consent "Never" for that kind, or
+  Disclosure set to ward-private, keeps the note; a circle picked in Disclosure
+  gets exactly that circle; with neither, somebody's own business (or no clear
+  answer) stays private. No Village or no readable answer: nothing is judged, the
+  next tick tries again.
+- **Once is once.** The store leaves out what's judged before it applies the
+  limit (filtering afterwards got the pass stuck on the newest 40). What the ward
+  sets private by hand (Keep private, the audience picker, `keep_memory_private`)
+  counts as judged, so the pass can't reopen it.
 - **The ward's side:** Knowledge → Opened for sharing (0.14.138). It shows the
   list, sensitive topics first, with "Keep private" (`keepFactPrivate`, back to
   ward-private) and "Fine" (`markDisclosuresFine`, settled, stays open), served by
@@ -3737,7 +3752,7 @@ that is the contract talking — update all seams together or stop.
 | Silence triage | 5min tick + LLM-set cool-down | `PROTO_FAMILIAR_TRIAGE_DISABLED=1` | LLM decides "should I reach out?" given threat + silence |
 | Warm reach-out | 10min tick + LLM-set cool-down | Settings toggle + `PROTO_FAMILIAR_WARMTH_DISABLED=1` | Warm non-crisis outreach (ward banner or warm-villager DM); stands down at moderate+ threat |
 | Tome graduation | 30min tick (opt-in, default OFF) | Settings "Graduate tome knowledge" + `PROTO_FAMILIAR_TOME_GRADUATION_DISABLED=1` | Drains durable facts stranded in tomes → identity/memory/graph (relational facts resolve-or-create + dedup); confirmed route before tidy; consent-gated ward memory |
-| Content-gating re-tag | 30min tick (opt-in, default OFF) | Settings "Review my private notes for content-sharing" + `PROTO_FAMILIAR_CONTENT_REGATE_DISABLED=1` | The Familiar reviews EXISTING ward-private ward-self facts and, with a batched judgment, opens the ones that may be content-gated (`audience → ward-content-gated`, optionally correcting the `content_tag`) while keeping the rest private. Conservative (unsure → keep); code-selects candidates (ward-private + no third-party subject only); a reviewed-tracker judges each once; every opening writes a `[DISCLOSURE NOTICE]` the ward reads + is revertible (`keep_memory_private`). Never on the chat path |
+| Content-gating re-tag | 30min tick (opt-in, default OFF) | Settings "Review my private notes for content-sharing" + `PROTO_FAMILIAR_CONTENT_REGATE_DISABLED=1` | The Familiar reviews EXISTING ward-private ward-self facts and, with a batched judgment, opens the ones that may be content-gated (`audience → ward-content-gated`, optionally correcting the `content_tag`) while keeping the rest private. Conservative (unsure → keep; somebody else's own business → keep; a villager's own settings go first, `others-business.js`); code-selects candidates (ward-private + no summaries + no third-party subject only); a reviewed-tracker judges each once; every opening writes a `[DISCLOSURE NOTICE]` the ward reads + is revertible (`keep_memory_private`). Never on the chat path |
 | Needs tracking | 30min tick (opt-in, default OFF) | Settings "Track unmet needs" + `PROTO_FAMILIAR_NEEDS_TRACKING_DISABLED=1` | Marks a recurring need-window's occurrence `missed` once its window elapses unresolved (the needs-fulfilment ledger). Stands down at moderate+ threat; only the lapse is made factual — never auto-confirms a projected consequence |
 | Tracker projections | 30min tick (rides `trackersEnabled`, default ON) | `PROTO_FAMILIAR_TRACKER_PROJECTION_DISABLED=1` (or `PROTO_FAMILIAR_TRACKERS_DISABLED=1`) | T-C.3a. One atomic Unruh reconcile (`tracker_project`) mints/updates/resolves the ward-private projection NODES behind the derived tracker lines: a `reminder` per near-expiry pantry item (fires once on window-entry, deduped on the item's stock_ref, which a partial use keeps; resolved `done` when the item leaves the window or is used up) and one `hold` per predicted menses window (negative-space availability block, deduped on `cycle_index`, retired when superseded). Both carry `payload.sensitive` (stripped on gated turns). Code owns every date; not composed into the Familiar's toolset. Stands down at moderate+ threat (no pantry banner into a crisis) |
 | Memory coverage sweep | 10min tick (default ON) | Settings "Memory coverage sweep" + `PROTO_FAMILIAR_MEMORY_SWEEP_DISABLED=1` | Memorizes PAST days that never ingested (day-anchoring Phase 2); skips today + completed days; only enqueues into the memorization worker — no LLM call of its own |
@@ -4856,12 +4871,21 @@ second, and it needs no connection. The rules:
 - `saversIn` tells the promise catch which tools a butler call really used.
 
 **Who a memory is about** (`src/memory/about-whom.js`, in `save_memory` itself, so with or without the
-butler). `about` and `just_us` decide whether a memory may ever be opened for sharing. About somebody
-other than my human and the Familiar, about nobody certain, or marked just us → `stays_private` in the
-memory's `source_json`. Phylactery then keeps it `ward-private`: `list_content_gate_candidates` leaves it
-out, weekly, monthly and yearly summaries and distilled patterns made from it carry the mark, and the same
-thing noted again by the memorizer stays private too. Who it's about goes into `source_json.about`, not into
-`subjects`: a subject can read what's kept about them (`!consent`). My human can still open one by hand.
+butler). Marked `just_us` → `stays_private` in the memory's `source_json`. Phylactery then keeps it
+`ward-private`: `list_content_gate_candidates` leaves it out, weekly, monthly and yearly summaries and
+distilled patterns made from it carry the mark, and the same thing noted again by the memorizer stays
+private too. My human can still open one by hand. Who it's about goes into `source_json.about`, not into
+`subjects`: a subject can read what's kept about them (`!consent`). That alone doesn't lock it (0.14.183;
+0.14.182 locked everything about others, which would have had the Familiar forget its friends in the rooms
+it knows them from): the pass sees `about` and goes by `others-business.js`. "unsure" sets
+`attribution_confidence` to 0.3.
+
+**The memorizer asks the same question** (`tellsTheirBusiness`, memorization.js, 0.14.183). A fact my human
+told in private carries `their_business`: true when it's somebody else's own business. Then it's stored
+`ward-private` with the names in `source_json.about`, and the pass may look at it later. Before, a named
+person who isn't in the Village dropped out of the subjects, and the fact was opened by topic like one about
+my human. Without an answer, feelings, health, relationships and whereabouts of such a person stay private.
+People from the Village named as subjects go through `deriveMemoryAudience` as before.
 
 **Two saves that are alike.** What the Familiar puts down on purpose is always stored
 (`memory_create(on_duplicate="keep")`), with the id of the one it resembles; word for word the same isn't

@@ -3706,18 +3706,22 @@ export async function getStandingConsent() {
 /**
  * Ward-about-self memories still tagged coarse 'ward-private' — the input to the
  * Familiar-curated content-gating re-tag pass (ward-disclosure build spec, Phase
- * B). Facts with a third-party subject are never returned. Degrades to an empty
- * list when Phylactery is down.
+ * B). Facts with a third-party subject are never returned, nor are summaries and
+ * day journals. `exclude`: ids already judged. `openedOver`: the ones already open
+ * and longer than that (or a summary) instead.
+ * Degrades to an empty list (`ok: false`) when Phylactery is down.
  */
-export async function listContentGateCandidates({ limit = 40 } = {}) {
+export async function listContentGateCandidates({ limit = 40, openedOver, exclude = [] } = {}) {
   await startThalamus();
   if (!mcpClient) return { ok: false, items: [] };
   try {
     const r = await mcpClient.callTool({
       name: 'memory_list_content_gate_candidates',
-      arguments: { limit },
+      arguments: { limit, ...(openedOver != null ? { opened_over: openedOver } : {}), ...(exclude.length ? { exclude } : {}) },
     });
-    return parseToolText(r, { ok: true, items: [] });
+    // An error comes back as plain text. That isn't an empty list: the second look
+    // (content-regate.js) would take it for "nothing to look at again", for good.
+    return parseToolText(r, { ok: false, error: 'the memory store gave no list', items: [] });
   } catch (err) { return { ok: false, error: err?.message ?? String(err), items: [] }; }
 }
 

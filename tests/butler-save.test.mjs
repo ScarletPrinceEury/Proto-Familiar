@@ -77,9 +77,9 @@ test("what the order doesn't say stays out", async () => {
 test('a memory: where it lands', async () => {
   const put1 = async (o) => { calls = []; await put({ save: 'A thing.', ...o }); return sent('memory_create')[0]; };
   const day = await put1({ about: ['Sam'] });
-  assert.deepEqual([day.granularity, day.standalone, day.source_meta], ['daily', true, { about: ['v-sam'], stays_private: true }]);
-  assert.deepEqual((await put1({ about: ['Moth', 'me'] })).source_meta, { about: ['v-sam'], stays_private: true });
-  assert.deepEqual((await put1({ about: ['A stranger'] })).source_meta, { about: ['A stranger'], stays_private: true });
+  assert.deepEqual([day.granularity, day.standalone, day.source_meta], ['daily', true, { about: ['v-sam'] }]);
+  assert.deepEqual((await put1({ about: ['Moth', 'me'] })).source_meta, { about: ['v-sam'] });
+  assert.deepEqual((await put1({ about: ['A stranger'] })).source_meta, { about: ['A stranger'] });
   assert.deepEqual((await put1({ about: ['my human'], just_us: true })).source_meta, { stays_private: true });
   assert.equal((await put1({ about: ['my human'], stays_true: true })).register, 'ward');
   assert.equal((await put1({ about: 'me', stays_true: 'true' })).register, 'me');
@@ -95,7 +95,7 @@ test('no word on who it is about: kept, left open, and said', async () => {
   const { text } = await put({ save: 'Likes the window seat.' });
   assert.match(text, /^It's all in, and there's something to look at\.\n- "Likes the window seat\.": .*id: good-cups-x1.*not sure who it's about.*The order doesn't say who it's about, so that's left open\.$/);
   const [m] = sent('memory_create');
-  assert.deepEqual([m.attribution_confidence, m.source_meta], [0.3, { stays_private: true }]);
+  assert.deepEqual([m.attribution_confidence, m.source_meta], [0.3, undefined]);
   const both = await put({ save: 'Hums a lot.', about: ['Ro'] });
   assert.match(both.text, /something to look at[^]*Ro could be Rowan \(id: v-r1\), Robin \(id: v-r2\)/);
 });

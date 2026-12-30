@@ -201,6 +201,8 @@ subagents — do the same here)
 - Python `content_gate`/`memory.search` test: a sentinel-audience row with a
   `content_tag` surfaces to a room whose `topic_grants` permit it and is hidden
   otherwise.
+- *(0.14.183: whole notes, no summaries, and somebody else's own business: see
+  architecture.md, "What gets opened".)*
 - Re-tag pass: candidate selection is code-gated to `audience == ward-private`
   with no third-party subject (never selects a third-party or shared-room fact);
   the conservative default keeps a fact `ward-private` when the judgment is

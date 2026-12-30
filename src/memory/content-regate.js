@@ -17,8 +17,14 @@
 //   2. Ward-visible + revertible: every fact I open is written to the disclosure
 //      notice my human reads, and can be reverted to private per-fact.
 //   3. Ride existing requests, gate in code: candidates are code-selected
-//      (ward-private, ward-self only — never a third-party fact), ONE batched
-//      LLM judgment per tick, and a reviewed-tracker so a fact is judged once.
+//      (ward-private, no recorded third-party subject, never a summary or a day's
+//      journal), ONE batched LLM judgment per tick, and a reviewed-tracker so a
+//      fact is judged once.
+//   4. I judge whole notes (0.14.183). I used to get the first 500 characters, so
+//      a week's summary was opened on its opening lines. What was opened that way
+//      gets one second look (runOneRereadTick).
+//   5. Somebody else's own business stays, a name alone doesn't lock anything, and
+//      what that person said about themselves goes first (others-business.js).
 //
 // Pure functions carry the behaviour; the loop (content-regate-loop.js) injects
 // I/O. The apply step reuses the existing updateMemoryById wrapper (audience +
@@ -30,15 +36,22 @@ import { promises as fsp, mkdirSync } from 'fs';
 import { normalizeTag } from './content-tags.js';
 import { familiarDeliberationMessages } from '../../llm-call.js';
 import { AUDIENCE_TAG_WARD_OPEN, AUDIENCE_TAG_WARD_PRIVATE } from '../village/audience.js';
+import { audienceForOthers, peopleInNote, readOthers } from '../village/others-business.js';
+import { REMEMBER_CATEGORIES } from '../village/village.js';
+import { withLock } from '../../thalamus.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const TOMES_DIR = path.join(REPO_ROOT, 'tomes');
 mkdirSync(TOMES_DIR, { recursive: true });
 
-// Ids the Familiar has already judged (kept OR opened), so a batch is never
-// re-judged. A kept fact stays private forever unless the ward opens it by hand.
-const REVIEWED_FILE = path.join(TOMES_DIR, '.content-regate-reviewed.json');
+// Ids the Familiar has already judged (kept OR opened), and the ones my human set
+// to private by hand, so none of them is judged again. A kept fact stays private
+// forever unless the ward opens it by hand.
+let REVIEWED_FILE = path.join(TOMES_DIR, '.content-regate-reviewed.json');
+// Ids opened on their first lines that still wait for a second look. Written once,
+// on the first tick that finds the store; empty from then on.
+const REREAD_FILE = path.join(TOMES_DIR, '.content-regate-reread.json');
 // Facts opened by this pass, waiting for my human to see (and revert if they
 // want). Read by enrich() → the [Opened for sharing] line (takeDisclosureLine).
 let DISCLOSURE_FILE = path.join(TOMES_DIR, '.disclosure-notices.json');
@@ -47,10 +60,16 @@ let DISCLOSURE_FILE = path.join(TOMES_DIR, '.disclosure-notices.json');
 // flags what's new is one I learn to scroll past).
 let DISCLOSURE_SEEN_FILE = path.join(TOMES_DIR, '.disclosure-seen.json');
 /** Tests point the notice list (and its seen mark) at temp files. */
-export function __setDisclosureFileForTest(file) { DISCLOSURE_FILE = file; DISCLOSURE_SEEN_FILE = `${file}.seen`; }
+export function __setDisclosureFileForTest(file) { DISCLOSURE_FILE = file; DISCLOSURE_SEEN_FILE = `${file}.seen`; REVIEWED_FILE = `${file}.reviewed`; }
 
 export const DEFAULT_BATCH_SIZE = 12;
-const MAX_CONTENT_CHARS = 500;   // keep the prompt bounded
+// Notes go in whole. What bounds the prompt is how many: the batch closes once it
+// holds this much, and one long note can fill it alone.
+export const BATCH_CHARS = 24_000;
+// Longer than this isn't one fact. It stays private without being looked at.
+export const NOTE_MAX_CHARS = 40_000;
+// What I was shown of a note before 0.14.183.
+export const FIRST_LINES_CHARS = 500;
 
 // ── Reviewed tracker ────────────────────────────────────────────────
 
@@ -59,13 +78,38 @@ export async function readReviewedIds() {
     const raw = await fsp.readFile(REVIEWED_FILE, 'utf8');
     const arr = JSON.parse(raw);
     return new Set(Array.isArray(arr) ? arr : []);
-  } catch { return new Set(); }
+  } catch (err) {
+    if (err?.code === 'ENOENT') return new Set();
+    throw err;   // unreadable isn't "none": what my human put back would come up again
+  }
 }
 
 async function writeReviewedIds(set) {
   const tmp = REVIEWED_FILE + '.tmp';
   await fsp.writeFile(tmp, JSON.stringify([...set], null, 2), 'utf8');
   await fsp.rename(tmp, REVIEWED_FILE);
+}
+
+/** Add ids to the judged ones. Read and written in one go, so a tick that was
+ *  thinking meanwhile doesn't drop what my human settled. */
+const addReviewed = (ids, { read = readReviewedIds, write = writeReviewedIds } = {}) =>
+  withLock('content-regate-reviewed', async () => write(new Set([...await read(), ...ids])));
+
+/** Ids still to look at again, or null when that was never worked out. */
+export async function readRereadIds() {
+  try {
+    const arr = JSON.parse(await fsp.readFile(REREAD_FILE, 'utf8'));
+    return Array.isArray(arr) ? arr : [];
+  } catch (err) {
+    if (err?.code === 'ENOENT') return null;
+    throw err;   // unreadable isn't "never": starting over would judge everything again
+  }
+}
+
+export async function writeRereadIds(ids) {
+  const tmp = REREAD_FILE + '.tmp';
+  await fsp.writeFile(tmp, JSON.stringify(ids, null, 2), 'utf8');
+  await fsp.rename(tmp, REREAD_FILE);
 }
 
 // ── Disclosure notices (ward-visible + revertible) ──────────────────
@@ -221,24 +265,41 @@ export async function takeDisclosureLine({ markSeen = false } = {}) {
   return text;
 }
 
+/** My human wants this one private: no notice left, and I don't judge it again.
+ *  A fact that was open from the start was never judged, so without this it would
+ *  come up as an ordinary private note and I might open it. */
+export async function settlePrivate(id, { clear = clearDisclosureNotice } = {}) {
+  await addReviewed([id]);
+  await clear(id).catch(() => {});
+}
+
 /** Put one opened fact back to strictly private and settle its notice. */
 export async function keepFactPrivate(id, { updateMemory, clear = clearDisclosureNotice } = {}) {
   if (!id || typeof id !== 'string') return { ok: false, error: 'no memory id' };
   if (typeof updateMemory !== 'function') return { ok: false, error: 'memory store unavailable' };
   const r = await updateMemory({ id, audience: AUDIENCE_TAG_WARD_PRIVATE });
   if (r?.ok === false) return { ok: false, error: r.error ?? 'update failed' };
-  await clear(id).catch(() => {});
+  await settlePrivate(id, { clear }).catch((err) => console.warn('[regate] set private, but not marked as decided:', err?.message ?? err));
   return { ok: true };
 }
 
 // ── Selection (pure) ────────────────────────────────────────────────
 
-/** Un-reviewed candidates, capped. Pure. */
-export function selectBatch(candidates, reviewedSet, batchSize = DEFAULT_BATCH_SIZE) {
+/** Un-reviewed candidates, as many whole ones as fit. Pure. */
+export function selectBatch(candidates, reviewedSet, batchSize = DEFAULT_BATCH_SIZE, maxChars = BATCH_CHARS) {
   const seen = reviewedSet instanceof Set ? reviewedSet : new Set(reviewedSet ?? []);
-  return (Array.isArray(candidates) ? candidates : [])
-    .filter(c => c?.id && !seen.has(c.id))
-    .slice(0, Math.max(1, batchSize));
+  const out = [];
+  let chars = 0;
+  for (const c of Array.isArray(candidates) ? candidates : []) {
+    if (!c?.id || seen.has(c.id)) continue;
+    const size = String(c.content ?? '').length;
+    if (size > NOTE_MAX_CHARS) continue;
+    if (out.length && chars + size > maxChars) break;
+    out.push(c);
+    chars += size;
+    if (out.length >= Math.max(1, batchSize)) break;
+  }
+  return out;
 }
 
 // ── Circle summary for the prompt (pure) ────────────────────────────
@@ -265,41 +326,58 @@ export function summarizeCircles(registry, { emptyText = null } = {}) {
 
 // ── Prompt (first-person, conservative — written like I'd actually think) ──
 
-export function buildRetagPrompt({ candidates = [], circlesSummary = '' } = {}) {
+export function buildRetagPrompt({ candidates = [], circlesSummary = '', registry = null } = {}) {
+  const nameOf = (who) => (registry?.villagers ?? []).find((v) => v.id === who)?.name ?? who;
   const items = candidates.map((c, i) => {
-    const content = String(c.content ?? '').slice(0, MAX_CONTENT_CHARS);
+    const content = String(c.content ?? '');
     const tag = c.content_tag ? ` [currently tagged ${c.content_tag}]` : ' [no content tag yet]';
     const when = c.date ? ` (${c.date})` : '';
-    return `${i + 1}. id=${c.id}${when}${tag}\n   ${content}`;
+    const people = peopleInNote(content, registry);
+    const about = (c.about ?? []).map(nameOf).join(', ');
+    return [`${i + 1}. id=${c.id}${when}${tag}`,
+      ...(about ? [`   I saved it as being about: ${about}`] : []),
+      ...(c.unsure_who ? ["   I wasn't sure who it's about when I saved it"] : []),
+      ...(people ? [`   Names in it: ${people}`] : []),
+      `   ${content}`].join('\n');
   }).join('\n\n');
 
-  return `I'm going back through my own private notes about my human — things that, until now, only the two of us could see. For each one I decide: should it stay strictly between us, or can it be governed by my normal content-sharing rules?
+  return `I'm going back through my own notes, the ones only my human and I can see. For each one: does it stay just ours, or can it go by my usual sharing rules?
 
-What "opening" a fact means: it stops being locked to just us and instead follows its topic. Then only the people my human has trusted with that topic can ever see it — and if they've trusted no one with it, no one sees it. So opening a fact about, say, a medication only lets the people my human granted medical access know it, no one else.
+If I open one, it goes by its topic from then on. The people my human trusts with that topic can hear it, and nobody else. If there's nobody like that, nobody hears it.
 
-Who could see what, if I open a fact of a given topic:
+Who'd hear what:
 ${circlesSummary}
 
-How I decide, honestly:
-- If I'm not sure, it STAYS private. This is my human's private life; erring toward keeping it between us is the safe direction, and I do.
-- I only open a fact when I believe my human would be fine with the people who'd then be able to see it (per the rules above) knowing it. A mundane fact is usually fine; something tender, medical, or about their inner life I keep private unless I'm confident it belongs with a circle they'd want to have it.
-- I can also fix a fact's topic tag if the current one is wrong or missing — that's what decides who could ever see it, so getting it right matters.
+How I pick:
+- Not sure? It stays ours. It's my human's private life.
+- I open one when I think my human would be fine with those people knowing. Everyday stuff mostly is. Tender things, health, what's going on inside them: only when I'm sure it belongs with those people.
+- Somebody else in it? Just being in there is fine. Sam came over for tea, Rowan goes by they, Juno's my friend: no harm done. But if it tells their own business (their health, money, love life, where they live, how to reach them, something they told us in confidence), it isn't mine to pass around.
+- Topic wrong or missing? I fix it. The topic decides who hears it.
 
-The facts:
+The notes, each one whole:
 
 ${items}
 
-I answer with ONLY a JSON array, one object per fact, no prose:
-[{"id": "<the id>", "decision": "keep" | "open", "content_tag": "<topic>:<open|sensitive>"}]
-- "keep" = stays strictly private (my default when unsure). "open" = governed by content rules.
-- content_tag is optional; include it only to set or correct the topic (e.g. "medical:sensitive", "general:open"). Omit it to leave the current tag as-is.
-- Any fact I leave out of the array stays private.`;
+I answer with ONLY a JSON array, one object per note, nothing around it:
+[{"id": "<the id>", "decision": "keep" | "open", "content_tag": "<topic>:<open|sensitive>", "others": [{"who": "<name>", "kind": "<kind>", "private": true | false}]}]
+- decision: "keep" stays ours, "open" goes by the rules. A note I leave out stays ours.
+- content_tag: only to set or fix the topic, like "medical:sensitive" or "general:open".
+- others: when the note tells something about somebody besides my human and me, one entry for each of them. kind is what it tells about them: ${REMEMBER_CATEGORIES.join(', ')}. private is true when it's their own business or I can't tell, and false when it's harmless. Nobody like that in it? I leave others out.
+- "never" behind a name is what that person doesn't want passed on. The app sticks to it, whatever I answer.`;
 }
 
 // ── Parse (fail-closed to keep) ─────────────────────────────────────
 
+/** The array in my answer, or null when there's none to read. Pure. */
+export function readDecisions(raw) {
+  try {
+    const arr = JSON.parse(String(raw ?? '').match(/\[[\s\S]*\]/)?.[0] ?? 'null');
+    return Array.isArray(arr) ? arr : null;
+  } catch { return null; }
+}
+
 /**
- * Parse the batched decision into a Map id → { decision, contentTag|null }.
+ * Parse the batched decision into a Map id → { decision, contentTag|null, others? }.
  * Fail-closed: anything unparseable, any unknown id, any decision that isn't a
  * clean "open" → treated as "keep" (stays private). A content_tag is applied
  * only when it normalises to a real topic:level; otherwise dropped.
@@ -307,11 +385,7 @@ I answer with ONLY a JSON array, one object per fact, no prose:
 export function parseRetagDecision(raw, validIds) {
   const valid = validIds instanceof Set ? validIds : new Set(validIds ?? []);
   const out = new Map();
-  let arr;
-  try { arr = JSON.parse(String(raw ?? '').match(/\[[\s\S]*\]/)?.[0] ?? 'null'); }
-  catch { arr = null; }
-  if (!Array.isArray(arr)) return out;
-  for (const d of arr) {
+  for (const d of readDecisions(raw) ?? []) {
     const id = d?.id;
     if (!id || !valid.has(id)) continue;
     const open = String(d?.decision ?? '').trim().toLowerCase() === 'open';
@@ -320,20 +394,37 @@ export function parseRetagDecision(raw, validIds) {
       const norm = normalizeTag(d.content_tag);
       if (norm) contentTag = `${norm.topic}:${norm.level}`;
     }
-    out.set(id, { decision: open ? 'open' : 'keep', contentTag });
+    const others = readOthers(d.others);
+    out.set(id, { decision: open ? 'open' : 'keep', contentTag, ...(others.length ? { others } : {}) });
   }
   return out;
 }
 
 // ── One tick (injectable I/O) ───────────────────────────────────────
 
+const defaultMessages = ({ prompt }) => familiarDeliberationMessages({ body: prompt, cue: '(reviewing my private notes about my human)' });
+
+/** Where a decision puts a note: 'ward-private', the content rules, or one circle. Pure. */
+function placeFor(note, d, { registry, names }) {
+  if (d?.decision !== 'open') return AUDIENCE_TAG_WARD_PRIVATE;
+  return audienceForOthers(d.others ?? [], { about: note.about ?? [], registry, ...names });
+}
+
+/** The Village, or null when it can't be read. Without it nobody's own settings can be checked. */
+async function villageFor(getRegistry) {
+  try { return (await getRegistry?.()) ?? null; } catch { return null; }
+}
+
 /**
  * Run one re-tag tick. All I/O injected so tests drive every branch:
- *   getCandidates() → { items: [{id, date, content, content_tag, category}] }
- *   getRegistry()   → village registry (for the circle summary)
+ *   getCandidates({ judged }) → { items: [{id, date, content, content_tag, category, about?}] },
+ *                     without the ids in `judged`
+ *   getRegistry()   → village registry (circles, and what people said about themselves)
  *   callLLM(messages) → raw text (the batched judgment)
  *   updateMemory({id, audience?, contentTag?}) → { ok }
  *   buildMessages({ prompt }) → provider messages (lets the loop add identity + macros)
+ *   names → { userName, charName }, so neither of us counts as somebody else
+ *   giveUp → an answer that can't be read settles the batch as "keep" (batchAfter)
  *
  * Returns { reason, reviewed, opened, kept, errors }. Never throws.
  */
@@ -342,8 +433,10 @@ export async function runOneRetagTick({
   getRegistry,
   callLLM,
   updateMemory,
-  buildMessages = ({ prompt }) => familiarDeliberationMessages({ body: prompt, cue: '(reviewing my private notes about my human)' }),
+  buildMessages = defaultMessages,
   batchSize = DEFAULT_BATCH_SIZE,
+  giveUp = false,
+  names = {},
   now = () => new Date().toISOString(),
   // State I/O — injected for isolated tests; defaults are the real dotfiles.
   readReviewed = readReviewedIds,
@@ -354,33 +447,40 @@ export async function runOneRetagTick({
   for (const [name, fn] of Object.entries({ getCandidates, callLLM, updateMemory })) {
     if (typeof fn !== 'function') throw new Error(`${name} is required`);
   }
-  let cand;
-  try { cand = await getCandidates(); } catch (err) { return { reason: 'candidates_failed', error: err?.message ?? String(err), reviewed: 0, opened: 0, kept: 0 }; }
+  let cand, reviewedSet;
+  try {
+    reviewedSet = await readReviewed();
+    cand = await getCandidates({ judged: [...reviewedSet] });
+    if (cand?.ok === false) throw new Error(cand.error ?? 'memory store unavailable');
+  } catch (err) { return { reason: 'candidates_failed', error: err?.message ?? String(err), reviewed: 0, opened: 0, kept: 0 }; }
   const candidates = Array.isArray(cand?.items) ? cand.items : (Array.isArray(cand) ? cand : []);
   if (!candidates.length) return { reason: 'no_candidates', reviewed: 0, opened: 0, kept: 0 };
 
-  const reviewedSet = await readReviewed();
   const batch = selectBatch(candidates, reviewedSet, batchSize);
   if (!batch.length) return { reason: 'all_reviewed', reviewed: 0, opened: 0, kept: 0 };
 
-  const registry = (typeof getRegistry === 'function') ? await getRegistry().catch(() => null) : null;
-  const prompt = buildRetagPrompt({ candidates: batch, circlesSummary: summarizeCircles(registry) });
+  const registry = await villageFor(getRegistry);
+  if (!registry) return { reason: 'village_unavailable', reviewed: 0, opened: 0, kept: 0 };
+  const prompt = buildRetagPrompt({ candidates: batch, circlesSummary: summarizeCircles(registry), registry });
 
   let text;
   try { text = await callLLM(buildMessages({ prompt })); }
   catch (err) { return { reason: 'llm_failed', error: err?.message ?? String(err), reviewed: 0, opened: 0, kept: 0 }; }
 
+  // An answer cut off halfway isn't twelve times "keep": they'd stay shut for good.
+  if (!giveUp && !readDecisions(text)) return { reason: 'no_answer', reviewed: 0, opened: 0, kept: 0 };
   const validIds = new Set(batch.map(c => c.id));
   const decisions = parseRetagDecision(text, validIds);
 
   const notices = await readNotices();
   let opened = 0, kept = 0;
-  const errors = [];
+  const errors = [], judged = [];
   for (const c of batch) {
     const d = decisions.get(c.id) ?? { decision: 'keep', contentTag: null }; // fail-closed
     try {
-      if (d.decision === 'open') {
-        const r = await updateMemory({ id: c.id, audience: AUDIENCE_TAG_WARD_OPEN, ...(d.contentTag ? { contentTag: d.contentTag } : {}) });
+      const audience = placeFor(c, d, { registry, names });
+      if (audience !== AUDIENCE_TAG_WARD_PRIVATE) {
+        const r = await updateMemory({ id: c.id, audience, ...(d.contentTag ? { contentTag: d.contentTag } : {}) });
         if (r?.ok === false) { errors.push({ id: c.id, error: r.error ?? 'update failed' }); continue; }
         opened++;
         notices.push({
@@ -402,11 +502,100 @@ export async function runOneRetagTick({
       errors.push({ id: c.id, error: err?.message ?? String(err) });
       continue;
     }
-    reviewedSet.add(c.id); // judged (open or keep) → never re-judge
+    judged.push(c.id); // open or keep → never re-judge
   }
 
-  await writeReviewed(reviewedSet);
+  await addReviewed(judged, { read: readReviewed, write: writeReviewed });
   if (opened > 0) await writeNotices(notices);
 
   return { reason: 'reviewed', reviewed: batch.length, opened, kept, errors };
+}
+
+/**
+ * How the next batch goes after `misses` answers in a row that couldn't be read:
+ * half as many notes each time, down to one. One note that still gets no readable
+ * answer stays private, so it can't hold up everything behind it. Pure.
+ */
+export function batchAfter(misses) {
+  const batchSize = Math.max(1, Math.floor(DEFAULT_BATCH_SIZE / 2 ** misses));
+  return { batchSize, giveUp: misses > 5 };
+}
+
+/**
+ * A second look at what I opened before I got to read whole notes (0.14.183): the
+ * ones longer than what I was shown. They stay open until I've looked. Summaries
+ * and day journals go back to private without a question, because no topic fits
+ * them. A note I'd keep now goes back too, and its notice with it. When the store,
+ * the Village or my answer can't be read, nothing changes and the next tick tries
+ * again.
+ *
+ *   getOpened() → { ok, items } the open notes longer than FIRST_LINES_CHARS, and summaries
+ *
+ * Returns { reason, looked, closed, left, errors }. Never throws.
+ */
+export async function runOneRereadTick({
+  getOpened, getRegistry, callLLM, updateMemory,
+  buildMessages = defaultMessages, batchSize = DEFAULT_BATCH_SIZE, giveUp = false, names = {},
+  readReviewed = readReviewedIds, readReread = readRereadIds, writeReread = writeRereadIds,
+  readNotices = readDisclosureNotices, writeNotices = writeDisclosureNotices,
+} = {}) {
+  const nothing = (reason, left) => ({ reason, looked: 0, closed: 0, left: left?.length ?? null, errors: [] });
+  try {
+    let left = await readReread();
+    if (left && !left.length) return nothing('done', left);
+    const got = await getOpened();
+    if (got?.ok === false || !Array.isArray(got?.items)) return nothing('store_unavailable', left);
+    const open = new Map(got.items.map((n) => [n.id, n]));
+    if (!left) {
+      const mine = await readReviewed();   // opened by this pass, not from the start
+      left = [...open.keys()].filter((id) => mine.has(id));
+    }
+    left = left.filter((id) => open.has(id));   // the others were put back or deleted meanwhile
+    await writeReread(left);
+    if (!left.length) return nothing('done', left);
+
+    const waiting = left.map((id) => open.get(id));
+    const tooMuch = waiting.filter((n) => n.many_things || String(n.content ?? '').length > NOTE_MAX_CHARS);
+    const batch = selectBatch(waiting.filter((n) => !tooMuch.includes(n)), null, batchSize);
+
+    let decisions = new Map(), registry = null, reason = 'reread', error = null;
+    if (batch.length) {
+      registry = await villageFor(getRegistry);
+      const text = registry ? await callLLM(buildMessages({
+        prompt: buildRetagPrompt({ candidates: batch, circlesSummary: summarizeCircles(registry), registry }),
+      })).catch((err) => { reason = 'llm_failed'; error = err?.message ?? String(err); return null; }) : null;
+      if (!registry) reason = 'village_unavailable';
+      else if (reason === 'reread' && !giveUp && !readDecisions(text)) reason = 'no_answer';
+      else decisions = parseRetagDecision(text, new Set(batch.map((n) => n.id)));
+    }
+    // My human may have put one back while I was reading. That one's settled.
+    const now = await getOpened();
+    if (now?.ok === false || !Array.isArray(now?.items)) return nothing('store_unavailable', left);
+    const stillOpen = new Set(now.items.map((n) => n.id));
+    const looked = (reason === 'reread' ? [...tooMuch, ...batch] : tooMuch).filter((n) => stillOpen.has(n.id));
+
+    const done = new Set(), closed = new Set(), topics = new Map(), errors = [];
+    for (const n of looked) {
+      const d = tooMuch.includes(n) ? null : decisions.get(n.id);
+      const audience = placeFor(n, d, { registry, names });
+      const contentTag = d?.contentTag && d.contentTag !== n.content_tag ? d.contentTag : null;
+      if (audience !== AUDIENCE_TAG_WARD_OPEN || contentTag) {
+        const r = await updateMemory({ id: n.id, ...(audience !== AUDIENCE_TAG_WARD_OPEN ? { audience } : {}), ...(contentTag ? { contentTag } : {}) })
+          .catch((err) => ({ ok: false, error: err?.message ?? String(err) }));
+        if (r?.ok === false) { errors.push({ id: n.id, error: r.error ?? 'update failed' }); continue; }
+      }
+      done.add(n.id);
+      if (audience === AUDIENCE_TAG_WARD_PRIVATE) closed.add(n.id);
+      else if (contentTag) topics.set(n.id, contentTag);
+    }
+    left = left.filter((id) => !done.has(id));
+    await writeReread(left);
+    if (closed.size || topics.size) {
+      const list = await readNotices();
+      await writeNotices(list.filter((x) => !closed.has(x.id)).map((x) => (topics.has(x.id) ? { ...x, topic: topics.get(x.id) } : x)));
+    }
+    return { reason, looked: done.size, closed: closed.size, left: left.length, errors, ...(error ? { error } : {}) };
+  } catch (err) {
+    return { ...nothing('failed'), error: err?.message ?? String(err) };
+  }
 }

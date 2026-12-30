@@ -93,3 +93,54 @@ def test_only_the_ward_self_ward_private_fact_with_no_subjects_is_returned():
     assert row["content"] == "My human mentioned feeling anxious at work."
     assert "content_tag" in row
     assert "category" in row
+
+
+def _add(c, mem_id, granularity="daily", slug="x", audience="ward-private", content="Tea.", source=None, day="2026-07-01"):
+    c.execute(
+        "INSERT INTO memories(id, kind, granularity, date_key, slug, content, audience, subjects_json, source_json) "
+        "VALUES(?, 'narrative', ?, ?, ?, ?, ?, '[]', ?)",
+        (mem_id, granularity, day, slug, content, audience, source))
+
+
+def _ids(c, **kw):
+    return [r["id"] for r in memory.list_content_gate_candidates(conn=c, **kw)]
+
+
+def test_summaries_and_a_days_journal_are_never_offered():
+    c = _conn()
+    for g in ("weekly", "monthly", "yearly"):
+        _add(c, g, granularity=g)
+    _add(c, "journal", slug=None)
+    _add(c, "fact")
+    _add(c, "standing", granularity="significant", slug=None)
+    assert set(_ids(c)) == {"fact", "standing"}
+
+
+def test_judged_ones_dont_take_up_the_places():
+    c = _conn()
+    for i in range(6):
+        _add(c, f"n{i}", day=f"2026-07-0{i + 1}")
+    assert _ids(c, limit=2) == ["n5", "n4"]
+    assert _ids(c, limit=2, exclude=["n5", "n4", "n3"]) == ["n2", "n1"]
+
+
+def test_who_it_was_saved_as_being_about_comes_along():
+    c = _conn()
+    for mem_id, source in (("a", '{"about": ["v-sam", "Juno"]}'), ("b", '{"about": "Sam"}'), ("c", "not json"), ("d", None), ("e", "[1]")):
+        _add(c, mem_id, source=source)
+    assert {r["id"]: r["about"] for r in memory.list_content_gate_candidates(conn=c)} == {
+        "a": ["v-sam", "Juno"], "b": [], "c": [], "d": [], "e": []}
+    c.execute("UPDATE memories SET attribution_confidence=0.3 WHERE id='b'")
+    c.execute("UPDATE memories SET attribution_confidence=0.9 WHERE id='c'")
+    assert [r["id"] for r in memory.list_content_gate_candidates(conn=c) if r.get("unsure_who")] == ["b"]
+
+
+def test_the_open_ones_for_a_second_look():
+    c = _conn()
+    _add(c, "long", audience="ward-content-gated", content="x" * 501)
+    _add(c, "short", audience="ward-content-gated", content="x" * 500)
+    _add(c, "week", granularity="weekly", audience="ward-content-gated")
+    _add(c, "private", content="x" * 501)
+    _add(c, "circle", audience="friends", content="x" * 501)
+    rows = {r["id"]: r.get("many_things", False) for r in memory.list_content_gate_candidates(opened_over=500, conn=c)}
+    assert rows == {"long": False, "week": True}

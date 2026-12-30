@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { aboutWhom, staysPrivate, aboutFields, aboutWords } from '../src/memory/about-whom.js';
+import { aboutWhom, aboutFields, aboutWords } from '../src/memory/about-whom.js';
 
 const registry = { villagers: [
   { id: 'v-sam', name: 'Sam', nicknames: ['Moth'] }, { id: 'v-pair', name: 'Rowan and Kit' },
@@ -32,16 +32,16 @@ test('nothing said, nobody, not sure, or a name two people share', () => {
   assert.deepEqual(who(['Rowan']).people.map((v) => v.id), ['v-1'], 'an actual name is never unclear');
 });
 
-test('only what is about my human or me, and not marked private, can ever be opened', () => {
-  for (const s of ['Alex', 'me', 'nobody']) assert.deepEqual([staysPrivate(who(s)), aboutFields(who(s))], [false, {}], s);
-  assert.equal(staysPrivate(null), false);
+test('who it is about goes along; only "just between us" locks it for good', () => {
+  for (const s of ['Alex', 'me', 'nobody']) assert.deepEqual(aboutFields(who(s)), {}, s);
   assert.deepEqual(aboutFields(null, true), { sourceMeta: { stays_private: true } });
-  assert.deepEqual(aboutFields(who(['Alex', 'Sam', 'Juno'])), { sourceMeta: { about: ['v-sam', 'Juno'], stays_private: true } });
-  assert.deepEqual(aboutFields(who('unsure')), { sourceMeta: { stays_private: true }, attributionConfidence: 0.3 });
+  assert.deepEqual(aboutFields(who(['Alex', 'Sam', 'Juno'])), { sourceMeta: { about: ['v-sam', 'Juno'] } });
+  assert.deepEqual(aboutFields(who('Sam'), true), { sourceMeta: { about: ['v-sam'], stays_private: true } });
+  assert.deepEqual(aboutFields(who('unsure')), { attributionConfidence: 0.3 });
 });
 
-test('no Village to look in: the name is kept, and it stays between us', () => {
-  assert.deepEqual(aboutFields(aboutWhom('Sam', { registry: null })), { sourceMeta: { about: ['Sam'], stays_private: true } });
+test('no Village to look in: the name is kept', () => {
+  assert.deepEqual(aboutFields(aboutWhom('Sam', { registry: null })), { sourceMeta: { about: ['Sam'] } });
 });
 
 test('in words', () => {

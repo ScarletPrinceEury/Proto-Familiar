@@ -128,7 +128,7 @@ import { startReachoutLoop, stopReachoutLoop, reachoutBucketOriginId, isRunning 
 import { startMemorySweepLoop, stopMemorySweepLoop, isRunning as memorySweepRunning } from './src/memory/memory-sweep-loop.js';
 import { startTomeGraduationLoop, stopTomeGraduationLoop } from './src/tomes/tome-graduation-loop.js';
 import { startContentRegateLoop, stopContentRegateLoop } from './src/memory/content-regate-loop.js';
-import { readDisclosureNotices, disclosureReviewList, markDisclosuresFine, keepFactPrivate } from './src/memory/content-regate.js';
+import { readDisclosureNotices, disclosureReviewList, markDisclosuresFine, keepFactPrivate, settlePrivate } from './src/memory/content-regate.js';
 import { startNeedsTrackingLoop, stopNeedsTrackingLoop } from './src/schedule/needs-tracking-loop.js';
 import { startTrackerProjectionLoop, stopTrackerProjectionLoop } from './src/schedule/tracker-projection-loop.js';
 import { startMediaRetentionLoop, stopMediaRetentionLoop } from './src/vision/media-retention-loop.js';
@@ -5024,6 +5024,10 @@ app.put('/api/entity/memories/by-id/:id', async (req, res) => {
     ...(contentTagArg !== undefined ? { contentTag: contentTagArg } : {}),
   });
   if (!result.ok) return gatewayDown(res, result.error);
+  // My human picked "just us" for it: the pass that opens older notes leaves it alone.
+  if (audience === 'ward-private' && result.result?.ok !== false) {
+    await settlePrivate(id).catch((err) => console.warn('[server] memory set private, but not marked as decided:', err?.message ?? err));
+  }
   res.json(result.result ?? { ok: true });
 });
 

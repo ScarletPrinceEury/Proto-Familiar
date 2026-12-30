@@ -965,9 +965,25 @@ def list_care_facts(
             conn.close()
 
 
+# A week's summary or a day's running journal holds many things at once, so no one
+# topic fits it, and a day's journal goes on growing after it was looked at.
+_MANY_THINGS_SQL = "(granularity IN ('weekly','monthly','yearly') OR (granularity='daily' AND slug IS NULL))"
+
+
+def _about_of(source_json: str | None) -> list[str]:
+    """Who I said a memory is about when I saved it: Village ids, or names."""
+    try:
+        about = json.loads(source_json or "{}").get("about")
+    except (ValueError, AttributeError):
+        return []
+    return [str(a) for a in about if a] if isinstance(about, list) else []
+
+
 def list_content_gate_candidates(
     limit: int = 40,
     conn: sqlite3.Connection | None = None,
+    opened_over: int | None = None,
+    exclude: list[str] | None = None,
 ) -> list[dict]:
     """Ward-about-self memories still tagged coarse 'ward-private' — the input to
     the Familiar-curated content-gating re-tag pass (ward-disclosure build spec,
@@ -976,19 +992,36 @@ def list_content_gate_candidates(
     third-party fact stays on the coarse circle gate, always. Narrative rows
     only, newest first. Returns id + content + current content_tag + category so
     the Familiar can judge each with full context (and correct a coarse
-    backfill-derived content_tag while it's there)."""
+    backfill-derived content_tag while it's there), and who it said the memory is
+    about when it saved it. Summaries and day journals are left out: no one topic
+    fits them, so they stay between the two of us.
+
+    `exclude`: ids the Familiar has already judged. Left out here, before the limit:
+    filtered afterwards, the newest `limit` were all judged at some point and
+    nothing older ever came up.
+
+    `opened_over`: the ones already open to the content rules instead, when they're
+    longer than this many characters or a summary (marked `many_things`). For
+    looking again at what was opened on its first lines alone."""
     own_conn = conn is None
     if own_conn:
         conn = get_conn()
     try:
+        if opened_over is None:
+            which, params = f"audience='ward-private' AND NOT {_MANY_THINGS_SQL}", []
+        else:
+            which = f"audience='ward-content-gated' AND (length(content) > ? OR {_MANY_THINGS_SQL})"
+            params = [int(opened_over)]
         rows = conn.execute(
-            "SELECT id, date_key, granularity, register, content, content_tag, category "
+            "SELECT id, date_key, granularity, register, content, content_tag, category, source_json, "
+            f"coalesce(attribution_confidence, 1) < 0.5 AS unsure_who, {_MANY_THINGS_SQL} AS many_things "
             "FROM memories "
-            "WHERE kind='narrative' AND audience='ward-private' "
+            f"WHERE kind='narrative' AND {which} "
             "AND (subjects_json IS NULL OR subjects_json='' OR subjects_json='[]') "
             f"AND NOT {stays_private_sql()} "
+            "AND id NOT IN (SELECT value FROM json_each(?)) "
             "ORDER BY date_key DESC LIMIT ?",
-            (limit,),
+            [*params, json.dumps(exclude or []), limit],
         ).fetchall()
         return [
             {
@@ -999,6 +1032,9 @@ def list_content_gate_candidates(
                 "content": r["content"],
                 "content_tag": (r["content_tag"] if "content_tag" in r.keys() else "") or "",
                 "category": (r["category"] if "category" in r.keys() else "") or "",
+                "about": _about_of(r["source_json"]),
+                **({"unsure_who": True} if r["unsure_who"] else {}),
+                **({"many_things": True} if r["many_things"] else {}),
             }
             for r in rows
         ]

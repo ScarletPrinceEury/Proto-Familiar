@@ -4,10 +4,12 @@
  * When I put a memory down myself I say who it's about: my human, me, somebody from
  * the Village, somebody else, or that I'm not sure. Until now a save had no place
  * for that, so a note about a friend looked like a note about my human, and the pass
- * that opens older notes for sharing could pick it up.
+ * that opens older notes for sharing took it for one.
  *
- * Only a memory about my human or me, not marked private, can ever be opened later.
- * Everything else stays between my human and me (`staysPrivate`). Pure.
+ * Only what I mark as just between us is locked for good. A note about somebody else
+ * may be looked at later like any other: the pass sees who it's about, and what they
+ * said about themselves goes first (src/village/others-business.js). Locking all of
+ * them would have me forget my friends in the rooms I know them from. Pure.
  *
  * Who it's about goes into the memory's source, not into its subjects: a subject can
  * read what's kept about them (`!consent`), and what I write down by myself wasn't
@@ -58,16 +60,12 @@ export function aboutWhom(about, { registry = null, userName = '', charName = ''
   return out;
 }
 
-/** Whether it may never be opened for anyone else later on. */
-export const staysPrivate = (who, justUs = false) => justUs === true
-  || !!(who && (who.unsure || who.people.length || who.others.length));
-
 /** What goes with the memory: { sourceMeta?, attributionConfidence? }. */
 export function aboutFields(who, justUs = false) {
   const named = [...(who?.people ?? []).map((v) => v.id), ...(who?.others ?? [])];
   const meta = {
     ...(named.length ? { about: named } : {}),
-    ...(staysPrivate(who, justUs) ? { stays_private: true } : {}),
+    ...(justUs === true ? { stays_private: true } : {}),
   };
   return {
     ...(Object.keys(meta).length ? { sourceMeta: meta } : {}),

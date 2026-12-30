@@ -124,9 +124,9 @@ const PROMPTS = [
   {
     id: 'content-regate', group: 'Memory', safety: true,
     title: 'Content-regate disclosure judgment',
-    purpose: "Going back through my own ward-private notes and deciding, per fact, whether each should stay strictly between us or be governed by my normal content-sharing rules. Fails closed to 'keep private' — this is disclosure, the one narrow cost worth real care.",
+    purpose: "Going back through my own ward-private notes and deciding, per fact, whether each should stay strictly between us or be governed by my normal content-sharing rules. Somebody else's own business stays, and what that person said no to in the Village goes first. Fails closed to 'keep private' — this is disclosure, the one narrow cost worth real care.",
     file: 'src/memory/content-regate.js',
-    anchor: "I'm going back through my own private notes about my human",
+    anchor: "I'm going back through my own notes, the ones only my human and I can see",
   },
 
   // ── Vision & voice ──

@@ -1735,7 +1735,7 @@ export const BUILTIN_TOOLS = [
           title:       { type: 'string', description: 'Short human-readable label for this memory — required for "significant" granularity and for any "me"/"ward" standing truth, ignored for plain daily/weekly/etc. A few words that name it (e.g. "first meeting", "{{user}}\'s grandmother", "what calms {{user}} down"). Used to generate the file slug so each lives in its own file.' },
           register:    { type: 'string', enum: ['episodic', 'me', 'ward'], description: 'The register axis (separate from granularity). "episodic" (default) is a lived moment. "ward" is a standing fact about {{user}}, care details included; "me" is a standing fact about myself. My identity files are only for who I am and the shape of us.' },
           high_care:   { type: 'boolean', description: 'true when this is something I need in front of me to care for {{user}} (what helps, what doesn\'t, health, triggers, who to call, a standing care request). With register "ward" it goes in my care list on every turn of our own conversations. false when it only sounds like care but isn\'t. Left out, I go by the wording.' },
-          about:       { type: 'array', items: { type: 'string' }, description: 'Who it\'s about: "{{user}}", "me", a friend\'s name (["Sam"], or several), or "unsure" if I can\'t tell. Things about other people never get opened up for anyone else later.' },
+          about:       { type: 'array', items: { type: 'string' }, description: 'Who it\'s about: "{{user}}", "me", a friend\'s name (["Sam"], or several), or "unsure" if I can\'t tell.' },
           just_us:     { type: 'boolean', description: 'true when this stays between {{user}} and me, for good.' },
         },
         required: ['content', 'granularity'],
