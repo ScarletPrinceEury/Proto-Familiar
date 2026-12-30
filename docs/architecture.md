@@ -4819,7 +4819,9 @@ One tool, two kinds of order. An order with `task` goes to a small model that se
 A lookup used to cost one more request with the whole conversation in it for every step. With the
 butler, the Familiar calls one tool (`butler`, up to five orders side by side), and a small model on its
 own connection does the searching with only the order in its context. The Familiar keeps all its own
-tools. Off unless `butlerEnabled`; hard off-switch `PROTO_FAMILIAR_BUTLER_DISABLED=1`.
+tools. Off unless `butlerEnabled`; hard off-switch `PROTO_FAMILIAR_BUTLER_DISABLED=1`. The switch and the
+connection picker sit in Settings → Tools (0.14.184); the picker is also in the list in Connections, and
+both set `featureConnections.butler`.
 
 | File | Does |
 |---|---|

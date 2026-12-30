@@ -130,6 +130,13 @@
               <input type="checkbox" id="tools-enabled" checked>
             </div>
             <div class="field-row">
+              <label for="butler-toggle">Give my Familiar a butler</label>
+              <input type="checkbox" id="butler-toggle">
+            </div>
+            <p class="field-hint">Your Familiar can hand small jobs to it and stay with you. <strong>Finding things:</strong> a second, smaller model looks through memories, old chats, tomes, the calendar, files and the web, and brings back what fits, word for word. It never sees your whole conversation, so looking things up gets faster and cheaper. A small, quick model is best. If its connection doesn't answer, your primary one takes over, then the ticked fallbacks. <strong>Putting things away:</strong> memories, tome notes, reminders, tasks, events and intentions go in exactly as your Familiar wrote them. No model works on that, so it needs no connection. It can't change, delete or send anything, and it stays out of rooms with other people. Every order shows in “Is my Familiar alive?”, under Butler.</p>
+            <div class="field" id="butler-connection"></div>
+            <p class="field-hint hint-keep">What it reads, private notes included, goes to the connection you pick here.</p>
+            <div class="field-row">
               <label for="tool-rounds-per-turn">Tool rounds per turn</label>
               <input type="number" id="tool-rounds-per-turn" value="12" min="3" max="30" step="1" style="width:4em">
             </div>
@@ -754,14 +761,6 @@
           <input type="checkbox" id="unreachable-alert-toggle" checked>
         </div>
         <p class="field-hint">One message here and on Discord when a reply to me or a safety check has failed everywhere, and one when it works again. It comes from the app, not my Familiar. When concern for me is high, it includes crisis lines. Nobody else is contacted.</p>
-
-        <h3 class="section-label" style="margin-top:16px">The butler</h3>
-        <div class="field-row">
-          <label for="butler-toggle">Give my Familiar a butler</label>
-          <input type="checkbox" id="butler-toggle">
-        </div>
-        <p class="field-hint">Your Familiar can hand small jobs to it and stay with you. <strong>Finding things:</strong> a second, smaller model looks through memories, old chats, tomes, the calendar, files and the web, and brings back what fits, word for word. It never sees your whole conversation, so looking things up gets faster and cheaper. A small, quick model is best. If its connection doesn't answer, your primary one takes over, then the ticked fallbacks. <strong>Putting things away:</strong> memories, tome notes, reminders, tasks, events and intentions go in exactly as your Familiar wrote them. No model works on that, so it needs no connection. It can't change, delete or send anything, and it stays out of rooms with other people. Every order shows in “Is my Familiar alive?”, under Butler.</p>
-        <p class="field-hint hint-keep">What it reads, private notes included, goes to the connection you pick for it below.</p>
 
         <h3 class="section-label" style="margin-top:16px">Which connection each feature uses</h3>
         <p class="field-hint">Every background job that calls a model can run on its own connection — handy for pointing cheap/idle work at a cheaper model while chat stays on your best one. "Primary" means it follows your primary connection above.</p>
