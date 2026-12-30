@@ -3261,10 +3261,12 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   const toolsOn = process.env.PROTO_FAMILIAR_DISCORD_TOOLS_DISABLED !== '1'
     && settings.discordToolsEnabled !== false;
   const isVillager = !decision.isWard && !!decision.villager;
+  // My butler comes along in my human's own DM, where nobody else reads (src/butler/).
+  const justUs = !!decision.isWard && audienceTag === 'ward-private';
   let surfacedModules = null;   // Set when a ward turn narrowed; drives request_tools recovery
   let toolPlan = { mode: 'direct', tools: [], depth: [], depthBlock: '', allowed: null, fixedNames: null };
   if (toolsOn) {
-    const fullDiscord = composeDiscordTools({ isWard: !!decision.isWard, isVillager, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn });
+    const fullDiscord = composeDiscordTools({ isWard: !!decision.isWard, isVillager, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, butler: justUs });
     let surfacedTools = null;
     let freshTriggers = null;
     if (decision.isWard && shouldSurface({ settings, fullCount: fullDiscord.length })) {
@@ -3277,7 +3279,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       // This turn's fresh triggers win over stale sticky if the union overflows
       // the ceiling (web parity) — a browse-y message keeps the browser module.
       freshTriggers = selectModules(selArgs);
-      surfacedTools = composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, modules: surfacedModules });
+      surfacedTools = composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, butler: justUs, modules: surfacedModules });
       tickSticky(session.sessionId, surfacedModules, Number(settings?.toolStickyTurns ?? 2));
     }
     toolPlan = planTurnTools({ full: fullDiscord, surfaced: surfacedTools, priority: freshTriggers, settings });
@@ -3544,6 +3546,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
           return Number.isFinite(t) ? Date.now() - t : null;
         })(),
       },
+      ...(justUs ? { _butler: { signal: turnSignal, surface: 'discord' } } : {}),
       viaVillager: isVillager
         ? { id: decision.villager?.id ?? null, name: decision.speakerName ?? decision.villager?.name ?? null }
         : null,
@@ -3586,7 +3589,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       if (!surfacedModules || !toolCtx._requestedModules?.size) return discordTools;
       const union = new Set([...surfacedModules, ...toolCtx._requestedModules]);
       return enforceToolCeiling(
-        composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, modules: union }),
+        composeDiscordTools({ isWard: true, isVillager: false, grants: audienceGrants ?? {}, settings, visionCapable: visionCapableTurn, butler: justUs, modules: union }),
         ceiling,
         // Keep the just-pulled module ahead of the ceiling (web parity).
         { priorityModules: toolCtx._requestedModules },

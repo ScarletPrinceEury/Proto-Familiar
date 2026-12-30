@@ -227,6 +227,7 @@ import { gateRoomReply, uncheckedStreamRefusal } from './src/safety/outgoing-fil
 import { searchMemoryRestricted } from './thalamus.js';
 import { redactProtected, normalizePrivateList, variantExamples, othersPresentLine } from './src/village/outgoing-tripwire.js';
 import { listHeldRelays, releaseHeldRelay, dropHeldRelay, releaseRefusalText } from './src/village/held-relays.js';
+import { readButlerOrders } from './src/butler/butler.js';
 import { startDiscordGateway, stopDiscordGateway, getDiscordStatus, relayToDiscord, applyDiscordSettings, callChatRaw, setConsolidationRunners, setQuarantineRunners, setHeldRelayRunners } from './src/discord/discord-gateway.js';
 import { buildGuideSystem, guideChatDisabled } from './guide-chat.js';
 import { substituteMacros } from './macros.js';
@@ -796,6 +797,8 @@ async function chatTurn(req, res, rec, priorTurn) {
       visionCapableTurn = await resolveVisionCapable(findConnection(sv, { provider, model }) || { provider, model, visionCapable: 'auto' }, sv);
     } catch (err) { console.warn('[vision] capability check failed (treating this turn as blind):', err?.message ?? err); }
   }
+  // My butler comes along when nobody else reads this chat (src/butler/).
+  const justUs = audienceTag === 'ward-private';
   let surfacing = null;   // { selection:Set, used:Set } when active
   let toolPlan = null;    // planTurnTools result, loop mode only
   let fullTools = [];
@@ -805,7 +808,7 @@ async function chatTurn(req, res, rec, priorTurn) {
     // this turn's registry would be. shouldSurface is default-ON now; it also
     // forces narrowing (whatever the toggle says) when the full list would
     // overflow a provider like z.ai.
-    fullTools = composeActiveTools(customTools, sset, { visionCapable: visionCapableTurn });
+    fullTools = composeActiveTools(customTools, sset, { visionCapable: visionCapableTurn, butler: justUs });
     let surfacedTools = null;
     let freshTriggers = null;
     if (shouldSurface({ settings: sset, fullCount: fullTools.length })) {
@@ -831,7 +834,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       // of it being trimmed in favour of a module left over from two turns ago.
       freshTriggers = selectModules(selArgs);
       surfacing = { selection, used: new Set() };
-      surfacedTools = composeActiveTools(customTools, sset, { modules: selection, visionCapable: visionCapableTurn });
+      surfacedTools = composeActiveTools(customTools, sset, { modules: selection, visionCapable: visionCapableTurn, butler: justUs });
     }
     // Toggle explicitly off AND under the ceiling → the full set, never above
     // the ceiling (belt-and-suspenders for a provider's hard limit).
@@ -1237,6 +1240,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       audienceTag,
       apiKey,
       baseUrl,   // custom/local endpoint the turn is running on (memorize_now reuses it)
+      ...(justUs ? { _butler: { signal: clientSignal, voice: !!voiceMode, surface: voiceMode ? 'voice' : 'web' } } : {}),
     };
     if (surfacing) toolCtx._requestedModules = new Set();
     // use_tool's reach (tools at depth): what this turn may run, and the fixed list.
@@ -1256,7 +1260,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       const union = new Set([...surfacing.selection, ...toolCtx._requestedModules]);
       const sset2 = readSettingsSync();
       return enforceToolCeiling(
-        composeActiveTools(customTools, sset2, { modules: union, visionCapable: visionCapableTurn }),
+        composeActiveTools(customTools, sset2, { modules: union, visionCapable: visionCapableTurn, butler: justUs }),
         toolCeiling(sset2),
         // Keep what was just pulled ahead of the ceiling — else a large, late
         // module (browser) gets trimmed the moment the union overflows, and the
@@ -3651,6 +3655,13 @@ app.get('/api/model-calls', async (req, res) => {
   res.json(await readModelCalls({ limit }));
 });
 
+// What my butler was sent to find (src/butler/butler.js): the order, where it
+// looked, how long it took, and why when it didn't work. Most recent first.
+app.get('/api/butler-orders', async (req, res) => {
+  const limit = Math.max(1, Math.min(1000, parseInt(req.query?.limit, 10) || 200));
+  res.json(await readButlerOrders({ limit }));
+});
+
 // Per-turn tool-loop diagnostics (turn-log.js): offered tools, each round's
 // finish reason and calls, ran vs dropped, client retries. Most recent first.
 app.get('/api/turn-diagnostics', async (req, res) => {
@@ -4583,6 +4594,7 @@ initCerebellumTools({
   allVillagerTells,
   dropVillagerTell,
   leaveNoteForClaudeCode: (a) => claudeCodeMailbox.leaveNote(a),
+  callModel: callChatRaw,
   // set_current_location warms the new place's sky right away (fire-and-forget).
   refreshWeatherNow: () => { refreshWeatherIfDue({ force: true }).catch(() => {}); },
 });

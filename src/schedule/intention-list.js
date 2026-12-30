@@ -59,16 +59,23 @@ function line(i, { full, one }) {
 }
 
 /** The whole list, grouped. `one`: a single intention asked for by id. Pure. */
-export function formatIntentionList(items, { full = false, one = false } = {}) {
+export function formatIntentionList(items, { full = false, one = false, onItems = null } = {}) {
   const list = Array.isArray(items) ? items : [];
   if (one) return line(list[0], { full: true, one: true }).trimStart().replace(/^- /, '');
   const taken = new Set();
   const out = [];
+  const found = [];
   for (const [title, belongs] of GROUPS) {
     const mine = list.filter((i) => !taken.has(i.id) && belongs(i));
     if (!mine.length) continue;
     mine.forEach((i) => taken.add(i.id));
-    out.push(`${title} (${mine.length}):`, ...mine.map((i) => line(i, { full, one: false })));
+    const lines = mine.map((i) => line(i, { full, one: false }));
+    out.push(`${title} (${mine.length}):`, ...lines);
+    found.push(...lines.map((text, k) => ({
+      text, key: `intention:${mine[k].id}`,
+      more: full ? null : { name: 'intention_list', args: { id: mine[k].id }, starts: 'One of my intentions' },
+    })));
   }
+  onItems?.(found);
   return out.join('\n');
 }

@@ -129,7 +129,13 @@ function pageOf(total, size, page) {
   return { p, pages, start: (p - 1) * size, end: Math.min(total, p * size) };
 }
 
-function listTome(tome, page, r) {
+// An entry's line as an item for my butler (src/butler/results.js): its mark brings
+// the entry itself.
+const entryItem = (text, tome, alias) => ({
+  text, key: `tome:${nameOf(tome)}:${alias}`, more: { name: 'read_tome', args: { tome: nameOf(tome), entry: alias }, starts: '"' },
+});
+
+function listTome(tome, page, r, onItems) {
   const list = tomeEntries(tome);
   const name = nameOf(tome);
   if (!list.length) return `${name} has no entries yet.`;
@@ -139,11 +145,12 @@ function listTome(tome, page, r) {
     ? `${name}: ${num(list.length)} entries, newest first. Page ${p} of ${pages} (${start + 1}–${end}).`
     : `${name}: ${num(list.length)} entr${list.length === 1 ? 'y' : 'ies'}, newest first.`;
   const lines = list.slice(start, end).map(x => entryLine(x, aliases.get(x.uid), r));
+  onItems?.(lines.map((text, i) => entryItem(text, tome, aliases.get(list[start + i].uid))));
   const more = p < pages ? ` Page ${p + 1} has the next ones.` : '';
   return `${head}${tome.enabled === false ? ' (This tome is switched off, so it doesn\'t come up on its own.)' : ''}\n${lines.join('\n')}\nI read one in full with read_tome, this tome and its id as entry.${more}`;
 }
 
-function searchTomes(tomes, query, page, r) {
+function searchTomes(tomes, query, page, r, onItems) {
   const words = lc(query).split(/\s+/).filter(Boolean);
   const hits = [];
   for (const tome of tomes) {
@@ -162,6 +169,7 @@ function searchTomes(tomes, query, page, r) {
     const s = snippet(r(String(x.e.content ?? '')), words);
     return `${entryLine(x, alias, r)}${tomes.length > 1 ? ` · in ${nameOf(tome)}` : ''}${s ? `\n  ${s}` : ''}`;
   });
+  onItems?.(lines.map((text, i) => entryItem(text, hits[start + i].tome, hits[start + i].alias)));
   const more = p < pages ? ` Page ${p + 1} has the next ones.` : '';
   return `${head}\n${lines.join('\n')}\nI read one in full with read_tome, its tome and its id as entry.${more}`;
 }
@@ -194,8 +202,9 @@ const names = (ts) => ts.map(nameOf).join(', ');
  *   tomes  — every tome, parsed (readAllTomes)
  *   args   — { tome, entry, query, page, from } as I passed them
  *   resolve — turns tome macros into their live values (resolveTomeMacros)
+ *   onItems — told which entry each line of a list or search is
  */
-export function readTomeText(tomes, { tome, entry, query, page, from } = {}, { resolve = (s) => s } = {}) {
+export function readTomeText(tomes, { tome, entry, query, page, from } = {}, { resolve = (s) => s, onItems = null } = {}) {
   const all = Array.isArray(tomes) ? tomes : [];
   if (!all.length) return 'I don\'t keep any tomes yet.';
   const q = typeof query === 'string' ? query.trim() : '';
@@ -203,7 +212,7 @@ export function readTomeText(tomes, { tome, entry, query, page, from } = {}, { r
   const ref = entry == null ? '' : String(entry).trim();
 
   if (!tName) {
-    if (q) return searchTomes(all, q, page, resolve);
+    if (q) return searchTomes(all, q, page, resolve, onItems);
     return `I need a tome's name, or something to search for across all of them. My tomes: ${names(all)}.`;
   }
   const { tome: t, matches } = findTome(all, tName);
@@ -223,6 +232,6 @@ export function readTomeText(tomes, { tome, entry, query, page, from } = {}, { r
     }
     return `No entry in ${nameOf(t)} matches "${ref}". I can list them with read_tome and just the tome, or search it with query.`;
   }
-  if (q) return searchTomes([t], q, page, resolve);
-  return listTome(t, page, resolve);
+  if (q) return searchTomes([t], q, page, resolve, onItems);
+  return listTome(t, page, resolve, onItems);
 }

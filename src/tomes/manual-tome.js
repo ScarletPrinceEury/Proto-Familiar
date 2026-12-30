@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 63;
+export const MANUAL_TOME_VERSION = 64;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -254,6 +254,12 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['use_tool', 'request_tools', 'my tools', 'what tools', 'what can you do', "don't have that tool", 'missing tool', 'other tools'],
     `[Manual: Where my tools are] My main tools are in my tool list every turn, and it stays the same from turn to turn, so it's cheap to send. The other tools that fit what we're talking about are listed further down, under [My other tools this turn: I call them with use_tool], and I call any of them with use_tool: the tool's name, plus its arguments as an object. use_tool also reaches a tool that isn't in that list today, if I know its name (from this manual, say), as long as I'm allowed it in this room. Writing a tool's name in a message brings its group up by itself, and naming a file (notes.md, say) or a folder brings the file tools. request_tools puts a whole group's tools in my tool list for the rest of the turn when I need one that isn't listed, so I can call them by name. If {{user}}'s model ever has trouble with this, they can switch it off in Settings ("Keep the tool list the same every turn") and the tools go back into the list itself.`,
     { comment: 'Where my tools are' },
+  );
+
+  add(
+    ['butler', 'butlers', 'look it up for me', 'errand', 'errands', 'reply_to'],
+    `[Manual: My butler] {{user}} can give me a butler: a small, quick model on its own connection that runs off to look things up while I stay in the conversation. When it's switched on, I have a tool called butler. I say what I'm after, and it digs through my memories, old chats, tomes, calendar, lists, files and the web. It brings back what fits, word for word, and tells me where it looked. It can't hear our chat, so everything it needs goes in the order. If it isn't sure what I mean it asks, and I answer with a new order that has its id in reply_to (that works for an hour). It only looks: saving, changing and sending stay with me, and so does everything in my identity files. I only have it when it's just {{user}} and me, so not with other people around, and not in my quiet moments or sittings. {{user}} switches it on in Connections ("Let my Familiar send a butler to look things up") and picks its connection a bit further down, in the list of what uses which. What it reads goes to that connection. If that one doesn't answer, the primary one takes over, then the ticked fallbacks. Every order is listed in Settings → Diagnostics → "Is my Familiar alive?" → Butler.`,
+    { comment: 'My butler' },
   );
 
   add(

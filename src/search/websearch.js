@@ -235,7 +235,7 @@ const DDG_HTML_ENDPOINT = 'https://html.duckduckgo.com/html/';
 // `openWith` names the tool I open a result with this turn (browse_open when my
 // browser reads pages, read_webpage otherwise) so the footer never points me at
 // a tool I'm not offered.
-export async function searchWeb(query, settings = {}, deps = {}, { openWith = 'read_webpage' } = {}) {
+export async function searchWeb(query, settings = {}, deps = {}, { openWith = 'read_webpage', onItems = null } = {}) {
   const q = String(query ?? '').trim();
   if (!q) return 'I need something to search for.';
   const maxResults = clampInt(settings.webSearchMaxResults, DEFAULT_MAX_RESULTS, 1, 20);
@@ -245,7 +245,7 @@ export async function searchWeb(query, settings = {}, deps = {}, { openWith = 'r
     // Observability: which backend actually answered (so a silent fallback
     // doesn't look identical to the chosen backend working).
     console.log(`[websearch] "${q}" — served via ${label}`);
-    return formatResults(q, primary.rows, maxResults, openWith);
+    return formatResults(q, primary.rows, maxResults, openWith, onItems);
   }
 
   // The chosen backend errored. If it wasn't already the keyless floor, try
@@ -257,7 +257,7 @@ export async function searchWeb(query, settings = {}, deps = {}, { openWith = 'r
       // Include the chosen backend's actual error so a misconfigured engine
       // is diagnosable (HTTP code / parse failure) rather than just "fell back".
       console.log(`[websearch] "${q}" — ${label} failed [${primary.error}]; fell back to built-in keyless search`);
-      return formatResults(q, fallback.rows, maxResults, openWith);
+      return formatResults(q, fallback.rows, maxResults, openWith, onItems);
     }
   }
   console.log(`[websearch] "${q}" — search failed (${label}) [${primary.error}]`);
@@ -281,7 +281,7 @@ async function runChosenBackend(q, settings, deps) {
   return { primary: await searchViaDuckDuckGo(q, deps), isBasic: true, label: 'built-in keyless search' };
 }
 
-function formatResults(q, rows, maxResults, openWith = 'read_webpage') {
+function formatResults(q, rows, maxResults, openWith = 'read_webpage', onItems = null) {
   const picked = (Array.isArray(rows) ? rows : []).slice(0, maxResults);
   if (picked.length === 0) return `I searched for "${q}" but nothing came back.`;
   const lines = picked.map((r, i) => {
@@ -294,6 +294,7 @@ function formatResults(q, rows, maxResults, openWith = 'read_webpage') {
     const snippet = sanitizeExternal((r?.content || '').trim(), { source: 'web search', context: 'websearch/results' });
     return `${i + 1}. ${title}\n   ${link}${snippet ? `\n   ${snippet}` : ''}`;
   });
+  onItems?.(lines);
   const how = openWith === 'browse_open'
     ? 'in my browser with browse_open — level "text" when I just want to read it'
     : 'with read_webpage by passing its link';

@@ -254,6 +254,7 @@ const state = {
   unreachableAlertEnabled: true, // the app itself tells me when no connection can answer (0.14.169)
   fallbackAnyConnection:   true, // …then every other saved one (replies to me, calls, safety checks; 0.14.168)
   memoryFallbacksEnabled:  true, // memory work goes on to the primary, then the ticked ones (0.14.179)
+  butlerEnabled:          false, // a small model that looks things up for my Familiar (0.14.180)
   maxEmptyRetries:         2,    // retries per connection when response is empty
   phylacteryConnectionId:  null, // id of the connection whose API key Phylactery uses
   phylacteryLlmMaxTokens:  null, // memory consolidation output cap; null → engine default (8000)
@@ -643,7 +644,7 @@ const SERVER_SYNCED_KEYS = [
   'webSearchGoogleCseId', 'webSearchMaxResults', 'webSearchMaxChars',
   'tomeScanDepth', 'tomeRecursive', 'tomeMaxRecursionSteps',
   'tomeCaseSensitive', 'tomeMatchWholeWords',
-  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'memoryFallbacksEnabled', 'unreachableAlertEnabled', 'maxEmptyRetries',
+  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'memoryFallbacksEnabled', 'butlerEnabled', 'unreachableAlertEnabled', 'maxEmptyRetries',
   'providerApiKeys',
   'browseEnabled', 'browseIdleMin', 'browseMaxTabs', 'webReadBackend', 'pageWatchEnabled',
   'browseSiteMode', 'browseSiteList', 'browseConfirmDomains', 'browseConfirmMode',
@@ -915,6 +916,7 @@ function closeConnectionsModal() {
 // resolves via connectionForFeature(); label = what the ward sees. Chat itself
 // always uses the primary + fallbacks and isn't listed.
 const FEATURE_CONNECTIONS = [
+  { key: 'butler',         label: 'The butler (looks things up)' },
   { key: 'pondering',      label: 'Autonomous pondering' },
   { key: 'projects',       label: 'Working on its own projects' },
   { key: 'memorization',   label: 'Memorization & coverage sweep' },
@@ -1319,6 +1321,7 @@ function loadPersisted() {
   if (typeof state.noticingFallbacksEnabled !== 'boolean') state.noticingFallbacksEnabled = true;
   if (typeof state.fallbackAnyConnection !== 'boolean') state.fallbackAnyConnection = true;
   if (typeof state.memoryFallbacksEnabled !== 'boolean') state.memoryFallbacksEnabled = true;
+  if (typeof state.butlerEnabled !== 'boolean') state.butlerEnabled = false;
   if (typeof state.unreachableAlertEnabled !== 'boolean') state.unreachableAlertEnabled = true;
   if (typeof state.avatarEnabled !== 'boolean') state.avatarEnabled = true;
   if (!Number.isFinite(state.avatarMoodHoldHours) || state.avatarMoodHoldHours < 0.5 || state.avatarMoodHoldHours > 48) state.avatarMoodHoldHours = 4;
@@ -5236,6 +5239,7 @@ function readSettingsFromUI() {
   if ($('vision-fallbacks-toggle')) state.visionDescribeFallbacks = $('vision-fallbacks-toggle').checked;
   if ($('any-connection-toggle')) state.fallbackAnyConnection = $('any-connection-toggle').checked;
   if ($('memory-fallbacks-toggle')) state.memoryFallbacksEnabled = $('memory-fallbacks-toggle').checked;
+  if ($('butler-toggle')) state.butlerEnabled = $('butler-toggle').checked;
   if ($('unreachable-alert-toggle')) state.unreachableAlertEnabled = $('unreachable-alert-toggle').checked;
   if ($('crisis-classifier-toggle')) state.crisisClassifierEnabled = $('crisis-classifier-toggle').checked;
   if ($('voice-call-threat-toggle')) state.voiceThreatScoring = $('voice-call-threat-toggle').checked;
@@ -5485,6 +5489,7 @@ function writeSettingsToUI() {
   if ($('vision-fallbacks-toggle')) setIfNotFocused($('vision-fallbacks-toggle'), 'checked', state.visionDescribeFallbacks !== false);
   if ($('any-connection-toggle')) setIfNotFocused($('any-connection-toggle'), 'checked', state.fallbackAnyConnection !== false);
   if ($('memory-fallbacks-toggle')) setIfNotFocused($('memory-fallbacks-toggle'), 'checked', state.memoryFallbacksEnabled !== false);
+  if ($('butler-toggle')) setIfNotFocused($('butler-toggle'), 'checked', state.butlerEnabled === true);
   if ($('unreachable-alert-toggle')) setIfNotFocused($('unreachable-alert-toggle'), 'checked', state.unreachableAlertEnabled !== false);
   if ($('crisis-classifier-toggle')) setIfNotFocused($('crisis-classifier-toggle'), 'checked', state.crisisClassifierEnabled !== false);
   if ($('voice-call-threat-toggle')) setIfNotFocused($('voice-call-threat-toggle'), 'checked', state.voiceThreatScoring !== false);
@@ -7134,7 +7139,7 @@ function init() {
     'gcal-toggle', 'gcal-ical-url', 'gcal-interval',
     'gcal-source', 'gcal-cli-command', 'gcal-cli-format', 'gcal-lookahead',
     'event-alerts-toggle', 'event-alerts-lead', 'elapsed-stamp-hours',
-    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'memory-fallbacks-toggle', 'unreachable-alert-toggle', 'crisis-classifier-toggle',
+    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'memory-fallbacks-toggle', 'butler-toggle', 'unreachable-alert-toggle', 'crisis-classifier-toggle',
     'voice-call-threat-toggle', 'voice-call-lang', 'voice-call-mode', 'voice-offline-asr-model', 'voice-offline-asr-precision',
     'voice-call-offline-toggle', 'voice-call-tools-toggle', 'voice-call-sfx-toggle', 'voice-call-sfx-path', 'voice-call-settle', 'voice-proactive-join-toggle', 'voice-greetings-toggle', 'audio-tagging-toggle',
     'gcal-write-toggle', 'gcal-write-command',
@@ -7552,6 +7557,7 @@ function init() {
   $('loops-search-pagewatch')?.addEventListener('input', () => renderLoopsLog('pagewatch'));
   $('loops-search-discord')?.addEventListener('input',   () => renderLoopsLog('discord'));
   $('loops-search-turns')?.addEventListener('input',     () => renderLoopsLog('turns'));
+  $('loops-search-butler')?.addEventListener('input',    () => renderLoopsLog('butler'));
   $('loops-search-calls')?.addEventListener('input',     () => renderLoopsLog('calls'));
   $('loops-search-vision')?.addEventListener('input',    () => renderLoopsLog('vision'));
 
@@ -14447,7 +14453,7 @@ async function teLoadRounds() {
 // and a stuck one don't look the same from here. Each log's raw fetch is
 // cached so a per-log filter box re-renders instantly on every keystroke
 // instead of re-fetching (the shared list-search pattern).
-const LOOPS_TABS = ['noticing', 'sittings', 'reachout', 'triage', 'pagewatch', 'discord', 'turns', 'calls', 'vision'];
+const LOOPS_TABS = ['noticing', 'sittings', 'reachout', 'triage', 'pagewatch', 'discord', 'turns', 'butler', 'calls', 'vision'];
 const LOOPS_LOG_ENDPOINTS = {
   noticing:  '/api/noticing-events',
   sittings:  '/api/project-sittings',
@@ -14456,6 +14462,7 @@ const LOOPS_LOG_ENDPOINTS = {
   pagewatch: '/api/page-watch-events',
   discord:   '/api/discord-writes',
   turns:     '/api/turn-diagnostics',
+  butler:    '/api/butler-orders',
   calls:     '/api/model-calls?limit=300',
   vision:    '/api/vision-events',
 };
@@ -14789,7 +14796,27 @@ function loopsRowSummary(kind, e) {
     return { at, label, meta: bits.filter(Boolean).join(' · '), reason };
   }
   if (kind === 'calls') return modelCallRow(e);
+  if (kind === 'butler') return butlerOrderRow(e);
   return { at, label: '—', meta: '', reason: '' };
+}
+
+// One of the butler's orders (src/butler/butler.js), in words.
+function butlerOrderRow(e) {
+  const how = {
+    found: `brought ${e.brought} thing${e.brought === 1 ? '' : 's'}`, 'found nothing': 'found nothing that fits', asked: 'asked something back',
+    time: 'ran out of time', failed: 'no connection answered', 'no hand_back': 'came back without an answer',
+  }[e.outcome] || e.outcome || '';
+  const meta = [
+    how, Number.isFinite(e.ms) ? `took ${(e.ms / 1000).toFixed(1)} s` : '',
+    e.model ? `${e.connection || e.model}${e.insteadOf ? ` (instead of ${e.insteadOf})` : ''}` : '',
+    Number.isFinite(e.tokensIn) ? `${(e.tokensIn + (e.tokensOut || 0)).toLocaleString()} tokens` : '',
+  ].filter(Boolean).join(' · ');
+  const why = [
+    ...(e.steps || []),
+    e.question ? `It asked: ${e.question}` : '', e.note ? `It said: ${e.note}` : '',
+    ...(e.tries || []).map(t => `${t.connection}: ${t.why}`), e.error ? `Error: ${e.error}` : '',
+  ].filter(Boolean).join(' · ');
+  return { at: e.at || '', label: `${e.replyTo ? 'More on it: ' : ''}${e.task || 'an order'}`, meta, reason: why };
 }
 
 // One request to a model (model-log.js), in words.
@@ -14839,7 +14866,12 @@ function renderLoopsLog(kind) {
     return;
   }
   if (!Array.isArray(raw)) { list.innerHTML = '<p class="logs-empty">Loading…</p>'; return; }
-  if (!raw.length) { list.innerHTML = '<p class="logs-empty">Nothing logged yet — this loop hasn’t reached a decision.</p>'; return; }
+  if (!raw.length) {
+    list.innerHTML = kind === 'butler'
+      ? '<p class="logs-empty">No orders yet. They show up here once the butler is switched on (in Connections) and your Familiar sends it off.</p>'
+      : '<p class="logs-empty">Nothing logged yet — this loop hasn’t reached a decision.</p>';
+    return;
+  }
   const q = ($(`loops-search-${kind}`)?.value || '').trim().toLowerCase();
   const rows = raw.map(e => loopsRowSummary(kind, e))
     .filter(s => !q || `${s.label} ${s.meta} ${s.reason}`.toLowerCase().includes(q));

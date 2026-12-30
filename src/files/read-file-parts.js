@@ -22,15 +22,16 @@ const MAX_TEXT_BYTES = 8 * 1024 * 1024;
 
 /**
  * read_file's answer, as the text I get back. `part` is the tool's argument;
- * `callLLM(prompt)` writes part labels (null: no labels this time). Never throws.
+ * `callLLM(prompt)` writes part labels (null: no labels this time). `onItems` is
+ * told the messages a session log read holds, one by one. Never throws.
  */
 export async function readFileInParts(relPath, {
-  part = null, root = REPO_ROOT, callLLM = null, waitMs = LABEL_WAIT_MS, now = Date.now(),
+  part = null, root = REPO_ROOT, callLLM = null, waitMs = LABEL_WAIT_MS, now = Date.now(), onItems = null,
 } = {}) {
   try {
     if (isSessionLogPath(relPath)) {
       const s = await loadSessionLog(relPath, { root });
-      if (s.ok) return await readSessionInParts(s, { part, callLLM, waitMs, now });
+      if (s.ok) return await readSessionInParts(s, { part, callLLM, waitMs, now, onItems });
       if (!s.fallback) return `I couldn't read that: ${s.error}.`;
       // not session-shaped (corrupt, or some other JSON): read it as text below
     }
@@ -55,11 +56,13 @@ function withShortNote(text, part) {
   return part != null && String(part).trim() !== '' ? `${text}\n(It's short enough to read whole, so there are no parts.)` : text;
 }
 
-async function readSessionInParts({ path: rel, log }, { part, callLLM, waitMs, now }) {
+async function readSessionInParts({ path: rel, log }, { part, callLLM, waitMs, now, onItems }) {
   const sp = sessionParts(log);
+  const itemsOf = (from, to) => sp.rows.slice(from, to + 1).map((r, i) => ({ text: r.text, key: `row:${rel}:${from + i}` }));
   const whole = sp.parts.reduce((n, p) => n + p.text.length + 1, 0);
   if (sp.parts.length < 2 || whole + sp.header.length <= SESSION_READ_CHARS) {
     const text = sp.rows.length ? renderRows(sp.rows, 0, sp.rows.length - 1) : '';
+    onItems?.(itemsOf(0, sp.rows.length - 1));
     return withShortNote(`${rel}:\n${sp.header}\n\n${text}`, part);
   }
   const spec = parsePartSpec(part, sp.parts.length);
@@ -77,7 +80,8 @@ async function readSessionInParts({ path: rel, log }, { part, callLLM, waitMs, n
     label: labels[i] ? labels[i] + (live && p === last ? ' (still going)' : '') : null,
     opening: `${p.opening}${live && p === last ? ' (still going)' : ''}`,
   }));
-  return formatPartsRead({ path: rel, header: sp.header, parts, spec, recent: true, budget: SESSION_READ_CHARS, pending });
+  return formatPartsRead({ path: rel, header: sp.header, parts, spec, recent: true, budget: SESSION_READ_CHARS, pending,
+    onShown: (ns) => onItems?.(ns.flatMap((n) => itemsOf(sp.parts[n - 1].from, sp.parts[n - 1].to))) });
 }
 
 /**
