@@ -286,7 +286,7 @@ test('partsForHits: which part of a long log a message is in', async () => {
 
 // ── the tools, through the real executor ────────────────────────────
 
-const { executeToolCall } = await import('../cerebellum.js');
+const { executeToolCall, readSettingsSync } = await import('../cerebellum.js');
 const { REPO_ROOT } = await import('../repo-root.js');
 const logName = `.read-parts-test-${process.pid}.json`;
 after(async () => {
@@ -304,7 +304,9 @@ test('pipeline: read_file opens any part of a long log, and both searches point 
 
   const first = await run('read_file', { path: `logs/${logName}` });
   assert.match(first, /It's long, so it's in 6 parts:/);
-  assert.match(first, /^ {2}1\. Jun 16 10:00–10:39 · topic of part 1$/m);
+  // Times are on my human's clock, whatever zone this machine's settings name.
+  const { span } = fp.sessionParts(longLog({ id: 's-pipe' }), { timeZone: readSettingsSync()?.wardTimeZone }).parts[0];
+  assert.ok(first.includes(`  1. ${span} · topic of part 1\n`), first.slice(0, 400));
 
   const one = await run('read_file', { path: `logs/${logName}`, part: '1' });
   assert.match(one, /stretch 0 line 3 zanzibarquokka/, 'the front of the log is readable');

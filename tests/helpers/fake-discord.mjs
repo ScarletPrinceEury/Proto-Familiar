@@ -21,6 +21,7 @@ export async function startFakeDiscord() {
 
   const server = http.createServer((req, res) => {
     let body = '';
+    req.setEncoding('utf8');
     req.on('data', (d) => { body += d; });
     req.on('end', () => {
       const route = req.url.replace(/^\/api\/v10/, '');

@@ -144,7 +144,7 @@ async function report({ order, task, run, from, complete }) {
   return [
     lead,
     question ? `It asks: ${quoted(question)}\nI answer with a new order that has reply_to "${order.id}".` : '',
-    note ? `It says: ${quoted(note)}` : '',
+    note ? `In its own words, not checked: ${quoted(note)}` : '',
     `Where it looked:${looked.length ? `\n${looked.map((l) => `- ${l}`).join('\n')}` : ' nowhere yet.'}`,
     originals ? `\n${originals}` : '',
     behind.heads.length ? `\nAlso came up, not brought along:\n${behind.heads.map((h) => `- ${h}`).join('\n')}${behind.more ? `\n(and ${behind.more} more)` : ''}` : '',

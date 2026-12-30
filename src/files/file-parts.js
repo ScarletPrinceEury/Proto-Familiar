@@ -18,6 +18,7 @@
 import crypto from 'node:crypto';
 
 import { sessionLocationLabel } from '../sessions/session-log.js';
+import { wardLocalNowISO } from '../../relative-time.js';
 import { messageText } from '../sessions/session-search.js';
 
 /** A part ends before it would pass this many characters. */
@@ -38,6 +39,13 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 // nothing clock-like.
 function isoDate(ts) { const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(ts ?? '')); return m ? m[1] : null; }
 function isoHM(ts)   { const m = /[T ](\d{2}:\d{2})/.exec(String(ts ?? ''));    return m ? m[1] : null; }
+
+/** A stored time (UTC) as my human's clock shows it. Without a zone, or without one in the stamp, as it stands. */
+function onClock(ts, timeZone) {
+  if (!timeZone || !/(Z|[+-]\d{2}:?\d{2})$/.test(String(ts ?? ''))) return ts;
+  const ms = Date.parse(ts);
+  return Number.isFinite(ms) ? wardLocalNowISO(timeZone, ms) : ts;
+}
 
 function speakerFor(m) {
   if (m?.speaker) return m.speaker;
@@ -65,14 +73,15 @@ export function splitLong(text, max) {
 // ── Session logs ─────────────────────────────────────────────────────
 
 /** The one-line header of a session log: id, room, date range, message count. */
-export function sessionHeader(log) {
+export function sessionHeader(log, { timeZone = null } = {}) {
   const msgs = Array.isArray(log?.messages) ? log.messages : [];
-  const dates = msgs.map((m) => isoDate(m?.timestamp)).filter(Boolean);
+  const dates = msgs.map((m) => isoDate(onClock(m?.timestamp, timeZone))).filter(Boolean);
   const first = dates[0], last = dates[dates.length - 1];
   const range = !first ? '' : (first === last ? first : `${first} → ${last}`);
   const loc = sessionLocationLabel(log?.location, log?.origin);
   return ['Session', log?.sessionId || '', '·', loc, range ? `· ${range}` : '',
-    `· ${msgs.length} message${msgs.length === 1 ? '' : 's'}`].filter(Boolean).join(' ');
+    `· ${msgs.length} message${msgs.length === 1 ? '' : 's'}`,
+    timeZone ? `· times are local (${timeZone})` : ''].filter(Boolean).join(' ');
 }
 
 /**
@@ -80,7 +89,7 @@ export function sessionHeader(log) {
  * for one part becomes several rows ("speaker (cont.)"), so every row fits in a
  * part. Each row keeps its message index (`msg`) and time (`t`, epoch ms).
  */
-export function sessionRows(log, { pieceChars = PART_TARGET_CHARS } = {}) {
+export function sessionRows(log, { pieceChars = PART_TARGET_CHARS, timeZone = null } = {}) {
   const msgs = Array.isArray(log?.messages) ? log.messages : [];
   const rows = [];
   msgs.forEach((m, i) => {
@@ -89,13 +98,14 @@ export function sessionRows(log, { pieceChars = PART_TARGET_CHARS } = {}) {
       ? m.attachments.map((a) => `[${a?.kind || 'file'}]`).join(' ')
       : '';
     if (!content && !attach) return;
-    const hm = isoHM(m?.timestamp);
+    const stamp = onClock(m?.timestamp, timeZone);
+    const hm = isoHM(stamp);
     const t = Date.parse(String(m?.timestamp ?? ''));
     const who = speakerFor(m);
     const prefix = `${hm ? `[${hm}] ` : ''}${who}`;
     const body = [content, attach].filter(Boolean).join(' ');
     splitLong(body, pieceChars - prefix.length - 16).forEach((piece, k) => rows.push({
-      msg: i, date: isoDate(m?.timestamp), hm, t: Number.isFinite(t) ? t : null, who,
+      msg: i, date: isoDate(stamp), hm, t: Number.isFinite(t) ? t : null, who,
       text: `${prefix}${k ? ' (cont.)' : ''}: ${piece}`,
     }));
   });
@@ -194,16 +204,19 @@ export function partDigest(rows, from, to, { rowClip = 200, maxChars = 4_000 } =
  */
 export function sessionParts(log, opts = {}) {
   const rows = sessionRows(log, opts);
+  // Labels are kept under the text as stored, so they outlast a change of clock.
+  const stored = opts.timeZone ? sessionRows(log, { ...opts, timeZone: null }) : rows;
   const parts = splitRowsIntoParts(rows, opts).map((p, k) => {
     const text = renderRows(rows, p.from, p.to);
     let lastT = null;
     for (let i = p.to; i >= p.from; i--) if (rows[i].t != null) { lastT = rows[i].t; break; }
     return {
-      ...p, n: k + 1, span: sessionSpan(rows, p.from, p.to), text, key: partKey(text),
+      ...p, n: k + 1, span: sessionSpan(rows, p.from, p.to), text,
+      key: partKey(stored === rows ? text : renderRows(stored, p.from, p.to)),
       digest: partDigest(rows, p.from, p.to), opening: openingOf(rows[p.from]), lastT,
     };
   });
-  return { header: sessionHeader(log), rows, parts };
+  return { header: sessionHeader(log, opts), rows, parts };
 }
 
 /** The number of the part holding message `msgIndex` (1-based), or null. */

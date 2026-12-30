@@ -77,10 +77,10 @@ test('villagerToolNames: no grants → relay_to_ward and get_datetime only', () 
   assert(!names.has('contact_trusted_person'), 'should not contain contact_trusted_person');
 });
 
-test('villagerToolNames: schedule=coarse → schedule_availability and schedule_find, NOT schedule_export', () => {
+test('villagerToolNames: schedule=coarse → free/busy only, nothing that names an item', () => {
   const names = villagerToolNames({ schedule: 'coarse' });
   assert(names.has('schedule_availability'), 'should contain schedule_availability');
-  assert(names.has('schedule_find'), 'should contain schedule_find');
+  assert(!names.has('schedule_find'), 'schedule_find shows what an item is called');
   assert(!names.has('schedule_export'), 'should not contain schedule_export');
   assert(!names.has('template_list'), 'should not contain template_list');
   assert(!names.has('schedule_add_event'), 'should not contain schedule_add_event');

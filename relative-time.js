@@ -87,15 +87,22 @@ export function dayAndDate(target, { withYear = false, timeZone = null } = {}) {
  * back to the server's own local time when no zone is given (the co-located
  * case, where they coincide). DST-correct via Intl.
  */
+const clocks = new Map();   // building one costs far more than using it
+function clockFor(timeZone) {
+  if (!clocks.has(timeZone)) {
+    clocks.set(timeZone, new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }));
+  }
+  return clocks.get(timeZone);
+}
 export function wardLocalNowISO(timeZone, now = Date.now()) {
   const d = new Date(now);
   if (timeZone) {
     try {
-      const f = new Intl.DateTimeFormat('en-US', {
-        timeZone, hourCycle: 'h23',
-        year: 'numeric', month: '2-digit', day: '2-digit',
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
-      }).formatToParts(d).reduce((a, p) => (a[p.type] = p.value, a), {});
+      const f = clockFor(timeZone).formatToParts(d).reduce((a, p) => (a[p.type] = p.value, a), {});
       return `${f.year}-${f.month}-${f.day}T${f.hour}:${f.minute}:${f.second}`;
     } catch { /* invalid zone → fall through to server-local */ }
   }

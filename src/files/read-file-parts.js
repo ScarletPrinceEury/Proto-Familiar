@@ -26,12 +26,12 @@ const MAX_TEXT_BYTES = 8 * 1024 * 1024;
  * told the messages a session log read holds, one by one. Never throws.
  */
 export async function readFileInParts(relPath, {
-  part = null, root = REPO_ROOT, callLLM = null, waitMs = LABEL_WAIT_MS, now = Date.now(), onItems = null,
+  part = null, root = REPO_ROOT, callLLM = null, waitMs = LABEL_WAIT_MS, now = Date.now(), onItems = null, timeZone = null,
 } = {}) {
   try {
     if (isSessionLogPath(relPath)) {
       const s = await loadSessionLog(relPath, { root });
-      if (s.ok) return await readSessionInParts(s, { part, callLLM, waitMs, now, onItems });
+      if (s.ok) return await readSessionInParts(s, { part, callLLM, waitMs, now, onItems, timeZone });
       if (!s.fallback) return `I couldn't read that: ${s.error}.`;
       // not session-shaped (corrupt, or some other JSON): read it as text below
     }
@@ -56,8 +56,8 @@ function withShortNote(text, part) {
   return part != null && String(part).trim() !== '' ? `${text}\n(It's short enough to read whole, so there are no parts.)` : text;
 }
 
-async function readSessionInParts({ path: rel, log }, { part, callLLM, waitMs, now, onItems }) {
-  const sp = sessionParts(log);
+async function readSessionInParts({ path: rel, log }, { part, callLLM, waitMs, now, onItems, timeZone }) {
+  const sp = sessionParts(log, { timeZone });
   const itemsOf = (from, to) => sp.rows.slice(from, to + 1).map((r, i) => ({ text: r.text, key: `row:${rel}:${from + i}` }));
   const whole = sp.parts.reduce((n, p) => n + p.text.length + 1, 0);
   if (sp.parts.length < 2 || whole + sp.header.length <= SESSION_READ_CHARS) {

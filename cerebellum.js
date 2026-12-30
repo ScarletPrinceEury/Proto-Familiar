@@ -45,6 +45,8 @@ import { listOwnFiles, readOwnFileBytes, searchSessions } from './own-files.js';
 import { readFileInParts, partsForHits, partNote } from './src/files/read-file-parts.js';
 import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from './src/gcal/gcal-attribution.js';
 import { computeAvailability, formatAvailabilityLines, availabilityNodes } from './src/schedule/schedule-availability.js';
+import { localNaiveIso } from './src/schedule/recurrence.js';
+import { LIST_MAX, dateOf, itemsBetween, readSpan } from './src/schedule/schedule-dates.js';
 import { isSensitiveNode } from './src/safety/spine-states.js';
 import {
   enrich, getScheduleWindow, listRecurring,
@@ -2967,15 +2969,17 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'schedule_find',
-      description: 'I search {{user}}\'s WHOLE schedule by name — any time horizon, not just the week my [Temporal Context] briefing shows. My briefing only legends what\'s near; the store holds far more (like a year of synced calendar events), and this is how I reach any of it: when {{user}} asks "when\'s my dentist appointment?", when I need the id of something months out to export or link it, or when I want to check whether something already exists before adding a duplicate. I search, read the matches\' ids, then act. With include_resolved I can also answer "did I already handle X?". In a private moment with {{user}} it also looks in an item\'s description, location and message, so a name that\'s only in the details (who it\'s with, where) still finds it.',
+      description: 'I search {{user}}\'s WHOLE schedule, by name or by day — any time horizon, not just the week my [Temporal Context] briefing shows. "What\'s on from Friday to Sunday?" goes in as from and to. My briefing only legends what\'s near; the store holds far more (like a year of synced calendar events), and this is how I reach any of it: when {{user}} asks "when\'s my dentist appointment?", when I need the id of something months out to export or link it, or when I want to check whether something already exists before adding a duplicate. I search, read the matches\' ids, then act. With include_resolved I can also answer "did I already handle X?". In a private moment with {{user}} it also looks in an item\'s description, location and message, so a name that\'s only in the details (who it\'s with, where) still finds it.',
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Part of the item\'s name, case-insensitive (e.g. "dentist").' },
           include_resolved: { type: 'boolean', description: 'true to also see done/cancelled items. Default false.' },
           limit: { type: 'number', description: 'Max matches (default 20).' },
+          from: { type: 'string', description: 'First day, YYYY-MM-DD. I get everything on those days, with dates and times, and repeating things on each of their days. A query on top keeps only what\'s called that. Only when it\'s just {{user}} and me.' },
+          to: { type: 'string', description: 'Last day, YYYY-MM-DD. Left out, it\'s just the one day.' },
         },
-        required: ['query'],
+        required: [],
       },
     },
   },
@@ -5460,9 +5464,10 @@ export const TOOL_EXECUTORS = {
     return `Got them — the ${known.join(', ')} tools are available to me right now, this turn. I go ahead and use them in my next action${unknown.length ? ` (there's no module called ${unknown.join(', ')})` : ''}.`;
   },
 
-  schedule_find: async ({ query, include_resolved, limit } = {}, ctx = {}) => {
+  schedule_find: async ({ query, include_resolved, limit, from, to } = {}, ctx = {}) => {
     const q = String(query ?? '').trim();
-    if (!q) return 'I need part of the item\'s name to search for.';
+    if (String(from ?? '').trim() || String(to ?? '').trim()) return scheduleBetween({ from, to, q, includeResolved: include_resolved === true, limit }, ctx);
+    if (!q) return 'I need part of the item\'s name, or the days to look at (from and to).';
     try {
       const data = await findScheduleNodes({
         query: q,
@@ -5902,7 +5907,7 @@ export const TOOL_EXECUTORS = {
       return 'Someone else is here, so I won\'t open my own files right now — they hold {{user}}\'s and my history. I can read it once we\'re alone.';
     }
     if (!relPath || typeof relPath !== 'string') return 'I need the path of the file I want to read (I find it with list_files).';
-    return readFileInParts(relPath, { part, callLLM: partLabelCall(), onItems: ctx?._items });
+    return readFileInParts(relPath, { part, callLLM: partLabelCall(), onItems: ctx?._items, timeZone: readSettingsSync()?.wardTimeZone });
   },
 
   search_sessions: async ({ query, limit } = {}, ctx = {}) => {
@@ -5919,7 +5924,7 @@ export const TOOL_EXECUTORS = {
     const when = (iso) => {
       if (!iso) return 'undated';
       const d = new Date(iso);
-      return Number.isNaN(d.getTime()) ? 'undated' : d.toISOString().slice(0, 10);
+      return Number.isNaN(d.getTime()) ? 'undated' : wardLocalNowISO(readSettingsSync()?.wardTimeZone, d.getTime()).slice(0, 10);
     };
     // Which part of a long log each line sits in, so I can open just that stretch.
     const placed = await partsForHits(r.hits.flatMap((h) => h.snippets.map((s) => ({ file: h.file, msg: s.msg }))));
@@ -6854,6 +6859,25 @@ export const DISCORD_SCHEDULE_WRITE_TOOLS = [
 export const DISCORD_MEMORY_WRITE_TOOLS = ['save_memory', 'update_memory_by_id', 'move_memory_date', 'memorize_now'];
 export const VILLAGER_WRITE_TOOLS = new Set([...DISCORD_SCHEDULE_WRITE_TOOLS, ...DISCORD_MEMORY_WRITE_TOOLS]);
 
+/** schedule_find with days instead of a name (src/schedule/schedule-dates.js). */
+async function scheduleBetween({ from, to, q, includeResolved, limit }, ctx) {
+  // A name has to be guessed; days would lay the whole calendar open.
+  if (ctx?.wardPrivate !== true) return 'I can only go through {{user}}\'s days when it\'s just the two of us.';
+  const span = readSpan({ from, to });
+  if (span.error) return span.error;
+  const r = await itemsBetween({ ...span, includeResolved, getWindow: getScheduleWindow, listRecurring });
+  if (!r.ok) return `I couldn't read the schedule: ${r.error}.`;
+  const found = q ? r.items.filter((n) => String(n.label ?? '').toLowerCase().includes(q.toLowerCase())) : r.items;
+  const days = [...new Set([span.from, span.to].map((ms) => localNaiveIso(ms).slice(0, 10)))].join(' to ');
+  const gap = r.partial.length ? `\n(Not complete: ${r.partial.join(', ')}.)` : '';
+  if (!found.length) return `Nothing${q ? ` called "${q}"` : ''} on the schedule for ${days}${includeResolved ? '' : ' (open items only; include_resolved shows finished ones)'}.${gap}`;
+  const max = Number(limit) > 0 ? Math.min(Number(limit), LIST_MAX) : LIST_MAX;
+  const shown = found.slice(0, max);
+  const lines = shown.map((n) => `- ${dateOf(n)} · ${n.label}${gcalMarkerFor(n)} [${n.type}]${n.repeats ? (n.seriesEnded ? ` (repeated ${n.repeats}, series ended since)` : ` (repeats ${n.repeats})`) : ''}${n.resolution ? ` [${n.resolution}]` : ''} (id: ${n.id})`);
+  ctx?._items?.(lines.map((text, i) => ({ text, key: `plan:${shown[i].id}:${shown[i].when ?? shown[i].when_ts}` })));
+  return `${days}, ${found.length} on the schedule:\n${lines.join('\n')}${found.length > max ? `\n(${found.length - max} more after these. Fewer days at once shows them.)` : ''}${gap}`;
+}
+
 // Fail-closed per-grant allowlist of tool NAMES for a villager turn. Grant
 // ladders (audience.js): schedule:false|'coarse'|'full',
 // memories:false|'shared'|true, contacts:false|'care-visible'|true.
@@ -6870,11 +6894,9 @@ export function villagerToolNames(grants = {}) {
   const con   = grants.contacts;
   // Schedule: availability/free-busy at any rung (never private labels — enforced
   // in the read, and Unruh nodes carry no private-label leak for availability).
-  if (sched === 'coarse' || sched === 'full') {
-    names.add('schedule_availability');
-    names.add('schedule_find');
-  }
+  if (sched === 'coarse' || sched === 'full') names.add('schedule_availability');
   if (sched === 'full') {
+    names.add('schedule_find');
     names.add('schedule_export');
     names.add('template_list');
     names.add('gcal_list_calendars');

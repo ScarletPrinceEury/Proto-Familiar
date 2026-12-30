@@ -101,10 +101,10 @@ export function buildFromSummariesPrompt(summaries) {
 }
 
 /** The transcript as code renders it: tool runs collapsed to their records. */
-export function handoffTranscript(session) {
+export function handoffTranscript(session, { timeZone = null } = {}) {
   const messages = collapseToolTurns(Array.isArray(session?.messages) ? session.messages : [], { records: true })
     .filter((m) => !isAppNote(m) || m.noteType !== HANDOFF_NOTE_TYPE);   // last time's note isn't this conversation
-  return sessionParts({ ...session, messages });
+  return sessionParts({ ...session, messages }, { timeZone });
 }
 
 async function inOrder(items, limit, fn) {
@@ -140,11 +140,11 @@ export function chunkParts(parts, limit = SINGLE_READ_CHARS) {
  *                             (Unruh, for my human's own conversation)
  * @returns {Promise<{ok:true, handoff, storeId}|{ok:false, error}>} never throws
  */
-export async function writeHandoff({ session, callLLM, store = null }) {
+export async function writeHandoff({ session, callLLM, store = null, timeZone = null }) {
   try {
     if (typeof callLLM !== 'function') return { ok: false, error: 'no model is set up for it' };
     if (!worthAHandoff(session?.messages)) return { ok: false, error: 'nothing to note', empty: true };
-    const { header, parts } = handoffTranscript(session);
+    const { header, parts } = handoffTranscript(session, { timeZone });
     const total = parts.reduce((n, p) => n + p.text.length, 0);
     let raw;
     if (total <= SINGLE_READ_CHARS) {

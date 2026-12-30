@@ -70,8 +70,8 @@ gates). Ladder position ≥ the named rung unlocks the row.
 
 | Grant @ rung | Modules / tools unlocked | Result gating |
 |---|---|---|
-| `schedule:'coarse'` | `schedule_availability` (coarse render only), `schedule_find` (coarse) | Busy/free only — **never** item labels. |
-| `schedule:'full'`  | + `schedule-read` (full: `schedule_export`, `template_list`, `gcal_list_calendars`), + `schedule-write` (`schedule_add_*`, `_assign_time`, `_snooze`, `_resolve`, `_delete`, `_link`, `_add_hold`, `template_*`, `gcal_attribute_calendar`) | Reads filtered to `audienceVisible`; `schedule_push_to_google` keeps its own `gcalWriteEnabled` gate. |
+| `schedule:'coarse'` | `schedule_availability` (coarse render only) | Busy/free only — **never** item labels. (`schedule_find` was here until 0.14.186; it always showed labels, so it belongs to `full`.) |
+| `schedule:'full'`  | + `schedule-read` (full: `schedule_find` by name, `schedule_export`, `template_list`, `gcal_list_calendars`), + `schedule-write` (`schedule_add_*`, `_assign_time`, `_snooze`, `_resolve`, `_delete`, `_link`, `_add_hold`, `template_*`, `gcal_attribute_calendar`) | Reads filtered to `audienceVisible`; `schedule_push_to_google` keeps its own `gcalWriteEnabled` gate. |
 | `memories:'shared'` | memory reads: `recall`, `read_memory(_by_id)`, `list_memories` | Search passes `audiences: audienceVisible` → shared-tier rows only, never ward-private. |
 | `memories:true`     | + memory writes: `save_memory`, `update_memory(_by_id)`, `move_memory_date`, `memorize_now` | **Full scope — including ward-subject memories.** Trust is NOT gated at write-time; it is made *attributable* (see "Provenance & trust" below) so the Familiar can reweigh or prune a source it comes to distrust. |
 | `contacts:'care-visible'` | `get_trusted_contacts` (care-visible subset) | Care-circle contacts only. |

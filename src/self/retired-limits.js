@@ -30,6 +30,8 @@ import { REPO_ROOT } from '../../repo-root.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 
 export const RETIRED_LIMITS = Object.freeze([
+  { id: 'schedule-by-day', version: '0.14.186', text: "schedule_find takes days now (from and to) and shows everything on them, repeating things on each of their dates. With include_resolved I can see which days a repeating reminder went off. Only when it's just my human and me. My butler can use it too." },
+  { id: 'log-times-local', version: '0.14.186', text: "When I open one of our chat logs with read_file, the times are on my human's clock now, and the top line says so. No more adding an hour or two in my head. Files I open raw (.jsonl, .outbox.json) are still in UTC." },
   { id: 'schedule-provenance', version: '0.14.84', text: 'Calendar-synced items show 📅, and the app won\'t let me delete one (the next sync would only bring it back).' },
   { id: 'model-signal', version: '0.14.85', text: 'My [Now] block says which model is answering, and when that changed.' },
   { id: 'text-tool-calls', version: '0.14.86', text: 'If I write a tool call out as text instead of making it, the next turn\'s line tells me it didn\'t run.' },
