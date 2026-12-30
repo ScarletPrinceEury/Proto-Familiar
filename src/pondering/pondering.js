@@ -17,6 +17,7 @@
 
 import path from 'path';
 import { personNamedIn } from '../village/reach-policy.js';
+import { alsoCalled } from '../village/names.js';
 import { SLUG_ALPHABET } from '../../slug-ids.js';
 import { fileURLToPath } from 'url';
 import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
@@ -173,7 +174,7 @@ export function buildGroundingBlock(grounding) {
     : [];
   if (villagers.length) {
     const lines = villagers
-      .map(v => `  - ${v.name} (id: ${v.id})${v.note ? ` — ${String(v.note).trim()}` : ''}`)
+      .map(v => `  - ${v.name} (id: ${v.id})${alsoCalled(v)}${v.note ? ` — ${String(v.note).trim()}` : ''}`)
       .join('\n');
     parts.push(`People I know, in case one of them comes to mind while I'm thinking:\n${lines}`);
   }

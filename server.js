@@ -212,6 +212,8 @@ import { buildVillagePresenceBlock, villagePresenceOn } from './src/village/vill
 import { roomGateOrStranger, WARD_PRIVATE } from './src/village/audience.js';
 import { reachPerson, reachContext } from './src/village/reach-person.js';
 import { peopleICanReach } from './src/village/reach-policy.js';
+import { villageNames } from './src/village/names.js';
+import { appendRelayLine } from './src/village/relay-log.js';
 import { heldForOthersLines } from './src/village/held-thoughts.js';
 import { villagerContextOn, tellContentTag } from './src/warmth/villager-context.js';
 import { writePidFile, clearPidFile } from './src/server/pid-file.js';
@@ -816,7 +818,7 @@ async function chatTurn(req, res, rec, priorTurn) {
         .find(m => m?.role === 'assistant' && typeof m.content === 'string')?.content ?? '';
       const turnText = `${typeof userMessage === 'string' ? userMessage : ''}\n${prevAssistant}`;
       let villagerNames = [];
-      try { villagerNames = ((await getVillageRegistry())?.villagers ?? []).map(v => v?.name).filter(Boolean); }
+      try { villagerNames = villageNames(await getVillageRegistry()); }
       catch { /* registry unreadable → name-trigger degrades to keywords */ }
       // A custom tracker's own label ("spoons", "water") surfaces the module even
       // when it's outside the static vocabulary — only worth the Unruh read when
@@ -2163,7 +2165,7 @@ app.post('/api/diagnostics/session-trace', async (req, res) => {
   if (!Array.isArray(turns)) return badRequest(res, 'turns (array) is required');
   const want = new Set(Array.isArray(analyzers) && analyzers.length ? analyzers : ['surfacing', 'threat']);
   let villagerNames = [];
-  try { villagerNames = ((await getVillageRegistry())?.villagers ?? []).map(v => v?.name).filter(Boolean); }
+  try { villagerNames = villageNames(await getVillageRegistry()); }
   catch { /* registry unreadable → name triggers just won't show */ }
   let trackerLabels = [];
   if (trackersEnabled(readSettingsSync())) {
@@ -4588,6 +4590,7 @@ initCerebellumTools({
   getVillageRegistry,
   upsertVillager,
   relayToDiscord,
+  logRelay: appendRelayLine,
   memorizeSessionNow,
   addVillagerTell,
   listVillagerTells,
@@ -6642,10 +6645,10 @@ function reconcileLocationKnock(location) {
 }
 
 app.post('/api/village/villagers', async (req, res) => {
-  const { name, categoryIds, categoryId, aliases, connection, triage,
+  const { name, nicknames, categoryIds, categoryId, aliases, connection, triage,
     pronouns, relationToWard, relationToFamiliar, commStyleNotes, notes, privateNotes, graphNodeId, remember, standingConsent, disclosure } = req.body ?? {};
   try {
-    const saved = await upsertVillager({ name, categoryIds, categoryId, aliases, connection, triage,
+    const saved = await upsertVillager({ name, nicknames, categoryIds, categoryId, aliases, connection, triage,
       pronouns, relationToWard, relationToFamiliar, commStyleNotes, notes, privateNotes, graphNodeId, remember, standingConsent, disclosure });
     reconcileKnocks(saved);
     res.json(saved);
@@ -6654,10 +6657,10 @@ app.post('/api/village/villagers', async (req, res) => {
 });
 
 app.patch('/api/village/villagers/:id', async (req, res) => {
-  const { name, categoryIds, categoryId, aliases, connection, triage,
+  const { name, nicknames, categoryIds, categoryId, aliases, connection, triage,
     pronouns, relationToWard, relationToFamiliar, commStyleNotes, notes, privateNotes, graphNodeId, remember, standingConsent, disclosure } = req.body ?? {};
   try {
-    const saved = await upsertVillager({ id: req.params.id, name, categoryIds, categoryId, aliases, connection, triage,
+    const saved = await upsertVillager({ id: req.params.id, name, nicknames, categoryIds, categoryId, aliases, connection, triage,
       pronouns, relationToWard, relationToFamiliar, commStyleNotes, notes, privateNotes, graphNodeId, remember, standingConsent, disclosure });
     reconcileKnocks(saved);
     res.json(saved);
@@ -7420,7 +7423,7 @@ function startAutonomousPondering() {
             const close = (v) => v.relationToFamiliar === 'warm';
             const roster = peopleICanReach(registry, await reachContext(registry))
               .sort((a, b) => close(b) - close(a))
-              .map(v => ({ id: v.id, name: v.name, note: close(v) ? (v.notes?.trim() || null) : null }));
+              .map(v => ({ id: v.id, name: v.name, nicknames: v.nicknames ?? [], note: close(v) ? (v.notes?.trim() || null) : null }));
             if (roster.length) grounding.villagers = roster;
           } catch { /* no roster this tick — the ponder proceeds ward-only */ }
         }

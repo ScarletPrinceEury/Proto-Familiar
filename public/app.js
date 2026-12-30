@@ -15656,12 +15656,12 @@ function vlRenderPeopleGrid(reg) {
   const catMap = new Map(reg.categories.map(c => [c.id, c]));
   // Search + stable name sort: a village grows past what a wall of cards
   // can carry (docs/ui-ux-guidelines.md rule 4 — lists must scale).
-  // Matches name, platform aliases, and category names.
+  // Matches name, other names, platform aliases, and category names.
   const q = ($('vl-people-search')?.value ?? '').trim().toLowerCase();
   const villagers = reg.villagers
     .filter(v => {
       if (!q) return true;
-      if ((v.name ?? '').toLowerCase().includes(q)) return true;
+      if (vlNamesOf(v).some(n => n.toLowerCase().includes(q))) return true;
       if ((v.aliases ?? []).some(a => `${a.platform ?? ''} ${a.id ?? ''} ${a.name ?? ''}`.toLowerCase().includes(q))) return true;
       return (v.categoryIds ?? []).some(cid => (catMap.get(cid)?.name ?? '').toLowerCase().includes(q));
     })
@@ -15684,6 +15684,7 @@ function vlRenderPeopleGrid(reg) {
       ? `<div class="vl-card-sub">${v.aliases.map(a => esc(a.platform)).join(' · ')}</div>` : '';
     return `<div class="vl-card${_vlSelP === v.id ? ' vl-sel' : ''}" data-vid="${esc(v.id)}" tabindex="0" role="button" aria-label="${esc(v.name)}">
       <div class="vl-card-name" title="${esc(v.name)}">${esc(v.name)}</div>
+      ${v.nicknames?.length ? `<div class="vl-card-aka" title="${esc(v.nicknames.join(', '))}">also ${esc(v.nicknames.join(', '))}</div>` : ''}
       <div class="vl-chips">${chips || '<span class="vl-chip-dim">unregistered</span>'}</div>
       ${aliasSub}
     </div>`;
@@ -15694,6 +15695,43 @@ function vlRenderPeopleGrid(reg) {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vlSelectPerson(el.dataset.vid); }
     });
   });
+}
+
+/** Everything a person is called: their name, then the other names on their entry. */
+function vlNamesOf(v) {
+  return [v?.name, ...(v?.nicknames ?? [])].filter(Boolean);
+}
+
+/** Who a typed name means: the one it's the name of, else the only one who also goes by it. */
+function villagerCalled(reg, name) {
+  const is = (n) => n.toLowerCase() === name.trim().toLowerCase();
+  const all = reg?.villagers ?? [];
+  const named = all.find(v => is(v.name));
+  const also = all.filter(v => (v.nicknames ?? []).some(is));
+  return named ?? (also.length === 1 ? also[0] : null);
+}
+
+/** The line under the names when somebody else in the Village goes by one of them, or ''. Pure.
+ *  Which entry is the spare depends on where the Discord account is, not on which one is open. */
+function vlNameClashText(reg, id, names, hasDiscord) {
+  const typed = names.map(n => n.trim().toLowerCase()).filter(Boolean);
+  const other = (reg?.villagers ?? []).find(v => v.id !== id && vlNamesOf(v).some(n => typed.includes(n.toLowerCase())));
+  if (!other) return '';
+  const shared = vlNamesOf(other).find(n => typed.includes(n.toLowerCase()));
+  const who = shared.toLowerCase() === other.name.toLowerCase() ? '' : ` (${other.name})`;
+  const otherHas = (other.aliases ?? []).some(a => a.platform === 'discord' && a.id);
+  const spare = hasDiscord === otherHas ? 'one of the two can go'
+    : hasDiscord ? 'the other one can go, this one has the Discord account'
+      : 'this one can go, the other has the Discord account';
+  return `There's another entry that goes by ${shared}${who}. If that's the same person, ${spare}.`;
+}
+
+function vlShowNameClash(id) {
+  const el = $('vl-p-names-clash');
+  if (!el) return;
+  const hasDiscord = [...document.querySelectorAll('#vl-p-aliases .vl-alias-row')].some(row =>
+    row.querySelector('.vl-alias-plat')?.value.trim().toLowerCase() === 'discord' && row.querySelector('.vl-alias-id')?.value.trim());
+  el.textContent = vlNameClashText(_vlReg, id, [$('vl-p-name').value, ...$('vl-p-nicknames').value.split(',')], hasDiscord);
 }
 
 function vlSelectPerson(id) {
@@ -15775,6 +15813,13 @@ function vlRenderPersonDetail(villager) {
     <div>
       <label class="vl-field-label" for="vl-p-name">Name</label>
       <input type="text" id="vl-p-name" value="${isNew ? '' : esc(villager.name)}" placeholder="e.g. Rowan" style="width:100%">
+    </div>
+    <div>
+      <label class="vl-field-label" for="vl-p-nicknames">Also called <span class="field-hint">(commas between)</span></label>
+      <input type="text" id="vl-p-nicknames" value="${isNew ? '' : esc((villager.nicknames ?? []).join(', '))}" placeholder="e.g. Ro, Rowboat" aria-describedby="vl-p-names-clash" style="width:100%">
+      <div class="vl-name-clash" id="vl-p-names-clash" role="status"></div>
+      <div class="field-hint hint-keep">These can come up in shared rooms. A legal or old name belongs in Private notes.</div>
+      <div class="field-hint">Nicknames, short forms, what you call them. Your Familiar knows who you mean by these, and a message to one of them goes to this person.</div>
     </div>
     <div>
       <label class="vl-field-label" for="vl-p-pronouns">Pronouns <span class="field-hint">(optional)</span></label>
@@ -15859,6 +15904,8 @@ function vlRenderPersonDetail(villager) {
       });
     });
   });
+  for (const f of ['vl-p-name', 'vl-p-nicknames']) $(f).addEventListener('input', () => vlShowNameClash(villager?.id ?? null));
+  vlShowNameClash(villager?.id ?? null);
   $('vl-p-save').addEventListener('click', () => vlSavePerson(villager?.id ?? null));
   $('vl-p-del')?.addEventListener('click', () => vlDeletePerson(villager.id));
   vlBindBackBtn('vl-p-back', 'vl-people-detail');
@@ -15877,6 +15924,7 @@ async function vlSavePerson(id) {
   const status = $('vl-p-status');
   const name = $('vl-p-name').value.trim();
   if (!name) { status.textContent = 'Name is required.'; return; }
+  const nicknames = $('vl-p-nicknames').value.split(',').map(n => n.trim()).filter(Boolean);
   const categoryIds = [...document.querySelectorAll('#vl-p-cat-toggles .vl-cat-toggle.vl-on')].map(b => b.dataset.cid);
   const aliases = [...document.querySelectorAll('#vl-p-aliases .vl-alias-row')]
     .map(row => ({
@@ -15911,7 +15959,7 @@ async function vlSavePerson(id) {
     const r = await fetch(
       id ? `/api/village/villagers/${encodeURIComponent(id)}` : '/api/village/villagers',
       { method: id ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, categoryIds, aliases, connection,
+        body: JSON.stringify({ name, nicknames, categoryIds, aliases, connection,
           pronouns, relationToWard, relationToFamiliar, commStyleNotes, notes, privateNotes, remember, standingConsent, disclosure }) },
     );
     if (!r.ok) throw new Error(await vlErrMsg(r));
@@ -16721,7 +16769,7 @@ function audienceAddFromInput() {
 // matches one, else kept as the name (a stranger to the gate). Once each, by id
 // or by name.
 function addAudienceParticipant(name) {
-  const villager = (_audienceReg?.villagers ?? []).find(v => v.name.toLowerCase() === name.toLowerCase());
+  const villager = villagerCalled(_audienceReg, name);
   const id = villager?.id ?? null;
   const audience = state.sessionAudience ?? { location: null, participants: [] };
   const lc = name.toLowerCase();
@@ -16743,7 +16791,7 @@ async function audienceAddName(name) {
   addAudienceParticipant(name);
   if (_audienceReg) return;
   try { const r = await fetch('/api/village'); if (r.ok) _audienceReg = await r.json(); } catch { return; }
-  const villager = (_audienceReg?.villagers ?? []).find(v => v.name.toLowerCase() === name.toLowerCase());
+  const villager = villagerCalled(_audienceReg, name);
   const audience = state.sessionAudience;
   if (!villager || !audience) return;
   const lc = name.toLowerCase();

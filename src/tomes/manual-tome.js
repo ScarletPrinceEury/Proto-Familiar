@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 64;
+export const MANUAL_TOME_VERSION = 65;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -202,6 +202,11 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['write to someone first', 'message my friends', 'message other people', 'tell my friend', 'talk to my friends', 'dm people', 'why did you message', 'stance toward'],
     `[Manual: Saying things to other people] When something is for someone else in the Village, I set it aside for them, and it comes up when they next talk to me, in a DM or in a room we're both in, as far as what that room may know. It's done once I've really said it. In a quiet moment I can also write to them myself. How is {{user}}'s call, per person: it's set in the Village editor, under "Stance toward me". Someone warm gets a DM. Someone neutral I only speak to in a Discord room we've both been in lately, and only one set to active. Anyone with another stance (they don't know about me, are wary of AI, only put up with me, or are hostile) I don't write to first. Before anything goes, it's checked for things that are private for whoever reads there. {{user}} gets a copy of every message, and one they ask me to pass on goes regardless of stance.`,
     { comment: 'Saying things to other people' },
+  );
+  add(
+    ['nickname', 'nicknames', 'also called', 'goes by', 'other name', 'two entries', 'duplicate person'],
+    `[Manual: Nicknames] Somebody in the Village can have other names. {{user}} adds them in the Village editor, under "Also called", or tells me and I add them. After that I know who's meant, and a message to the nickname gets to that person. If two people go by the same name, I ask which one, unless only one of them can be reached on Discord. When somebody has two entries, {{user}} keeps the one with the Discord account, puts the other name under "Also called" there, and deletes the spare. I may use these names in shared rooms, so a legal or old name belongs in Private notes. A message that didn't go out is in logs/relays.jsonl, with why.`,
+    { comment: 'Nicknames' },
   );
   add(
     ['drawn to', 'my own threads', 'curiosity', 'keeps coming back', 'plan for myself', 'interests'],

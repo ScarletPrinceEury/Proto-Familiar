@@ -95,7 +95,7 @@ test('my human sends a held relay as written; it can\'t go twice', async () => {
     const opts = { send: async (a) => { sent.push(a); return { ok: true }; }, mirror: async (m) => { mirrored.push(m); }, file: t.file };
     const r = await releaseHeldRelay(rec.id, opts);
     assert.equal(r.ok, true);
-    assert.deepEqual(sent, [{ channelId: 'c1', message: 'code Robin_Smith01' }]);
+    assert.deepEqual(sent, [{ channelId: 'c1', message: 'code Robin_Smith01', record: { label: 'Sam' } }]);
     assert.match(mirrored[0].body, /Sent it to Sam as written/);
     assert.equal((await releaseHeldRelay(rec.id, opts)).code, 'not-held');
     assert.equal(sent.length, 1);
@@ -200,7 +200,7 @@ test('pipeline: a handle-shaped name is held, and goes out only on my human\'s o
     const id = mirrored[0].meta.heldRelayId;
     const r = await releaseHeldRelay(id, { send: async (a) => { sent.push(a); return { ok: true }; }, file: t.file });
     assert.equal(r.ok, true);
-    assert.deepEqual(sent, [{ recipientUserId: '555', message: 'Her referral code is Robin_Smith01.' }]);
+    assert.deepEqual(sent, [{ recipientUserId: '555', message: 'Her referral code is Robin_Smith01.', record: { label: 'Sam' } }], "recorded where it landed, like any relay");
   } finally { t.done(); }
 });
 

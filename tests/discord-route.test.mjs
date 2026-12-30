@@ -42,6 +42,7 @@ before(async () => {
     if (/BIG_HISTORY/.test(all) && /compost/.test(said)) {
       return { status: 400, json: { error: { message: "This model's maximum context length is 131072 tokens. However, you requested 190000 tokens." } } };
     }
+    if (/RELAY_NICK/.test(said)) return { content: null, toolCalls: [toolCall('use_tool', { name: 'relay_message', arguments: { to: 'Moth', message: 'Soup is on at seven.' } })] };
     if (/RELAY_TURN/.test(said)) return { content: null, toolCalls: [toolCall('use_tool', { name: 'relay_message', arguments: { to: 'Sam', message: 'Bring the clay bag on Tuesday.' } })] };
     if (/DISCORD_TOOL_TURN/.test(said)) return { content: 'Let me check my files.', toolCalls: [toolCall('use_tool', { name: 'list_files', arguments: { dir: 'tomes' } })] };
     if (/compost/.test(said)) return { content: 'Compost answer.' };
@@ -169,4 +170,32 @@ test("discord route: a relay lands in the recipient's own conversation and in th
   assert.equal(line.text, 'Bring the clay bag on Tuesday.');
   const convo = srv.readLog(line.sessionId);
   assert.ok(convo.messages.some((m) => m.role === 'assistant' && m.relayed && m.content === 'Bring the clay bag on Tuesday.'), 'it is my line in our conversation there');
+});
+
+test('discord route: a message to a nickname reaches the person, not an empty entry with that name; a bounce is logged (0.14.181)', async (t) => {
+  if (skipReason) return t.skip(skipReason);
+  const ROWAN = '900000000000000088';
+  const relays = () => {
+    const f = path.join(srv.root, 'logs', 'relays.jsonl');
+    return existsSync(f) ? readFileSync(f, 'utf8').split('\n').slice(0, -1).map((l) => JSON.parse(l)) : [];
+  };
+  const before = discord.posts.length;
+  const empty = await srv.post('/api/village/villagers', { name: 'Moth' });
+  assert.ok(empty.status < 300, empty.text);
+  discord.sendMessage({ channelId: DM, authorId: WARD, username: 'ward', content: 'RELAY_NICK tell Moth dinner is at seven' });
+  const bounced = await waitFor(() => relays().find((e) => e.to === 'Moth'), 30_000);
+  assert.ok(bounced, `the bounce is in the log: ${JSON.stringify(relays())}`);
+  assert.equal(bounced.sent, false);
+  assert.equal(bounced.why, "Not sent: there's no Discord account on Moth's Village entry.");
+  assert.equal(bounced.text, 'Soup is on at seven.');
+  await discord.waitForPosts(before + 1, 30_000);
+
+  const made = await srv.post('/api/village/villagers', { name: 'Rowan', nicknames: ['Moth', 'Ro'], aliases: [{ platform: 'discord', id: ROWAN }] });
+  assert.ok(made.status < 300, made.text);
+  assert.deepEqual((await srv.get('/api/village')).villagers.find((v) => v.name === 'Rowan').nicknames, ['Moth', 'Ro']);
+  discord.sendMessage({ channelId: DM, authorId: WARD, username: 'ward', content: 'RELAY_NICK and again' });
+  const sent = await waitFor(() => discord.posts.slice(before).find((p) => p.channelId === `8${ROWAN}`), 30_000);
+  assert.ok(sent, `it went to Rowan's DM: ${JSON.stringify(discord.posts.slice(before))}`);
+  assert.equal(sent.content, 'Soup is on at seven.');
+  assert.ok(await waitFor(() => relays().find((e) => e.to === 'Rowan' && e.channelId === `8${ROWAN}`)), 'logged under their real name');
 });

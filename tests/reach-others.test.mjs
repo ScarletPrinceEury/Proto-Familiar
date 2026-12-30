@@ -11,7 +11,7 @@ import path from 'node:path';
 process.env.PROTO_FAMILIAR_PHYLACTERY_DISABLED = '1';
 process.env.PROTO_FAMILIAR_UNRUH_DISABLED = '1';
 
-const { waysToReach, peopleICanReach, personNamedIn, findVillager } = await import('../src/village/reach-policy.js');
+const { waysToReach, peopleICanReach, personNamedIn } = await import('../src/village/reach-policy.js');
 const { reachPerson, readersOf, channelIdOf } = await import('../src/village/reach-person.js');
 const { noteInRoom, seedRoomPresence, readRoomPresence, roomsWith, SEEN_WITHIN_MS } = await import('../src/village/room-presence.js');
 const { thoughtsFor, settleHeldThoughts, heldForOthersLines, __resetHeldThoughtsForTest } = await import('../src/village/held-thoughts.js');
@@ -58,8 +58,8 @@ test('warm gets a DM, then a shared room; neutral only the room; others not at a
   assert.deepEqual(hows(ways('v-wren')), ['dm', 'room']);
   assert.deepEqual(hows(ways('v-sam')), ['room']);
   assert.deepEqual(hows(ways('v-new')), ['room']);
-  assert.match(waysToReach({ id: 'v-x', name: 'Xan', aliases: dc('9') }, { registry: registry(), presence }).why, /doesn't know about me/, 'nothing chosen is "unaware", as in the Village editor');
-  assert.match(ways('v-lou').why, /Lou doesn't know about me/);
+  assert.match(waysToReach({ id: 'v-x', name: 'Xan', aliases: dc('9') }, { registry: registry(), presence }).why, /says they don't know about me/, 'nothing chosen is "unaware", as in the Village editor');
+  assert.equal(ways('v-lou').why, "their Village entry says they don't know about me, so I don't write to them first");
   assert.match(ways('v-max').why, /rather not hear from an AI/);
   assert.equal(ways('v-lou').ways.length + ways('v-max').ways.length, 0);
 });
@@ -83,10 +83,14 @@ test('a thought can be for anyone I could write to or share a room with, strict 
   assert.deepEqual(ids, ['v-ida', 'v-new', 'v-sam', 'v-wren']);
 });
 
-test('people are found by id, name or handle; "Ask Sam whether…" is for Sam', () => {
-  assert.equal(findVillager(registry(), 'sAm').id, 'v-sam');
-  assert.equal(findVillager(registry(), 'v-sam').id, 'v-sam');
-  assert.equal(findVillager(registry(), 'nobody'), null);
+test('an entry with no account says that, not that they turned me down', () => {
+  const bare = (relationToFamiliar) => waysToReach({ id: 'v-x', name: 'Xan', aliases: [], relationToFamiliar }, { registry: registry(), presence, nowMs: NOW }).why;
+  assert.equal(bare('unaware'), "there's no Discord account on their Village entry");
+  assert.equal(bare(undefined), "there's no Discord account on their Village entry");
+  assert.equal(bare('warm'), "there's no Discord account on their Village entry, and there's no room Xan and I have both been in lately");
+});
+
+test('"Ask Sam whether…" is for Sam', () => {
   const people = registry().villagers;
   assert.equal(personNamedIn('Ask Sam whether the kiln held', people)?.id, 'v-sam');
   assert.equal(personNamedIn('I want to tell Wren about the cello suite', people)?.id, 'v-wren');
@@ -274,7 +278,7 @@ test('on my own idea the rule holds, whatever I asked for', async () => {
   const got = wire();
   for (const ctx of [{ noticing: true, wardPrivate: true }, { sitting: true, wardPrivate: true }]) {
     const out = await call('relay_message', { to: 'Lou', message: 'Hello!' }, ctx);
-    assert.match(out, /^Not sent\. I don't write to Lou first: Lou doesn't know about me/);
+    assert.match(out, /^Not sent to Lou: their Village entry says they don't know about me, so I don't write to them first\. With note_to_tell_villager/);
   }
   assert.equal(got.sent.length + got.mirrored.length, 0);
 });

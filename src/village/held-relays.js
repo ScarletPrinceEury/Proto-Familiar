@@ -103,7 +103,7 @@ export async function releaseHeldRelay(id, { send, mirror, dropThought, privateL
     status: 'sent', now, file,
     check: async (rec) => {
       if (!rec.sendable || protectedHits(rec.message, privateList).length) return { code: 'protected' };
-      delivered = await send({ ...rec.delivery, message: rec.message });
+      delivered = await send({ ...rec.delivery, message: rec.message, record: { label: rec.targetName } });
       return delivered?.ok ? null : { code: 'send-failed', error: delivered?.error ?? 'Discord didn\'t take it' };
     },
   });

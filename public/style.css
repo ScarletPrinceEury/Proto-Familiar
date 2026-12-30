@@ -3860,6 +3860,7 @@ details[open] > .pi-summary::before { content: '\25be\00a0'; }
   text-overflow: ellipsis;
   margin-bottom: 6px;
 }
+.vl-card-aka,
 .vl-card-sub {
   font-size: 0.74rem;
   color: var(--text-dim);
@@ -3959,6 +3960,16 @@ details[open] > .pi-summary::before { content: '\25be\00a0'; }
   font-weight: 700;
   color: var(--text);
   margin-bottom: 2px;
+}
+.vl-card-aka {
+  margin: -4px 0 6px;
+}
+.vl-name-clash:not(:empty) {
+  font-size: 0.8rem;
+  color: var(--text);
+  margin: 5px 0;
+  padding: 6px 8px;
+  border-left: 3px solid var(--accent);
 }
 .vl-field-label {
   font-size: 0.75rem;
