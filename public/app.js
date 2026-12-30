@@ -253,6 +253,7 @@ const state = {
   fallbackConnectionIds:   [],   // ordered ids tried when primary fails/returns empty
   unreachableAlertEnabled: true, // the app itself tells me when no connection can answer (0.14.169)
   fallbackAnyConnection:   true, // …then every other saved one (replies to me, calls, safety checks; 0.14.168)
+  memoryFallbacksEnabled:  true, // memory work goes on to the primary, then the ticked ones (0.14.179)
   maxEmptyRetries:         2,    // retries per connection when response is empty
   phylacteryConnectionId:  null, // id of the connection whose API key Phylactery uses
   phylacteryLlmMaxTokens:  null, // memory consolidation output cap; null → engine default (8000)
@@ -642,7 +643,7 @@ const SERVER_SYNCED_KEYS = [
   'webSearchGoogleCseId', 'webSearchMaxResults', 'webSearchMaxChars',
   'tomeScanDepth', 'tomeRecursive', 'tomeMaxRecursionSteps',
   'tomeCaseSensitive', 'tomeMatchWholeWords',
-  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'unreachableAlertEnabled', 'maxEmptyRetries',
+  'connections', 'primaryConnectionId', 'fallbackConnectionIds', 'fallbackAnyConnection', 'memoryFallbacksEnabled', 'unreachableAlertEnabled', 'maxEmptyRetries',
   'providerApiKeys',
   'browseEnabled', 'browseIdleMin', 'browseMaxTabs', 'webReadBackend', 'pageWatchEnabled',
   'browseSiteMode', 'browseSiteList', 'browseConfirmDomains', 'browseConfirmMode',
@@ -1317,6 +1318,7 @@ function loadPersisted() {
   if (typeof state.noticingEnabled !== 'boolean') state.noticingEnabled = true;
   if (typeof state.noticingFallbacksEnabled !== 'boolean') state.noticingFallbacksEnabled = true;
   if (typeof state.fallbackAnyConnection !== 'boolean') state.fallbackAnyConnection = true;
+  if (typeof state.memoryFallbacksEnabled !== 'boolean') state.memoryFallbacksEnabled = true;
   if (typeof state.unreachableAlertEnabled !== 'boolean') state.unreachableAlertEnabled = true;
   if (typeof state.avatarEnabled !== 'boolean') state.avatarEnabled = true;
   if (!Number.isFinite(state.avatarMoodHoldHours) || state.avatarMoodHoldHours < 0.5 || state.avatarMoodHoldHours > 48) state.avatarMoodHoldHours = 4;
@@ -5233,6 +5235,7 @@ function readSettingsFromUI() {
   if ($('vision-threat-toggle')) state.visionThreatScoring = $('vision-threat-toggle').checked;
   if ($('vision-fallbacks-toggle')) state.visionDescribeFallbacks = $('vision-fallbacks-toggle').checked;
   if ($('any-connection-toggle')) state.fallbackAnyConnection = $('any-connection-toggle').checked;
+  if ($('memory-fallbacks-toggle')) state.memoryFallbacksEnabled = $('memory-fallbacks-toggle').checked;
   if ($('unreachable-alert-toggle')) state.unreachableAlertEnabled = $('unreachable-alert-toggle').checked;
   if ($('crisis-classifier-toggle')) state.crisisClassifierEnabled = $('crisis-classifier-toggle').checked;
   if ($('voice-call-threat-toggle')) state.voiceThreatScoring = $('voice-call-threat-toggle').checked;
@@ -5481,6 +5484,7 @@ function writeSettingsToUI() {
   if ($('vision-threat-toggle')) setIfNotFocused($('vision-threat-toggle'), 'checked', state.visionThreatScoring !== false);
   if ($('vision-fallbacks-toggle')) setIfNotFocused($('vision-fallbacks-toggle'), 'checked', state.visionDescribeFallbacks !== false);
   if ($('any-connection-toggle')) setIfNotFocused($('any-connection-toggle'), 'checked', state.fallbackAnyConnection !== false);
+  if ($('memory-fallbacks-toggle')) setIfNotFocused($('memory-fallbacks-toggle'), 'checked', state.memoryFallbacksEnabled !== false);
   if ($('unreachable-alert-toggle')) setIfNotFocused($('unreachable-alert-toggle'), 'checked', state.unreachableAlertEnabled !== false);
   if ($('crisis-classifier-toggle')) setIfNotFocused($('crisis-classifier-toggle'), 'checked', state.crisisClassifierEnabled !== false);
   if ($('voice-call-threat-toggle')) setIfNotFocused($('voice-call-threat-toggle'), 'checked', state.voiceThreatScoring !== false);
@@ -7130,7 +7134,7 @@ function init() {
     'gcal-toggle', 'gcal-ical-url', 'gcal-interval',
     'gcal-source', 'gcal-cli-command', 'gcal-cli-format', 'gcal-lookahead',
     'event-alerts-toggle', 'event-alerts-lead', 'elapsed-stamp-hours',
-    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'unreachable-alert-toggle', 'crisis-classifier-toggle',
+    'weather-toggle', 'vision-enabled-toggle', 'vision-threat-toggle', 'vision-fallbacks-toggle', 'any-connection-toggle', 'memory-fallbacks-toggle', 'unreachable-alert-toggle', 'crisis-classifier-toggle',
     'voice-call-threat-toggle', 'voice-call-lang', 'voice-call-mode', 'voice-offline-asr-model', 'voice-offline-asr-precision',
     'voice-call-offline-toggle', 'voice-call-tools-toggle', 'voice-call-sfx-toggle', 'voice-call-sfx-path', 'voice-call-settle', 'voice-proactive-join-toggle', 'voice-greetings-toggle', 'audio-tagging-toggle',
     'gcal-write-toggle', 'gcal-write-command',

@@ -24,7 +24,8 @@ import {
   searchGraphNodes, createGraphNode, createGraphEdge, getGraphSubgraph,
 } from '../../thalamus.js';
 import { readSettingsSync, primaryConnectionFrom, connectionForFeature } from '../../cerebellum.js';
-import { resolveProviderUrl, connectionReady } from '../../providers.js';
+import { resolveProviderUrl, connectionReady, resolveReasoningEffort } from '../../providers.js';
+import { memoryCaller } from '../memory/memory-connection.js';
 import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
 import { substituteMacros } from '../../macros.js';
 import { runOneGraduationTick, EXCLUDED_TOME_NAMES } from './tome-graduation.js';
@@ -107,7 +108,7 @@ I reply with ONLY a JSON array — one object per uid, no prose:
 // The graduation judgment is the Familiar's own thinking, so it rides as system
 // messages (identity + reflection body) with a bare user cue, not as a `user`
 // turn framing the tidy-up as handed TO them (see familiarDeliberationMessages).
-async function callLLM({ provider, apiKey, model, baseUrl, identity, body }) {
+async function callLLM({ provider, apiKey, model, baseUrl, reasoningEffort = null, identity, body }) {
   return callProviderChat({
     provider, apiKey, model, baseUrl,
     messages: familiarDeliberationMessages({
@@ -115,7 +116,7 @@ async function callLLM({ provider, apiKey, model, baseUrl, identity, body }) {
       body,
       cue: '(a quiet moment to tidy my tomes)',
     }),
-    temperature: 0.3, maxTokens: 3000, where: 'tome graduation',
+    temperature: 0.3, maxTokens: 4000, reasoningEffort, where: 'tome graduation',
   });
 }
 
@@ -141,7 +142,14 @@ async function decideGraduation(candidates) {
   // Macros resolve on the reflection body (it carries {{user}}); identity from
   // enrich is already literal "my human" (a server-injected block), no macros.
   const body = substituteMacros(buildGraduationPrompt({ items }), s);
-  return callLLM({ provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl, identity: identityContext, body });
+  return memoryCaller({
+    settings: s, first: conn, what: 'moving tome notes into memory',
+    call: (c, _, { fallback }) => callLLM({
+      provider: c.provider, apiKey: c.apiKey, model: c.model, baseUrl: c.baseUrl,
+      ...(fallback ? { reasoningEffort: resolveReasoningEffort(c) } : {}),
+      identity: identityContext, body,
+    }),
+  })();
 }
 
 async function runTick() {
