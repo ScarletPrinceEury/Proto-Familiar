@@ -64,6 +64,7 @@ server.js  (Express, Node 22+, ESM)
     ├── noticing-held.js    ── what came due while the model wasn't answering: held for my next live ward turn (D1)
     ├── util/connection-chain.js ── server-side fallback chain: my connection, then my human's fallbacks (D1, noticing first)
     ├── memory/memory-connection.js ── the same for memory work: its connection, the main one, the ticked fallbacks (0.14.179)
+    ├── butler/             ── a small model that looks things up for the Familiar and brings back originals (0.14.180)
     │
     │  ── village (audience gating + external presence) ───────────
     ├── village.js          ── registry: categories/grants, villagers, locations
@@ -451,6 +452,7 @@ multi-calendar panel.
 - `POST /api/bridge/claude-code {message, newConversation?}` → `{ok, reply, toolsUsed, sessionId, notes, usage}` (0.14.88, `src/bridge/claude-code-bridge.js`): a Claude Code session's direct line to the Familiar. One ongoing conversation (id in `tomes/.claude-code-bridge.json`, `newConversation` starts another), stored as an ordinary session log (`location: {platform:'bridge', label:'Claude Code bridge'}`) with tool rounds in the web client's shape. Each turn goes through the real `/api/chat` (tools, enrichment, `[Now]`, turn log) with `speaker: 'Claude Code'`, `injectCorePrompts`, ward-private audience, the chat connection's own reasoning effort, max_tokens = the ward's own reply cap (`bridgeMaxTokens`, floor 8000: a fixed 8000 starved an always-on-thinking model at max effort into empty "length" turns, 0.14.96, and that failure now says what ran out), a 9-minute bound. 403 unless "Claude Code" is on `webSpeakers`.
 - `GET /api/identity-canaries` — the Familiar's canary stamps (0.14.79), read-only for the ward: each registered stamp with its state right now (checked against its file and against a ward-context `enrich('', {staticOnly:true})` identity block) plus recent state changes from `logs/identity-canary-events.jsonl`. The Familiar registers and retires stamps with its own tools.
 - `GET /api/turn-diagnostics?limit=N` — per-turn tool-loop diagnostics (each entry carries `tokens`, the turn's whole token cost summed over every round by `addUsage`, 0.14.96) (`src/diagnostics/turn-log.js` → `logs/turn-tools.jsonl`, rotated past 2 MB, 0.14.74): per live turn (web, voice, Discord) the tools offered and surfaced/requested modules, per round the finish reason, the calls the model sent, whether they ran or were **dropped** (calls on a round that didn't end with `finish_reason: 'tool_calls'`), and whether the web client was retrying after tools had already run (`clientAttempt` in the `/api/chat` body). Newest first. Diagnostics only; off-switch `PROTO_FAMILIAR_TURN_LOG_DISABLED=1`.
+- `GET /api/butler-orders?limit=N` — one line per order the Familiar gave its butler (`src/butler/butler.js` → `logs/butler-orders.jsonl`, 0.14.180), newest first; the page shows it under Loops & logs → Butler. See "The butler" below.
 - `GET /api/model-calls?limit=N` — one line per request to a model (`src/diagnostics/model-log.js` → `logs/model-calls.jsonl`, rotated past 4 MB, 0.14.177), newest first; the page shows it under Loops & logs → Model requests. See "Request log" below.
 - `GET /api/voice/call-events?limit=N` — one line per finished piece of a call (`src/voice/call-events.js` → `logs/voice-call-events.jsonl`, 0.14.167): outcome, engine, clip/speech seconds, captions removed; no words.
 - `GET /api/discord-writes` — the villager-write audit trail (`discord-write-log.js` → `logs/discord-writes.jsonl`): every state-mutating tool a villager triggered through the Familiar on Discord, with who caused it. Newest first.
@@ -4615,6 +4617,7 @@ same request. `chainCaller` walks it, sticky, with a `worthy(err)` rule per call
 | Web chat (`getConnectionSequence`, public/app.js) | the same order, walked in the page | error or empty reply, before any tool ran |
 | Noticing, vision describe | `connectionChain` / `describeChain` | as signed for each |
 | Memory work: extraction, promise catch, said check, log contents, tome tagging and graduation (`src/memory/memory-connection.js`, 0.14.179) | full, without others; just its own with `memoryFallbacksEnabled: false` | any failure |
+| The butler (`src/butler/run-order.js`, 0.14.180) | full, without others; its own connection first | any failure; "too many requests" waits 6 s and asks the same one once more first |
 | Claude Code bridge | one connection | n/a: the session is told and can resend |
 
 A Discord turn stays with the connection that answered, so tool rounds are never re-run. A
@@ -4758,3 +4761,45 @@ The describe calls through z.ai's Vision MCP (`zai-vision.js`) aren't chat reque
 request has `stream_options.include_usage`, so streamed turns had none. It's asked for only where the
 provider documents it. The extra event that carries the counts isn't passed on, and the turn log's
 `tokens` now covers streamed turns too.
+
+## The butler (0.14.180, step 1: looking things up)
+
+A lookup used to cost one more request with the whole conversation in it for every step. With the
+butler, the Familiar calls one tool (`butler`, up to five orders side by side), and a small model on its
+own connection does the searching with only the order in its context. The Familiar keeps all its own
+tools. Off unless `butlerEnabled`; hard off-switch `PROTO_FAMILIAR_BUTLER_DISABLED=1`.
+
+| File | Does |
+|---|---|
+| `butler.js` | the tool, the list of lookups an order may run (`FINDERS`), orders kept for a follow-up (one hour, same conversation, memory only), the text the Familiar gets, the log |
+| `run-order.js` | one order from start to `hand_back`, in the shared `runToolCallLoop`: 8 requests, 150 s (45 s in a call), connection chain |
+| `results.js` | marks (`[r3]`) on the way in, originals on the way out |
+| `known-links.js` | which web addresses an order may open |
+| `pace.js` | at most 4 requests at once and 20 a minute, all orders together, so the butler can't use up a request limit the Familiar's own replies share |
+
+**It never carries text.** Every lookup tells the butler where its items stand in its result (`ctx._items`,
+set only on a butler's lookups), each item gets a mark, and `hand_back` names marks. What the Familiar
+reads is cut out of the lookup's own result by position. A line that is only the start of something (a
+cut memory, a tome entry in a list) carries `more`, the call that fetches all of it. A long text without
+items comes in pieces. A list with no items ("nothing found") has nothing to mark. **A new or changed lookup
+in `FINDERS` reports its items the same way** (`tests/butler-lookups.test.mjs` checks each one).
+
+**What it can't do.** `FINDERS` is checked when a call runs, not only when tools are offered, so text in a
+page or file can't make it save, change or send. It opens only addresses that stand in the order or in
+something the order already read: opening an address is the one lookup that hands text to a stranger. The
+identity files aren't on the list.
+
+**Budgets.** The last request offers only `hand_back`. Out of requests, out of time or no connection
+left: the Familiar reads where it looked, that it wasn't finished, and the error as it came; my human sees the same
+order in the Butler tab; `[butler]` logs a line.
+
+| Surface | Butler |
+|---|---|
+| Web chat, Claude Code bridge, just my human and me | yes (`server.js`, `justUs`) |
+| Calls (web and Discord), just my human and me | yes, 45 s per order |
+| My human's Discord DM | yes (`discord-gateway.js`, `justUs`) |
+| Any room someone else can read, villagers | no: not offered, and the executor refuses without `ctx._butler` |
+| Noticing, sittings, triage, reach-outs, pondering | no: they compose their own tools |
+
+The tool has no module in `TOOL_MODULES`, so it counts as part of the fixed list and never moves the
+cached start of a request between turns.

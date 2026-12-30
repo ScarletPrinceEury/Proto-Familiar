@@ -90,6 +90,7 @@ import { searchWeb, lookUp } from './src/search/websearch.js';
 import { excerpt } from './src/util/excerpt.js';
 import { browseEnabled, browserReadsPages, pageReaderTool } from './src/browser/browse-gate.js';
 import { readPageText } from './src/browser/page-read.js';
+import { BUTLER_TOOL, butlerOn, runOrders } from './src/butler/butler.js';
 import { stripLlmTimestamps } from './message-sanitize.mjs';
 import { markIntentActedOn, snoozeIntent, dropIntent, getUnactedIntents, readPonderingByUid } from './src/memory/recent-ponderings.js';
 import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/wait-streak.js';
@@ -1457,6 +1458,9 @@ const _toolDeps = {
   searchRestricted: searchMemoryRestricted,
   // The ward-mirror enqueue defaults to the real outbox dispatch.
   mirrorToWard: enqueueAndDispatch,
+  // One request to a model with tools, as the live turns make it (callChatRaw).
+  // My butler's orders run on it (src/butler/).
+  callModel: null,
   // Warm the current place's forecast after a location switch (set by server).
   refreshWeatherNow: null,
   // Note a "meaning to bring up with this villager" tell (backs note_to_tell_villager).
@@ -1554,7 +1558,8 @@ async function holdRelayForWard({ trip, targetName, delivery, message, privateLi
   return `Didn't send it yet. ${describeShapeHits(trip.hits)}. I can send it without that bit, or {{user}} can okay it as it is — I've asked them.`;
 }
 
-export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, upsertVillager, relayToDiscord, memorizeSessionNow, searchRestricted, mirrorToWard, refreshWeatherNow, addVillagerTell, listVillagerTells, allVillagerTells, dropVillagerTell, addTomeEntryByName, createNamedTome, listTomes, readTomes, leaveNoteForClaudeCode, holdRelay: holdRelayDep, readPrivateList, editTomeEntry, deleteTomeEntry } = {}) {
+export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, upsertVillager, relayToDiscord, memorizeSessionNow, searchRestricted, mirrorToWard, refreshWeatherNow, addVillagerTell, listVillagerTells, allVillagerTells, dropVillagerTell, addTomeEntryByName, createNamedTome, listTomes, readTomes, leaveNoteForClaudeCode, holdRelay: holdRelayDep, readPrivateList, editTomeEntry, deleteTomeEntry, callModel } = {}) {
+  if (typeof callModel === 'function')           _toolDeps.callModel           = callModel;
   if (typeof addDefaultTomeEntry === 'function') _toolDeps.addDefaultTomeEntry = addDefaultTomeEntry;
   if (typeof holdRelayDep === 'function')        _toolDeps.holdRelay           = holdRelayDep;
   if (typeof readPrivateList === 'function')     _toolDeps.readPrivateList     = readPrivateList;
@@ -3723,6 +3728,13 @@ export function recallMoreTag(r) {
   return r?.truncated && r?.id != null ? ` (${Number(r.chars) ? `${r.chars} chars; ` : ''}read_memory_by_id ${r.id} shows all of it)` : '';
 }
 
+// One recalled memory as an item for my butler (src/butler/results.js): `more`
+// is the call that brings all of it, when the line only has the start.
+function memoryItem(text, r) {
+  const id = r?.id != null ? String(r.id) : null;
+  return { text, key: id && `memory:${id}`, more: id && r.truncated ? { name: 'read_memory_by_id', args: { id }, starts: 'Memory ' } : null };
+}
+
 // Render a tracker_read payload as a plain, neutral line (code only, no LLM).
 // Deliberately gap-neutral (invariant T4): never "streak", "broke", or
 // "missed day" — a quiet stretch is just an older timestamp, not a failure.
@@ -3846,7 +3858,7 @@ export const TOOL_EXECUTORS = {
     }
   },
 
-  list_tomes: async () => {
+  list_tomes: async (_args, ctx = {}) => {
     if (!_toolDeps.listTomes) return 'I can\'t reach my tomes right now.';
     try {
       const tomes = await _toolDeps.listTomes();
@@ -3856,6 +3868,7 @@ export const TOOL_EXECUTORS = {
         const tag = t.protected ? ' [protected]' : (t.enabled ? '' : ' [off]');
         return `- ${t.name} (${t.entries} entr${t.entries === 1 ? 'y' : 'ies'})${desc}${tag}`;
       });
+      ctx?._items?.(lines);
       return `Tomes I keep:\n${lines.join('\n')}\nI open one with read_tome to see its entries.`;
     } catch (err) { return `I couldn't read my tomes: ${err.message}.`; }
   },
@@ -3868,7 +3881,7 @@ export const TOOL_EXECUTORS = {
     try {
       const tomes = await _toolDeps.readTomes();
       const settings = readSettingsSync();
-      return readTomeText(tomes, { tome, entry, query, page, from }, { resolve: (s) => resolveTomeMacros(s, settings) });
+      return readTomeText(tomes, { tome, entry, query, page, from }, { resolve: (s) => resolveTomeMacros(s, settings), onItems: ctx?._items });
     } catch (err) { return `I couldn't read my tomes: ${err.message}.`; }
   },
 
@@ -4177,19 +4190,22 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to delete memory: ${err.message}`; }
   },
 
-  list_memories: async ({ granularity, limit }) => {
+  list_memories: async ({ granularity, limit }, ctx = {}) => {
     if (granularity !== undefined && !VALID_MEMORY_GRANULARITIES.has(granularity)) return 'Failed to list memories: invalid granularity';
     try {
       const n = limit !== undefined ? Math.max(1, Math.min(200, parseInt(limit, 10) || 50)) : 50;
       const data = await listMemories({ granularity, limit: n });
       const items = Array.isArray(data) ? data : (data?.memories ?? data?.results ?? []);
       if (!items.length) return granularity ? `No ${granularity} memories recorded yet.` : 'No memories recorded yet.';
-      return items.map(m => {
+      const lines = items.map(m => {
         const key  = m.key ?? m.date ?? '(no date)';
         const tier = m.granularity ?? granularity ?? '?';
         const head = m.title ?? m.comment ?? (typeof m.content === 'string' ? m.content.slice(0, 80) : '');
         return `${tier}/${key}${head ? ` — ${head}` : ''}`;
-      }).join('\n');
+      });
+      // A line here is only a memory's start, so its mark always fetches the whole one.
+      ctx?._items?.(lines.map((text, i) => memoryItem(text, { ...items[i], truncated: true })));
+      return lines.join('\n');
     } catch (err) { return `Failed to list memories: ${err.message}`; }
   },
 
@@ -4408,6 +4424,7 @@ export const TOOL_EXECUTORS = {
         const refTag = Array.isArray(r.schedule_refs) && r.schedule_refs.length ? ` (re: ${r.schedule_refs.join(', ')})` : '';
         return `${i + 1}. (${addr || 'memory'}${idTag}, ${score}% match)${srcTag} ${(r.excerpt ?? r.content ?? '').trim()}${refTag}${recallMoreTag(r)}`;
       });
+      ctx?._items?.(lines.map((text, i) => memoryItem(text, items[i])));
       return `What I remember about "${q}":\n${lines.join('\n')}\n\n(If one of these already covers it, I update or supersede that entry rather than saving a duplicate.)`;
     } catch (err) {
       return `I couldn't reach my memory to recall just now (${err.message}).`;
@@ -4434,6 +4451,7 @@ export const TOOL_EXECUTORS = {
         const refTag = Array.isArray(r.schedule_refs) && r.schedule_refs.length ? ` (re: ${r.schedule_refs.join(', ')})` : '';
         return `${i + 1}. (${addr || 'memory'}${idTag})${srcTag} ${(r.excerpt ?? r.content ?? '').trim()}${refTag}${recallMoreTag(r)}`;
       });
+      ctx?._items?.(lines.map((text, i) => memoryItem(text, items[i])));
       return `What I kept from around ${span} (newest first):\n${lines.join('\n')}`;
     } catch (err) {
       return `I couldn't reach my memory to look back over those days just now (${err.message}).`;
@@ -4469,8 +4487,10 @@ export const TOOL_EXECUTORS = {
       const who  = m.who === 'me' ? 'Me' : (m.who && m.who !== 'them' ? m.who : 'Them');
       const p = placed[i];
       const where = p?.path ? ` (${p.path}${p.part ? `, part ${p.part} of ${p.parts}` : ''})` : '';
-      return `- [${who} · ${when}] ${m.text.slice(0, 240)}${where}`;
+      // My butler takes whole messages along, not their first line (src/butler/).
+      return `- [${who} · ${when}] ${ctx?._items ? m.text : m.text.slice(0, 240)}${where}`;
     });
+    ctx?._items?.(lines.map((text, i) => ({ text, key: `said:${matches[i].file}:${matches[i].msg}` })));
     return `Looking back through what we've said:\n${lines.join('\n')}`;
   },
 
@@ -4651,18 +4671,20 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `I couldn't read my cleanup proposals: ${err.message}`; }
   },
 
-  find_graph_node: async ({ query, type, limit }) => {
+  find_graph_node: async ({ query, type, limit }, ctx = {}) => {
     if (!query || typeof query !== 'string' || !query.trim()) return 'Failed to search graph: q (query) is required';
     try {
       const n = limit !== undefined ? Math.max(1, Math.min(100, parseInt(limit, 10) || 10)) : 10;
       const data = await searchGraphNodes({ query: query.trim(), type, limit: n });
       const items = (data.results ?? []).map(r => r.node ? r.node : r).filter(node => node && node.id);
       if (!items.length) return `No graph nodes matched "${query}".`;
-      return items.map(node => `${node.label ?? '(no label)'} (id=${node.id}, type=${node.type ?? '?'})${node.description ? ' — ' + node.description : ''}`).join('\n');
+      const lines = items.map(node => `${node.label ?? '(no label)'} (id=${node.id}, type=${node.type ?? '?'})${node.description ? ' — ' + node.description : ''}`);
+      ctx?._items?.(lines);
+      return lines.join('\n');
     } catch (err) { return `Failed to search graph: ${err.message}`; }
   },
 
-  find_graph_edges: async ({ nodeId, depth }) => {
+  find_graph_edges: async ({ nodeId, depth }, ctx = {}) => {
     if (!nodeId || typeof nodeId !== 'string') return 'Failed to list edges: nodeId is required';
     try {
       const d = Math.max(1, Math.min(3, parseInt(depth, 10) || 1));
@@ -4671,7 +4693,9 @@ export const TOOL_EXECUTORS = {
       const edges = data.edges ?? [];
       if (!edges.length) return `Node ${nodeId} has no edges in scope.`;
       const labelOf = id => nodes.find(n => n.id === id)?.label ?? id;
-      return edges.map(e => `${labelOf(e.fromId)} -${e.type}-> ${labelOf(e.toId)} (id=${e.id})`).join('\n');
+      const lines = edges.map(e => `${labelOf(e.fromId)} -${e.type}-> ${labelOf(e.toId)} (id=${e.id})`);
+      ctx?._items?.(lines);
+      return lines.join('\n');
     } catch (err) { return `Failed to list edges: ${err.message}`; }
   },
 
@@ -4925,7 +4949,9 @@ export const TOOL_EXECUTORS = {
       if (!items.length) return phase ? `I hold no rounds for the ${phase} phase yet.` : `I hold no active intentions right now.${forOthers}`;
       // In full (detail, or one by id): the whole text, the why, when I set it.
       if (one) return `One of my intentions, in full:\n${formatIntentionList(items, { one: true })}`;
-      return `My intentions (${items.length}):\n${formatIntentionList(items, { full: detail === true })}${forOthers}`;
+      const mine = formatIntentionList(items, { full: detail === true, onItems: ctx?._items });
+      if (others) ctx?._items?.(others.lines);
+      return `My intentions (${items.length}):\n${mine}${forOthers}`;
     } catch (err) { return `I couldn't read my intentions: ${err.message}`; }
   },
 
@@ -4997,13 +5023,14 @@ export const TOOL_EXECUTORS = {
   // Each degrades to a readable "I couldn't" rather than throwing into the
   // chat path. Reads return the shaped payload from Unruh; writes report the
   // id back via okResult so I can act on it next.
-  tracker_list: async () => {
+  tracker_list: async (_args, ctx = {}) => {
     try {
       const data = await listTrackers();
       if (data?.ok === false) return `I couldn't read my trackers: ${data.error ?? 'Unruh unavailable'}.`;
       const arr = Array.isArray(data?.trackers) ? data.trackers : [];
       if (!arr.length) return okResult('I\'m not keeping any trackers for my human yet.');
       const lines = arr.map(t => `· ${t.label} (${t.id}) — ${t.archetype}${t.sensitive ? ', private' : ''}`);
+      ctx?._items?.(lines);
       return [`Trackers I keep for ${'{{user}}'} (${arr.length}):`, ...lines].join('\n');
     } catch (err) { return `I couldn't read my trackers: ${err.message}`; }
   },
@@ -5405,6 +5432,7 @@ export const TOOL_EXECUTORS = {
           : '';
         return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res}${found} (id: ${m.id})${said}`;
       });
+      ctx?._items?.(lines.map((text, i) => ({ text, key: `plan:${matches[i].id}:${matches[i].when ?? ''}` })));
       // A list cut at the limit says so: soonest upcoming come first and past
       // ones last, so a busy series can push still-open past items off the end.
       // Only in my human's own room: Unruh's total counts the sensitive items a
@@ -5799,6 +5827,7 @@ export const TOOL_EXECUTORS = {
     if (!r.ok) return `I couldn't list that: ${r.error}.`;
     if (r.entries.length === 0) return match ? `Nothing in ${r.dir} matches "${match}".` : `Nothing in ${r.dir}.`;
     const lines = r.entries.map(e => e.type === 'dir' ? `  ${e.name}/` : `  ${e.name}${e.size != null ? ` (${e.size}b)` : ''}`);
+    ctx?._items?.(lines);
     // A long folder says it's cut, and how to see the rest.
     const more = r.pages > 1
       ? `\n(Page ${r.page} of ${r.pages}, ${r.total} entries in all. ${r.page < r.pages ? `page: ${r.page + 1} shows the next.` : 'That was the last page.'} newest_first or match narrows it.)`
@@ -5814,7 +5843,7 @@ export const TOOL_EXECUTORS = {
       return 'Someone else is here, so I won\'t open my own files right now — they hold {{user}}\'s and my history. I can read it once we\'re alone.';
     }
     if (!relPath || typeof relPath !== 'string') return 'I need the path of the file I want to read (I find it with list_files).';
-    return readFileInParts(relPath, { part, callLLM: partLabelCall() });
+    return readFileInParts(relPath, { part, callLLM: partLabelCall(), onItems: ctx?._items });
   },
 
   search_sessions: async ({ query, limit } = {}, ctx = {}) => {
@@ -5845,6 +5874,7 @@ export const TOOL_EXECUTORS = {
       }).join('\n');
       return `${head}\n${snips}`;
     });
+    ctx?._items?.(lines);
     const open = 'I can open any of these with read_file, and a part number opens just the stretch around a line.';
     const more = r.truncated ? `\n(there were more — I showed the ${r.hits.length} most recent. ${open})` : `\n(${open})`;
     return `Here's where "${query.trim()}" came up, most recent first:\n${lines.join('\n')}${more}`;
@@ -5953,6 +5983,7 @@ export const TOOL_EXECUTORS = {
           else parts.push('  Not linked to a graph node yet.');
           return parts.join('\n');
         });
+        ctx?._items?.(lines);
         const header = wardPrivate
           ? `${villagers.length} villager(s):`
           : `${villagers.length} villager(s) (sensitive private notes hidden — others are present):`;
@@ -6173,9 +6204,10 @@ export const TOOL_EXECUTORS = {
   // chosen backend / provider / key from settings and always degrades to the
   // keyless floor.
   // The results footer names the reader I'm actually offered this turn.
-  web_search: async ({ query } = {}) => {
+  web_search: async ({ query } = {}, ctx = {}) => {
     const s = readSettingsSync();
-    return searchWeb(query, s, {}, { openWith: pageReaderTool(s) });
+    // An order of my butler's opens pages with read_webpage, whatever I read with.
+    return searchWeb(query, s, {}, { openWith: ctx?._items ? 'read_webpage' : pageReaderTool(s), onItems: ctx?._items });
   },
   // look_up needs no backend resolution: it's always the keyless official
   // reference APIs (Wikipedia + DDG Instant Answer), so it ignores the
@@ -6186,6 +6218,37 @@ export const TOOL_EXECUTORS = {
   // browse_open's fallback. The ladder (site reader → live DOM → static floor)
   // lives in page-read.js.
   read_webpage: async ({ url } = {}, ctx = {}) => readPageText(url, { settings: readSettingsSync(), ctx }),
+
+  // My butler (src/butler/butler.js): it looks things up on its own small
+  // connection and brings back the originals. Only on a live turn with just my
+  // human and me, which is where the surface puts `_butler` in my context; its
+  // lookups run in that same private room, one of its own each.
+  butler: async (args = {}, ctx = {}) => {
+    const s = readSettingsSync();
+    if (!ctx?._butler || ctx.wardPrivate !== true) {
+      return 'My butler only runs when it\'s just {{user}} and me, in a live chat. Nothing ran.';
+    }
+    if (!butlerOn(s)) return 'My butler is switched off right now. Nothing ran.';
+    if (!_toolDeps.callModel) return 'My butler can\'t start right now. Nothing ran.';
+    const { _butler: here, _useTool, _requestedModules, _pendingImages, ...room } = ctx;
+    const sub = (t) => substituteMacros(t, s);
+    return runOrders(args, {
+      settings: s, sessionId: ctx.sessionInfo?.sessionId ?? null,
+      signal: here.signal ?? null, voice: here.voice === true, surface: here.surface ?? null,
+      deps: {
+        runLoop: runToolCallLoop, callRaw: _toolDeps.callModel, tools: butlerTools(s),
+        butlerConn: connectionForFeature(s, 'butler'),
+        nowLine: () => {
+          const iso = wardLocalNowISO(s?.wardTimeZone || null);
+          return `${new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}, ${iso.slice(0, 10)}, ${iso.slice(11, 16)}`;
+        },
+        execute: (name, argsJson, onItems) => executeToolCall(name, argsJson, {
+          ...room,
+          ...(onItems ? { _items: (found) => onItems(found.map(i => (typeof i === 'string' ? sub(i) : { ...i, text: sub(i.text) }))) } : {}),
+        }),
+      },
+    });
+  },
 
   // Weather (W-B). The forecast arc for a place's day. Coordinates never enter
   // here — resolveLocation/getForecast keep them Node-side; I read words back.
@@ -6551,6 +6614,16 @@ export function planNoticingTools(settings = readSettingsSync(), { modules = nul
   });
 }
 
+// The lookups my butler gets: the ones on its list that I have switched on. It
+// reads pages with read_webpage even while I read them in my browser.
+function butlerTools(settings) {
+  const on = new Set(composeActiveTools([], settings).map(t => t.function?.name));
+  if (webSearchEnabled(settings)) on.add('read_webpage');
+  return BUILTIN_TOOLS.filter(t => on.has(t.function?.name)).map(t => substituteToolMacros(t, settings));
+}
+
+// `opts.butler`: this turn is just my human and me, live (server.js, the ward's
+// Discord DM). The background loops never pass it.
 export function composeActiveTools(customTools, settings = readSettingsSync(), opts = {}) {
   const webOn = webSearchEnabled(settings);
   const gcalWriteOn = gcalWriteEnabled(settings);
@@ -6593,6 +6666,7 @@ export function composeActiveTools(customTools, settings = readSettingsSync(), o
     // browse_see level=text instead). Its _pendingImages ride is thus always valid.
     (visionCapableTurn || t.function?.name !== 'browse_screenshot') &&
     (visionOn || !VISION_LINK_TOOL_NAMES.has(t.function?.name)));
+  if (opts.butler === true && butlerOn(settings)) tools.push(BUTLER_TOOL);
   if (Array.isArray(customTools)) {
     for (const t of customTools) {
       if (t && typeof t === 'object') tools.push(t);
@@ -6805,11 +6879,11 @@ export function discordWriteProvenance(ctx = {}) {
  *   - registered villager → relay + villagerToolNames(grants), macro-resolved.
  *   - stranger / neither → [] (no tools, unchanged from today).
  */
-export function composeDiscordTools({ isWard = false, isVillager = false, grants = {}, settings = readSettingsSync(), customTools, visionCapable = false, modules } = {}) {
+export function composeDiscordTools({ isWard = false, isVillager = false, grants = {}, settings = readSettingsSync(), customTools, visionCapable = false, butler = false, modules } = {}) {
   if (isWard) {
     // A `modules` Set narrows the ward's set exactly like the web turn (context-
     // sensitive surfacing / the provider-safe ceiling); omitted → full registry.
-    const base = composeActiveTools(customTools, settings, { visionCapable, ...(modules instanceof Set ? { modules } : {}) });
+    const base = composeActiveTools(customTools, settings, { visionCapable, butler, ...(modules instanceof Set ? { modules } : {}) });
     // Discord-only, ward-only: the Familiar can join/leave a voice channel on
     // natural language ("come to #voice"). Off when Discord voice is hard-disabled.
     if (process.env.PROTO_FAMILIAR_DISCORD_VOICE_DISABLED === '1') return base;

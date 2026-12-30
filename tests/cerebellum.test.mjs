@@ -193,6 +193,7 @@ import {
 // (not a hand-typed name list) so adding/renaming a per-surface tool keeps the
 // exemption honest instead of silently going stale.
 const SEPARATELY_COMPOSED_EXECUTORS = new Set([
+  'butler',   // only where it's just my human and me, and switched on (tests/butler.test.mjs)
   RELAY_TO_WARD_TOOL_NAME,
   ...VOICE_CALL_TOOLS.map((t) => t.function.name),
 ]);

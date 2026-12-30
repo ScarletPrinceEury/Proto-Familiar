@@ -296,8 +296,9 @@ export function parsePartSpec(spec, total) {
  *   recent  — on a first look, show the newest parts (a log) instead of the first
  *   budget  — characters one read holds; whole parts only, always at least one
  *   pending — some labels are still being written
+ *   onShown — told which part numbers the read holds
  */
-export function formatPartsRead({ path, header = '', parts, spec = null, recent = false, budget, pending = false }) {
+export function formatPartsRead({ path, header = '', parts, spec = null, recent = false, budget, pending = false, onShown = null }) {
   const total = parts.length;
   const indexLine = (p, shown) => {
     const what = p.label || p.opening || '';
@@ -320,6 +321,7 @@ export function formatPartsRead({ path, header = '', parts, spec = null, recent 
     for (let n = from; n <= to && fits(parts[n - 1]); n++) { shown.push(parts[n - 1]); used += parts[n - 1].text.length + 40; }
   }
   const showing = new Set(shown.map((p) => p.n));
+  onShown?.([...showing]);
   const a = shown[0].n, b = shown[shown.length - 1].n;
   const range = a === b ? `part ${a}` : `parts ${a}–${b}`;
 
