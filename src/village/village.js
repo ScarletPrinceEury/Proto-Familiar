@@ -30,6 +30,7 @@ import { randomUUID } from 'crypto';
 import { withLock } from '../../thalamus.js';
 import { CONTENT_TOPICS, sanitizeTopicGrants } from '../memory/content-tags.js';
 import { sanitizeBlocked, sanitizeBlockedNames, validBlockTarget } from './blocklist.js';
+import { cleanNicknames } from './names.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -320,6 +321,12 @@ function sanitizeAliases(aliases) {
     }));
 }
 
+// Other names they go by (names.js). Only on the entry when there are any.
+function nicknamesField(raw, name) {
+  const nicknames = cleanNicknames(raw, name);
+  return nicknames.length ? { nicknames } : {};
+}
+
 export function normalizeRegistry(raw) {
   const reg = (raw && typeof raw === 'object') ? raw : {};
   const categories = Array.isArray(reg.categories) ? reg.categories : [];
@@ -375,6 +382,7 @@ export function normalizeRegistry(raw) {
       return {
         id: v.id,
         name: v.name.trim(),
+        ...nicknamesField(v.nicknames, v.name),
         // Accepts both categoryIds[] (new) and legacy categoryId scalar.
         // Dangling / empty → [strangers]. Narrow, never widen.
         categoryIds: normalizeCategoryIds(
@@ -737,7 +745,7 @@ export async function setVillagerRemember(villagerId, patch, { filePath = DEFAUL
 // ── Villager CRUD ─────────────────────────────────────────────────
 
 export async function upsertVillager({
-  id, name, categoryIds, categoryId, aliases, connection, triage,
+  id, name, nicknames, categoryIds, categoryId, aliases, connection, triage,
   pronouns, relationToWard, relationToFamiliar, commStyleNotes, notes, privateNotes, graphNodeId, remember, standingConsent, disclosure,
 }, { filePath = DEFAULT_VILLAGE_PATH } = {}) {
   return mutate(filePath, (reg) => {
@@ -765,6 +773,10 @@ export async function upsertVillager({
       const v = reg.villagers.find(x => x.id === id);
       if (!v) throw new Error(`unknown villager: ${id}`);
       if (typeof name === 'string' && name.trim()) v.name = name.trim();
+      if (nicknames !== undefined) {
+        delete v.nicknames;
+        Object.assign(v, nicknamesField(nicknames, v.name));
+      }
       const cids = resolveCategories(rawIds);
       if (cids !== undefined) v.categoryIds = cids;
       if (aliases !== undefined) v.aliases = sanitizeAliases(aliases);
@@ -812,6 +824,7 @@ export async function upsertVillager({
     const v = {
       id: randomUUID(),
       name: name.trim(),
+      ...nicknamesField(nicknames, name),
       categoryIds: cids,
       aliases: sanitizeAliases(aliases),
       connection: typeof connection === 'string' ? connection : '',

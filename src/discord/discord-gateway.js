@@ -48,6 +48,8 @@ import { buildVillagerContextBlock, villagerContextOn } from '../warmth/villager
 import { thoughtsFor, formatHeldThoughts, settleHeldThoughts } from '../village/held-thoughts.js';
 import { noteInRoom, seedRoomPresence } from '../village/room-presence.js';
 import { channelIdOf } from '../village/reach-person.js';
+import { appendRelayLine } from '../village/relay-log.js';
+import { villageNames } from '../village/names.js';
 import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCallLoop, executeToolCall, VILLAGER_WRITE_TOOLS, toolRoundsPerTurn } from '../../cerebellum.js';
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
 import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tools-at-depth.js';
@@ -2414,8 +2416,6 @@ async function noteDelivered(gw, { conn, audienceTag, session, locationKey, regL
 // my human's own DM are already in our conversation. Queued behind any turn in
 // that room (same per-location order as a reply), not awaited, never fatal: the
 // message already went out.
-export const RELAYS_LOG = path.join(LOGS_DIR, 'relays.jsonl');
-
 export function relayLocationKey({ channelId, isDm, registry }) {
   const id = String(channelId ?? '');
   if (!id) return null;
@@ -2437,8 +2437,7 @@ async function recordRelay({ channelId, isDm, message, label, registry }) {
     await touchLocation(where.key, session.sessionId);
     sessionId = session.sessionId;
   }
-  await fsp.mkdir(LOGS_DIR, { recursive: true }).catch(() => {});
-  await fsp.appendFile(RELAYS_LOG, JSON.stringify({ at, to: label ?? null, channelId: String(channelId), locationKey: where?.key ?? null, sessionId, text: message }) + '\n', 'utf8');
+  await appendRelayLine({ at, to: label ?? null, channelId: String(channelId), locationKey: where?.key ?? null, sessionId, text: message });
   return { sessionId, locationKey: where?.key ?? null };
 }
 
@@ -3273,7 +3272,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       const prevAssistant = [...(session.messages ?? [])].reverse()
         .find(m => m?.role === 'assistant' && typeof m.content === 'string')?.content ?? '';
       const turnText = `${content ?? ''}\n${prevAssistant}`;
-      const villagerNames = (registry.villagers ?? []).map(v => v?.name).filter(Boolean);
+      const villagerNames = villageNames(registry);
       const selArgs = { turnText, dynamicBlock: enriched.dynamic ?? '', villagerNames };
       surfacedModules = selectModules({ ...selArgs, sticky: stickyModulesFor(session.sessionId) });
       // This turn's fresh triggers win over stale sticky if the union overflows

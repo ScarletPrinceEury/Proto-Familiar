@@ -37,6 +37,7 @@ import { takeMoodTag } from '../avatar/mood-tag.js';
 import { buildWaitStreakLine } from '../safety/wait-streak.js';
 import { getContactBaseline, buildRhythmLine } from '../safety/contact-baselines.js';
 import { readWeatherNowLine } from '../weather/weather-mirror.js';
+import { alsoCalled } from '../village/names.js';
 
 // ── Warm-villager selection ──────────────────────────────────────
 //
@@ -58,6 +59,7 @@ export function getWarmVillagers(registry) {
     out.push({
       id:             v.id,
       name:           v.name,
+      ...(v.nicknames?.length ? { nicknames: v.nicknames } : {}),
       relationToWard: v.relationToWard ?? '',
       commStyleNotes: v.commStyleNotes ?? '',
       discordId:      discord.id,
@@ -82,7 +84,7 @@ export function buildReachoutPrompt({ nowBlock, identityContext, sessionBlock, p
     : '';
 
   const villagersBlock = (warmVillagers && warmVillagers.length)
-    ? `\nPeople in my human's Village who are warm toward me — I may reach out to any of them on my own, just as a friend would. My human always sees a mirror of whatever I send; nothing I do here is hidden from them:\n${warmVillagers.map(v => `  - ${v.name} (villagerId ${v.id})${v.relationToWard ? ` — my human's ${v.relationToWard}` : ''}${v.commStyleNotes ? ` · ${v.commStyleNotes}` : ''}`).join('\n')}`
+    ? `\nPeople in my human's Village who are warm toward me — I may reach out to any of them on my own, just as a friend would. My human always sees a mirror of whatever I send; nothing I do here is hidden from them:\n${warmVillagers.map(v => `  - ${v.name} (villagerId ${v.id})${alsoCalled(v)}${v.relationToWard ? ` — my human's ${v.relationToWard}` : ''}${v.commStyleNotes ? ` · ${v.commStyleNotes}` : ''}`).join('\n')}`
     : '\nNo one in the Village is currently tagged warm toward me with a way to reach them, so right now my human is the only one I can reach.';
 
   const identityBlock = identityContext ? `\n${identityContext}\n` : '';

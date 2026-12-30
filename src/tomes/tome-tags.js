@@ -24,6 +24,7 @@
  * My human's own choice in the editor is never second-guessed. Pure.
  */
 import { normalizeTag } from '../memory/content-tags.js';
+import { villageNames } from '../village/names.js';
 
 export const TOME_SELF_TAG = 'self';
 export const TOME_PRIVATE_TAG = 'private';
@@ -75,7 +76,7 @@ export function peopleNames({ settings = {}, registry = null } = {}) {
     if (s.length >= 3 && s.toLowerCase() !== own) out.add(s.toLowerCase());
   };
   add(settings?.userName);
-  for (const v of (registry?.villagers ?? [])) add(v?.name);
+  for (const n of villageNames(registry)) add(n);
   return [...out];
 }
 

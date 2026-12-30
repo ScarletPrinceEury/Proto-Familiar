@@ -159,7 +159,7 @@ const APP = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 // Values made inside the vm have its prototypes; compare them as plain data.
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const PAGE_FNS = ['sessionIsSharedRoom', 'renderSpeakerPicker', 'takeTurnSpeaker', 'renderHandoverBanner', 'startHandover',
-  'endHandover', 'onSpeakerPicked', 'addAudienceParticipant', 'audienceAddName'];
+  'endHandover', 'onSpeakerPicked', 'addAudienceParticipant', 'audienceAddName', 'villagerCalled'];
 
 function makePage({ registry = null } = {}) {
   const el = (extra = {}) => ({ hidden: false, value: '', textContent: '', innerHTML: '', classList: { toggle() {}, remove() {}, add() {} }, appendChild() {}, ...extra });
@@ -236,6 +236,13 @@ describe('the hand-over', () => {
     ctx.addAudienceParticipant('SAM');
     ctx.addAudienceParticipant('Sam');
     assert.equal(ctx.state.sessionAudience.participants.length, 1);
+  });
+
+  test('somebody my human adds by nickname lands as the person, once (0.14.181)', async () => {
+    const { ctx } = makePage({ registry: { villagers: [{ id: 'v-rowan', name: 'Rowan', nicknames: ['Moth'] }] } });
+    await ctx.audienceAddName('moth');
+    await ctx.audienceAddName('Rowan');
+    assert.deepEqual(plain(ctx.state.sessionAudience.participants), [{ id: 'v-rowan', name: 'Rowan' }]);
   });
 });
 

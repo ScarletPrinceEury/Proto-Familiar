@@ -21,6 +21,7 @@
  *
  * Pure. Never asks the model; nothing here is a value the model types.
  */
+import { namesOf } from '../village/names.js';
 import { deriveMemoryAudience, audienceTagFor, AUDIENCE_TAG_WARD_PRIVATE } from '../village/audience.js';
 import { tagTopics } from './tome-tags.js';
 
@@ -35,9 +36,9 @@ export function villagerMatchers(registry, { charName = '' } = {}) {
   const own = String(charName ?? '').trim().toLowerCase();
   const out = [];
   for (const v of (registry?.villagers ?? [])) {
-    const name = String(v?.name ?? '').trim();
-    if (name.length < 3 || name.toLowerCase() === own) continue;
-    out.push({ villager: v, re: new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(name)}(?![\\p{L}\\p{N}])`, 'iu') });
+    const names = namesOf(v).filter(n => n.length >= 3 && n.toLowerCase() !== own);
+    if (!names.length) continue;
+    out.push({ villager: v, re: new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.map(escapeRe).join('|')})(?![\\p{L}\\p{N}])`, 'iu') });
   }
   return out;
 }

@@ -96,7 +96,8 @@ import { markIntentActedOn, snoozeIntent, dropIntent, getUnactedIntents, readPon
 import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/wait-streak.js';
 import { tellContentTag } from './src/warmth/villager-context.js';
 import { recordReachOut } from './src/warmth/reach-out-log.js';
-import { findVillager, waysToReach } from './src/village/reach-policy.js';
+import { waysToReach } from './src/village/reach-policy.js';
+import { allNamesOf, alsoCalled, cleanNicknames, discordIdOf, listPeople, peopleCalled, personToReach, sharedNames } from './src/village/names.js';
 import { reachPerson, reachRoom, reachContext, deliveryOf, channelIdOf } from './src/village/reach-person.js';
 import { heldForOthersLines } from './src/village/held-thoughts.js';
 import { readWeatherNowLine, weatherEnabled } from './src/weather/weather-mirror.js';
@@ -1451,6 +1452,8 @@ const _toolDeps = {
   getVillageRegistry: null,
   upsertVillager: null,
   relayToDiscord: null,
+  // A line in logs/relays.jsonl for a message that didn't go out (relay-log.js).
+  logRelay: null,
   // Commit the current session to memory on demand (backs memorize_now).
   memorizeSessionNow: null,
   // The restricted-memory gate defaults to the real Phylactery-backed check;
@@ -1527,6 +1530,16 @@ async function afterRelay({ targetName, message, recorded, thoughtId = null }) {
   return `Sent to ${targetName}: "${message}"${kept}${done}`;
 }
 
+// A message of mine that didn't go out: a line in logs/relays.jsonl with why,
+// next to the ones that did. Anything on my human's keep-between-us list is
+// blanked, and when that list can't be read the line goes in without the words.
+async function logUnsentRelay({ to, message, why }) {
+  let text = null;
+  try { text = redactProtected(message.trim(), _toolDeps.readPrivateList()).text; } catch { /* no list, no text */ }
+  try { await _toolDeps.logRelay?.({ to, sent: false, why: substituteMacros(why, readSettingsSync()), text }); }
+  catch (err) { console.warn('[relay] logging a message that did not go out failed:', err?.message ?? err); }
+}
+
 async function holdRelayForWard({ trip, targetName, delivery, message, privateList, thoughtId = null }) {
   const reason = trip.hold;
   let rec;
@@ -1558,7 +1571,7 @@ async function holdRelayForWard({ trip, targetName, delivery, message, privateLi
   return `Didn't send it yet. ${describeShapeHits(trip.hits)}. I can send it without that bit, or {{user}} can okay it as it is — I've asked them.`;
 }
 
-export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, upsertVillager, relayToDiscord, memorizeSessionNow, searchRestricted, mirrorToWard, refreshWeatherNow, addVillagerTell, listVillagerTells, allVillagerTells, dropVillagerTell, addTomeEntryByName, createNamedTome, listTomes, readTomes, leaveNoteForClaudeCode, holdRelay: holdRelayDep, readPrivateList, editTomeEntry, deleteTomeEntry, callModel } = {}) {
+export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, upsertVillager, relayToDiscord, logRelay, memorizeSessionNow, searchRestricted, mirrorToWard, refreshWeatherNow, addVillagerTell, listVillagerTells, allVillagerTells, dropVillagerTell, addTomeEntryByName, createNamedTome, listTomes, readTomes, leaveNoteForClaudeCode, holdRelay: holdRelayDep, readPrivateList, editTomeEntry, deleteTomeEntry, callModel } = {}) {
   if (typeof callModel === 'function')           _toolDeps.callModel           = callModel;
   if (typeof addDefaultTomeEntry === 'function') _toolDeps.addDefaultTomeEntry = addDefaultTomeEntry;
   if (typeof holdRelayDep === 'function')        _toolDeps.holdRelay           = holdRelayDep;
@@ -1573,6 +1586,7 @@ export function initCerebellumTools({ addDefaultTomeEntry, getVillageRegistry, u
   if (typeof getVillageRegistry === 'function')  _toolDeps.getVillageRegistry  = getVillageRegistry;
   if (typeof upsertVillager === 'function')      _toolDeps.upsertVillager      = upsertVillager;
   if (typeof relayToDiscord === 'function')      _toolDeps.relayToDiscord      = relayToDiscord;
+  if (typeof logRelay === 'function')            _toolDeps.logRelay            = logRelay;
   if (typeof memorizeSessionNow === 'function')  _toolDeps.memorizeSessionNow  = memorizeSessionNow;
   if (typeof searchRestricted === 'function')    _toolDeps.searchRestricted    = searchRestricted;
   if (typeof mirrorToWard === 'function')        _toolDeps.mirrorToWard        = mirrorToWard;
@@ -3367,7 +3381,7 @@ export const BUILTIN_TOOLS = [
         properties: {
           category: { type: 'string', description: 'Optional. Only return villagers in this category — by name (e.g. "Close Friends") or id.' },
           location: { type: 'string', description: 'Optional. Only return villagers whose category is the one assigned to this location — by location key or label.' },
-          name:     { type: 'string', description: 'Optional. Filter to people whose name or alias contains this text (case-insensitive).' },
+          name:     { type: 'string', description: 'Optional. Filter to people whose name, nickname or alias contains this text (case-insensitive).' },
         },
         required: [],
       },
@@ -3377,12 +3391,14 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'village_upsert',
-      description: "I add or update a person in my human's Village — when {{user}} tells me about someone new, corrects a detail, or I want to record how to be with them. Fields: name, relation to {{user}}, category, pronouns, communication style, notes, and private notes — the sensitive bucket (orientation, health, legal name, anything that could out or expose them), disclosed only when {{user}} and I are alone. graphNodeId links them to a graph node (from find_graph_node, or create one first) to keep Village and graph in sync. Their village_lookup id edits an existing person; omitting it creates one. Even with someone present I can register someone I've just met, but sensitive notes and edits to an existing record wait until {{user}} and I are alone.",
+      description: "I add or update a person in my human's Village — when {{user}} tells me about someone new, corrects a detail, or I want to record how to be with them. Fields: name, other names they go by, relation to {{user}}, category, pronouns, communication style, notes, and private notes — the sensitive bucket (orientation, health, legal name, anything that could out or expose them), disclosed only when {{user}} and I are alone. graphNodeId links them to a graph node (from find_graph_node, or create one first) to keep Village and graph in sync. Their village_lookup id edits an existing person; omitting it creates one. Even with someone present I can register someone I've just met, but sensitive notes and edits to an existing record wait until {{user}} and I are alone.",
       parameters: {
         type: 'object',
         properties: {
           id:             { type: 'string', description: 'Villager id from village_lookup. Omit to create a new person.' },
           name:           { type: 'string', description: 'Their name. Required when creating.' },
+          also_called:    { type: 'array', items: { type: 'string' }, description: "Other names they go by, like a nickname or what {{user}} calls them. Added to the ones they have. Then I know who's meant, and a message to that name gets to them. Only names that are fine in front of others: a legal or old name goes in privateNotes." },
+          no_longer_called: { type: 'array', items: { type: 'string' }, description: 'Other names to take off their entry.' },
           category:       { type: 'string', description: 'The category they belong to — by name (e.g. "Family") or id. Determines what they may be told. Omit to leave unchanged (or default new people to Strangers).' },
           relationToWard: { type: 'string', description: 'How they relate to {{user}} (e.g. "sister", "therapist", "old schoolfriend").' },
           pronouns:       { type: 'string', description: "Their pronouns." },
@@ -3422,7 +3438,7 @@ export const BUILTIN_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          to:      { type: 'string', description: "Who to reach: a villager's name (e.g. \"Sam\") or a location's label/key (e.g. \"Cozy Server #general\"). I resolve it against the Village." },
+          to:      { type: 'string', description: "Who to reach: a villager's name or nickname (e.g. \"Sam\") or a location's label/key (e.g. \"Cozy Server #general\"). I resolve it against the Village." },
           message: { type: 'string', description: "In my own voice. I just pass on what they need to answer. No codes, ids, links, contact info or anyone's full real name. If {{user}} really wants one of those sent, it waits for their okay. They haven't seen our chat, so it has to make sense on its own." },
           thought: { type: 'string', description: "Optional: the id of the thing I'd set aside to say to them, if this says it. It's done once it's sent." },
         },
@@ -5890,10 +5906,13 @@ export const TOOL_EXECUTORS = {
     const ids = [...new Set((Array.isArray(intention_ids) ? intention_ids : []).map(x => String(x ?? '').trim()).filter(Boolean))];
     if (!who || (!text && !ids.length)) return "To note that, I need who it's for (their name, or the id from village_lookup) and what I want to say.";
     const registry = _toolDeps.getVillageRegistry ? await _toolDeps.getVillageRegistry().catch(() => null) : null;
-    const person = findVillager(registry, who);
+    const { person, several } = personToReach(registry, who);
+    if (several.length) return `Nothing noted yet: more than one person in the Village goes by "${who}": ${listPeople(several)}. I use the id of the one I mean.`;
     if (registry && !person) return `I don't know anyone called "${who}" in the Village, so nothing was noted.`;
     const id = person?.id ?? who;
     const name = person?.name ?? 'them';
+    // Without an account on their entry I can't tell it's them talking to me.
+    const waits = person && !discordIdOf(person) ? ` There's no Discord account on ${name}'s Village entry yet, so it waits until there is.` : '';
     const contentTag = tellContentTag(topic);
     const hold = (content) => _toolDeps.addVillagerTell({ villagerId: id, content, contentTag });
     try {
@@ -5910,13 +5929,13 @@ export const TOOL_EXECUTORS = {
           else moved.push(one);
         }
         if (!moved.length) return `Nothing moved: ${left.join(', ')}.`;
-        return okResult(`Moved to what I want to say to ${name}: ${moved.join(', ')}.${left.length ? ` Not moved: ${left.join(', ')}.` : ''}`);
+        return okResult(`Moved to what I want to say to ${name}: ${moved.join(', ')}.${left.length ? ` Not moved: ${left.join(', ')}.` : ''}${waits}`);
       }
       const res = await hold(text);
       if (!res?.ok) return `I couldn't hold onto that: ${res?.error ?? 'my memory is unavailable'}.`;
       return res.deduped
-        ? `I've already got that noted for ${name}.`
-        : `Noted (${res.id}). It comes up when ${name} next talks to me.`;
+        ? `I've already got that noted for ${name}.${waits}`
+        : `Noted (${res.id}). It comes up when ${name} next talks to me.${waits}`;
     } catch (err) { return `I couldn't hold onto that: ${err.message}.`; }
   },
 
@@ -5958,21 +5977,19 @@ export const TOOL_EXECUTORS = {
       let villagers = reg?.villagers ?? [];
       if (wantCatId) villagers = villagers.filter(v => (v.categoryIds ?? []).includes(wantCatId));
       if (nameQ) villagers = villagers.filter(v =>
-        v.name.toLowerCase().includes(nameQ) ||
+        allNamesOf(v).some(n => n.toLowerCase().includes(nameQ)) ||
         (v.aliases ?? []).some(a => String(a?.id ?? '').toLowerCase().includes(nameQ)));
-
-      const discordReachable = (v) => (v.aliases ?? []).some(a => a.platform === 'discord' && a.id);
 
       const sections = [];
 
       if (villagers.length > 0) {
         const lines = villagers.map(v => {
-          const parts = [`- ${v.name} (id: ${v.id})${discordReachable(v) ? ' — reachable on Discord' : ''}`];
-          const cnames = (v.categoryIds ?? []).map(catName).join(', ');
-          if (cnames) parts.push(`  Category: ${cnames}`);
           // Field-gating (privateNotes → ward-only) lives in the shared helper,
           // so this tool and the injected [Village] presence block can't drift.
           const f = disclosableVillagerFields(v, { wardPrivate });
+          const parts = [`- ${v.name} (id: ${v.id})${f.alsoCalled}${discordIdOf(v) ? ' — reachable on Discord' : ''}`];
+          const cnames = (v.categoryIds ?? []).map(catName).join(', ');
+          if (cnames) parts.push(`  Category: ${cnames}`);
           if (f.pronouns) parts.push(`  Pronouns: ${f.pronouns}`);
           if (f.relationToWard) parts.push(`  To {{user}}: ${f.relationToWard}`);
           if (f.commStyleNotes) parts.push(`  Comm style: ${f.commStyleNotes}`);
@@ -6014,7 +6031,7 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `I couldn't read the Village: ${err.message}`; }
   },
 
-  village_upsert: async ({ id, name, category, relationToWard, pronouns, commStyleNotes, notes, privateNotes, graphNodeId, mutualConsentToRemember, disclosure } = {}, ctx = {}) => {
+  village_upsert: async ({ id, name, also_called, no_longer_called, category, relationToWard, pronouns, commStyleNotes, notes, privateNotes, graphNodeId, mutualConsentToRemember, disclosure } = {}, ctx = {}) => {
     if (!_toolDeps.upsertVillager || !_toolDeps.getVillageRegistry) return 'I can\'t reach the Village right now.';
     const wardPrivate = ctx.wardPrivate !== false;
 
@@ -6053,15 +6070,21 @@ export const TOOL_EXECUTORS = {
       if (mutualConsentToRemember === true) args.standingConsent = { wardAgreed: true, villagerAgreed: true };
       else if (mutualConsentToRemember === false) args.standingConsent = {};
 
-      // Resolve circle names → ids (the Familiar knows names, not ids). The
-      // registry is read once and shared by both the category and disclosure
-      // resolution below.
-      const needsRegistry = (typeof category === 'string' && category.trim()) ||
-        (disclosure && typeof disclosure === 'object' && !Array.isArray(disclosure));
-      let cats = [];
-      if (needsRegistry) {
-        const reg = await _toolDeps.getVillageRegistry();
-        cats = reg?.categories ?? [];
+      // The registry, read once: circle names → ids (the Familiar knows names,
+      // not ids), and who already goes by which name.
+      const reg = await _toolDeps.getVillageRegistry();
+      const cats = reg?.categories ?? [];
+      // A second entry for somebody who has one splits them in two, and a message
+      // to that name can land on the half with no account (0.14.181).
+      const known = id ? [] : peopleCalled(reg, name);
+      if (known.length) {
+        return `Not added: somebody in the Village already goes by "${name.trim()}": ${listPeople(known)}. If that's them, I pass their id. If it's someone new, I give a name that tells them apart.`;
+      }
+      if (also_called !== undefined || no_longer_called !== undefined) {
+        const entry = (reg?.villagers ?? []).find(v => v.id === id);
+        const gone = new Set(cleanNicknames(no_longer_called).map(n => n.toLowerCase()));
+        const kept = (entry?.nicknames ?? []).filter(n => !gone.has(n.toLowerCase()));
+        args.nicknames = cleanNicknames([...kept, ...cleanNicknames(also_called)], name ?? entry?.name);
       }
       if (typeof category === 'string' && category.trim()) {
         const hit = resolveCircleInList(cats, category);
@@ -6088,7 +6111,9 @@ export const TOOL_EXECUTORS = {
       const verb = id ? 'updated' : 'added';
       const linked = v?.graphNodeId ? ` Linked to graph node ${v.graphNodeId}.` : '';
       const held = deferredPrivate ? ' I held the private detail back — I\'ll add that once it\'s just us.' : '';
-      return `${v?.name ?? 'They'} ${verb} in the Village (id: ${v?.id ?? id}).${linked}${held}`;
+      const shared = args.nicknames ? sharedNames({ villagers: reg?.villagers ?? [] }, v) : [];
+      const clash = shared.map(({ name: n, other }) => ` There's another entry that goes by ${n}: ${listPeople([other])}.`).join('');
+      return `${v?.name ?? 'They'} ${verb} in the Village (id: ${v?.id ?? id})${alsoCalled(v)}.${clash}${linked}${held}`;
     } catch (err) { return `I couldn't update the Village: ${err.message}`; }
   },
 
@@ -6106,11 +6131,15 @@ export const TOOL_EXECUTORS = {
     try { reg = await _toolDeps.getVillageRegistry(); }
     catch (err) { return `I couldn't read the Village to find them: ${err.message}`; }
 
+    // Every way out that isn't a sent message is logged with its reason.
+    const notSent = async (why, name = to.trim()) => { await logUnsentRelay({ to: name, message, why }); return why; };
+
     const q = to.trim().toLowerCase();
     const thoughtId = typeof thought === 'string' ? thought.trim() || null : null;
 
-    // Resolve the target: a villager (by name/alias) or a location (by key/label).
-    const villager = findVillager(reg, to);
+    // Resolve the target: a villager (any name they go by) or a location (by key/label).
+    const { person: villager, several } = personToReach(reg, to);
+    if (several.length) return notSent(`Not sent: more than one person in the Village goes by "${to.trim()}": ${listPeople(several)}. I use the id of the one I mean as "to".`);
     // Nobody asked me to: a quiet moment or a sitting. Then how I may write to
     // someone first is my human's rule (reach-policy.js).
     const ownIdea = !!(ctx.noticing || ctx.sitting);
@@ -6122,23 +6151,24 @@ export const TOOL_EXECUTORS = {
     let audienceTag;
     if (ownIdea && villager) {
       const { ways, why } = waysToReach(villager, await reachContext(reg));
-      if (!ways.length) return `Not sent. I don't write to ${villager.name} first: ${why}. With note_to_tell_villager it comes up when they talk to me.`;
+      if (!ways.length) return notSent(`Not sent to ${villager.name}: ${why}.${discordIdOf(villager) ? ' With note_to_tell_villager it comes up when they talk to me.' : ''}`, villager.name);
       delivery = deliveryOf(ways[0], villager.name);
       targetName = villager.name;
     } else if (villager) {
-      const discordAlias = (villager.aliases ?? []).find(a => a.platform === 'discord' && a.id);
-      if (!discordAlias) return `I know ${villager.name}, but I don't have a Discord account for them to reach.`;
-      delivery = { recipientUserId: discordAlias.id };
+      const userId = discordIdOf(villager);
+      if (!userId) return notSent(`Not sent: there's no Discord account on ${villager.name}'s Village entry.`, villager.name);
+      delivery = { recipientUserId: userId };
       targetName = villager.name;
       audienceTag = audienceTagFor({ participants: [{ id: villager.id, name: villager.name }] }, reg);
     } else if (location) {
       const channelId = channelIdOf(location.key);
-      if (!channelId) return `"${location.label ?? location.key}" isn't a Discord location I can post to.`;
+      if (!channelId) return notSent(`"${location.label ?? location.key}" isn't a Discord location I can post to.`);
       delivery = { channelId };
       targetName = location.label ?? location.key;
       audienceTag = audienceTagFor({ location: location.key }, reg);
     } else {
-      return `I don't know anyone or any place called "${to}". I can only relay to people or locations in the Village.`;
+      const nickname = ctx.wardPrivate !== false ? ' If somebody there also goes by that, I add it to their entry (village_upsert, also_called).' : '';
+      return notSent(`I don't know anyone or any place called "${to}". I can only relay to people or locations in the Village.${nickname}`);
     }
 
     // The tripwire (outgoing-tripwire.js): my human's keep-between-us list, and
@@ -6156,15 +6186,15 @@ export const TOOL_EXECUTORS = {
       console.warn('[relay] tripwire check failed, holding the message:', err?.message ?? err);
       trip = { hold: 'shape', hits: [], failed: true };
     }
-    if (trip.hold) return holdRelayForWard({ trip, targetName, delivery, message: message.trim(), privateList, thoughtId });
+    if (trip.hold) return notSent(await holdRelayForWard({ trip, targetName, delivery, message: message.trim(), privateList, thoughtId }), targetName);
 
     if (ownIdea && location && !villager) {
-      if (thoughtId) return `Not sent. ${thoughtId} is for one person, so the "to" is their name.`;
+      if (thoughtId) return notSent(`Not sent. ${thoughtId} is for one person, so the "to" is their name.`, targetName);
       const sent = await reachRoom({
         location, message: message.trim(), registry: reg,
         send: _toolDeps.relayToDiscord, searchRestricted: _toolDeps.searchRestricted,
       });
-      if (!sent.ok) return `Not sent to ${targetName}: ${sent.error}.`;
+      if (!sent.ok) return notSent(`Not sent to ${targetName}: ${sent.error}.`, targetName);
       return afterRelay({ targetName: sent.place, message: message.trim(), recorded: true });
     }
     if (ownIdea) {
@@ -6173,7 +6203,7 @@ export const TOOL_EXECUTORS = {
         loadRegistry: async () => reg, send: _toolDeps.relayToDiscord,
         searchRestricted: _toolDeps.searchRestricted, readThoughts: _toolDeps.listVillagerTells,
       });
-      if (!sent.ok) return `Not sent to ${villager.name}: ${sent.error}.`;
+      if (!sent.ok) return notSent(`Not sent to ${villager.name}: ${sent.error}.`, villager.name);
       recordReachOut({ message: message.trim(), channel: sent.how === 'dm' ? 'villager-dm' : 'room', recipientId: villager.id })
         .catch(err => console.error('[relay] keeping what I last said to them failed:', err?.message ?? err));
       return afterRelay({ targetName: sent.place, message: message.trim(), recorded: true, thoughtId });
@@ -6186,12 +6216,12 @@ export const TOOL_EXECUTORS = {
     try {
       const check = await _toolDeps.searchRestricted({ query: message.slice(0, 2000), roomAudience: audienceTag });
       if (check?.hit) {
-        return `I held that back — something in it isn't cleared for ${targetName}${check.topic ? ` (${check.topic})` : ''}. Tell me how you'd like me to put it, or I can keep it between us.`;
+        return notSent(`I held that back — something in it isn't cleared for ${targetName}${check.topic ? ` (${check.topic})` : ''}. Tell me how you'd like me to put it, or I can keep it between us.`, targetName);
       }
     } catch { /* fail open — a gate error never blocks a benign relay */ }
 
     const result = await _toolDeps.relayToDiscord({ ...delivery, message: message.trim(), record: { label: targetName } });
-    if (!result?.ok) return `I couldn't get that to ${targetName}: ${result?.error ?? 'unknown error'}.`;
+    if (!result?.ok) return notSent(`I couldn't get that to ${targetName}: ${result?.error ?? 'unknown error'}.`, targetName);
 
     return afterRelay({ targetName, message: message.trim(), recorded: !!result.recorded, thoughtId });
   },

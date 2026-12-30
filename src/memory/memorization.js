@@ -220,6 +220,7 @@ import { findOrCreateTomeByName, modifyTomeFile, createMemoryFull, getRememberMa
 import { applyMemoryIntegrityGate } from '../safety/memory-integrity.js';
 import { getRegistry, standingConsentActive } from '../village/village.js';
 import { withoutBlockedLines } from '../village/blocklist.js';
+import { namesToSpot, personCalled } from '../village/names.js';
 import { speakerOf, labelAsSpeaker } from '../village/web-speakers.js';
 import { effectiveCall } from '../util/effective-call.js';
 import { disclosableVillagerFields } from '../village/village-card.js';
@@ -488,7 +489,7 @@ export function buildVillagerLegendBlock(messages, registry, { wardPrivate = tru
 
   // Distinct speakers (reliable — a name-prefixed turn) plus anyone NAMED in the
   // text (a villager the ward talked ABOUT but who didn't speak). A villager
-  // matches on their name or an alias handle, word-boundaried so "Sam" doesn't
+  // matches on any name they go by or an alias handle, word-boundaried so "Sam" doesn't
   // catch "same".
   const speakers = new Set(
     readable.map(m => String(m?.speaker ?? '').trim().toLowerCase()).filter(Boolean),
@@ -497,7 +498,7 @@ export function buildVillagerLegendBlock(messages, registry, { wardPrivate = tru
   const wardLower = String(wardName ?? '').trim().toLowerCase();
   const present = [];
   for (const v of villagers) {
-    const names = [v.name, ...(v.aliases ?? []).map(a => a?.handle)].filter(Boolean);
+    const names = [...namesToSpot(v), ...(v.aliases ?? []).map(a => a?.handle)].filter(Boolean);
     const nameLowers = names.map(n => String(n).trim().toLowerCase()).filter(Boolean);
     if (!nameLowers.length || nameLowers.includes(wardLower)) continue; // the ward is never a villager card
     const spoke = nameLowers.some(n => speakers.has(n));
@@ -515,7 +516,7 @@ export function buildVillagerLegendBlock(messages, registry, { wardPrivate = tru
     if (f.privateNotes)   bits.push(f.privateNotes);
     const pron = f.pronouns ? ` (${f.pronouns})` : '';
     const tail = bits.length ? ` — ${bits.join('; ')}` : '';
-    return `  - ${v.name}${pron}${tail}`;
+    return `  - ${v.name}${pron}${f.alsoCalled}${tail}`;
   });
 
   return `\n\n### People here — who they are\nSo I get their names and pronouns right, and only note what's NEW about them, not what I already hold:\n${lines.join('\n')}\nI use these pronouns when a fact is about them.`;
@@ -1080,21 +1081,6 @@ export function factStorage(fact, { factDate, hasNamedSubjects = false } = {}) {
 }
 
 /**
- * name/alias → villager lookup for the remember gate. Pure; the registry is
- * loaded once in processJob and reused for the villager legend too.
- */
-function buildByNameLookup(registry) {
-  const byName = new Map();
-  for (const v of registry?.villagers ?? []) {
-    byName.set(v.name.toLowerCase(), v);
-    for (const a of v.aliases ?? []) {
-      if (a.handle) byName.set(a.handle.toLowerCase(), v);
-    }
-  }
-  return byName;
-}
-
-/**
  * Log passive tracker observations (§5.2) parsed from the kept facts. Each logs
  * as source:'inferred'; a refusal (off-schema payload, entry cap) is Unruh's
  * own visible verdict — logged, never fabricated as a success.
@@ -1355,10 +1341,6 @@ export async function processJob(job, deps = {}) {
     await logTrackerObservations(facts, validTrackerIds, { logTrackerEntryDep, useTrackerItemDep, messages: job.messages });
   }
 
-  // Build name → villager lookup for the remember gate (registry already loaded
-  // above for the villager legend — reused here so the job reads it once).
-  const byName = buildByNameLookup(registry);
-
   // Ward remember map — gates facts about my human themselves (no matched
   // villager subject). The Village registry covers OTHER people; the ward is
   // not a villager, so without this the human's own sensitive facts would
@@ -1413,7 +1395,7 @@ export async function processJob(job, deps = {}) {
     // Resolve the named others to registered villagers (unregistered names drop
     // out — a stranger the fact is about, gated as a third party below).
     const subjectVillagers = namedOthers
-      .map(n => byName.get(n.toLowerCase()))
+      .map(n => personCalled(registry, n))
       .filter(Boolean);
     const subjectIds = [...new Set(subjectVillagers.map(v => v.id))];
 

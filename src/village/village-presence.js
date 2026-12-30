@@ -21,6 +21,7 @@
 // path for memories and this can't bypass it.
 
 import { disclosableVillagerFields } from './village-card.js';
+import { namesToSpot } from './names.js';
 
 // A villager mid-conversation is usually named by a single part of their name
 // ("how's Sam?"), so we scan for the full name AND each part this long or longer.
@@ -70,7 +71,8 @@ export function detectRelevantVillagers({ registry, text = '', participants = []
 
     let why = null;
     if (partIds.has(v.id) || (vNameLc && partNames.has(vNameLc))) why = 'present';
-    else if (body && nameTokens(v.name).some(tok => mentions(body, tok))) why = 'mentioned';
+    // Any part of their name counts, a nickname only whole.
+    else if (body && [...nameTokens(v.name), ...namesToSpot(v).slice(1)].some(tok => mentions(body, tok))) why = 'mentioned';
 
     if (why) out.push({ villager: v, why });
   }
@@ -91,7 +93,7 @@ export function buildVillagePresenceBlock(opts = {}) {
 
   const cards = relevant.map(({ villager: v, why }) => {
     const f = disclosableVillagerFields(v, { wardPrivate });
-    const head = `- ${v.name}${f.pronouns ? ` (${f.pronouns})` : ''}${why === 'present' ? ' — here now' : ''}`;
+    const head = `- ${v.name}${f.pronouns ? ` (${f.pronouns})` : ''}${f.alsoCalled}${why === 'present' ? ' — here now' : ''}`;
     const lines = [head];
     if (f.relationToWard) lines.push(`  To my human: ${f.relationToWard}`);
     if (f.commStyleNotes) lines.push(`  Manner: ${f.commStyleNotes}`);

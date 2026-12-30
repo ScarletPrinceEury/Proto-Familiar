@@ -116,7 +116,7 @@ test('relay_message: villager with no Discord account is refused', async () => {
     getVillageRegistry: async () => makeRegistry(),
     relayToDiscord:     async () => { sends++; return { ok: true }; },
   });
-  assert.match(await relay({ to: 'Pat', message: 'hi' }), /don't have a Discord account/i);
+  assert.equal(await relay({ to: 'Pat', message: 'hi' }), "Not sent: there's no Discord account on Pat's Village entry.");
   assert.equal(sends, 0);
 });
 
