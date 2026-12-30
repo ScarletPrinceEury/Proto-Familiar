@@ -358,5 +358,5 @@ test('its description has no leftover names, and names what it cannot do', () =>
   const [t] = composeActiveTools([], { butlerEnabled: true, userName: 'Robin' }, { butler: true }).filter((x) => x.function.name === 'butler');
   assert.match(t.function.description, /here with Robin\./);
   assert.ok(!/\{\{/.test(JSON.stringify(t)));
-  assert.match(BUTLER_TOOL.function.description, /It only looks\./);
+  assert.match(BUTLER_TOOL.function.description, /Changing or deleting something that's already there, I do myself\./);
 });

@@ -249,7 +249,7 @@ import { loadAvatarClients, registerClient, unregisterClient, listClients, touch
 import { feedSnapshot, subscribeFeed, PING_MS as AVATAR_PING_MS } from './src/avatar/avatar-feed.js';
 import { quietConfigFromSettings, isQuietNow } from './src/schedule/active-hours.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
-import { emptyEnding, turnWords, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
+import { answeredWhileFiling, emptyEnding, toolsRan, turnWords, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
 import { listKnocks, dismissKnock, listLocationKnocks, dismissLocationKnock, listServers, dismissServer } from './src/village/knocks.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1405,7 +1405,8 @@ async function chatTurn(req, res, rec, priorTurn) {
         if (imagesLiveThisTurn > 0 && !visionFellBack) {
           cacheVisionCapability(provider, model, 'yes').catch(() => {});
         }
-        const { data, toolRounds, roundCapHit, callCapHit, usage, emptyEnd } = loopOutcome;
+        const { data, toolRounds, roundCapHit, callCapHit, usage, emptyEnd, endedOnFiling } = loopOutcome;
+        if (endedOnFiling && turnDiag) turnDiag.endedOnFiling = true;
         // The turn's whole token cost, every round included (0.14.96).
         if (usage) { data._usage = usage; if (turnDiag) turnDiag.tokens = usage; }
         // Tell the client the round budget ran out mid-reach, so it can offer
@@ -1427,7 +1428,7 @@ async function chatTurn(req, res, rec, priorTurn) {
         // M8 idle-mode outcome reporting: fire-and-forget after response sent.
         {
           const responseText = data.choices?.[0]?.message?.content ?? '';
-          const ranToolNames = (toolRounds ?? []).flatMap(r => (r.toolCalls ?? []).map(effectiveName));
+          const ranToolNames = (toolRounds ?? []).flatMap(r => toolsRan(r.toolCalls));
           tickSurfacing(ranToolNames);
           catchPromises(emptyEnd === 'done' ? turnWords(toolRounds) : responseText, ranToolNames);
           if (enriched.surfacedBookmarks?.length > 0) {
@@ -1708,7 +1709,7 @@ async function chatTurn(req, res, rec, priorTurn) {
       }
       if (finishReason === 'tool_calls' && toolCalls.length > 0 && round < liveMaxRounds && !forceTextRound) {
         const timestamp = new Date().toISOString();
-        streamToolNames.push(...toolCalls.map(effectiveName));
+        streamToolNames.push(...toolsRan(toolCalls));
         // At most liveMaxRounds calls per reply, repeats run once (round-calls.js).
         const { results, held: heldCalls } = await runRoundCalls(toolCalls, {
           max: liveMaxRounds,
@@ -1721,6 +1722,13 @@ async function chatTurn(req, res, rec, priorTurn) {
         const roundMessages = rec ? await rec.round({ round, toolCalls, results, content: fullContent || null, timestamp }) : null;
         if (clientGone()) return;
         res.write(`data: ${JSON.stringify({ _toolRound: { toolCalls, results, content: fullContent || null, timestamp, ...(roundMessages ? { messages: roundMessages } : {}) } })}\n\n`);
+        // My answer is out, I said it's all of it, and everything went in (turn-end.js).
+        if (answeredWhileFiling(streamRounds.at(-1))) {
+          emptyEnd = 'done';
+          if (turnDiag) turnDiag.endedOnFiling = true;
+          console.log('[tools] answered while filing, and it all went in — turn ends (stream)');
+          break;
+        }
         if (surfacing) {
           for (const tc of toolCalls) {
             const m = TOOL_MODULES[effectiveName(tc)];

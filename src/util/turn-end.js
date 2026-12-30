@@ -14,9 +14,16 @@
  *   'ask'   I looked something up, sent something, or a save failed. "Let me
  *           check" can't be where it ends, so I get one round for words.
  * Both loops use this: runToolCallLoop and the web chat's streaming loop.
+ *
+ * And the other way round (0.14.182): a turn that ends before that last message is
+ * even asked for. When I hand my butler things to put away and say that what I wrote
+ * beside it is my whole answer (`answered`), and it all went in, there's nothing left
+ * to ask me (answeredWhileFiling). I say so myself: going by the text alone would
+ * cut off turns that still have something to do.
  */
 
-import { effectiveName } from './effective-call.js';
+import { effectiveCall, effectiveName } from './effective-call.js';
+import { saversIn } from '../butler/save-order.js';
 
 // Tools that put away what I've already written or settle my own bookkeeping.
 // A tool that isn't listed counts as something to say a word about, so a
@@ -32,6 +39,7 @@ export const FILING_TOOLS = new Set([
   'schedule_add_event', 'schedule_add_hold', 'schedule_add_need', 'schedule_add_phase', 'schedule_add_reminder', 'schedule_add_task',
   'schedule_assign_time', 'schedule_edit', 'schedule_link', 'schedule_calibrate_link', 'schedule_resolve', 'schedule_set_lead', 'schedule_snooze_task',
   'tracker_log', 'tracker_adjust', 'set_mood', 'note_to_tell_villager',
+  'butler',   // only when all it says is "Saved." (save-order.js); what it found gets a word
 ]);
 
 // What those tools answer when it worked. Anything else gets a word from me.
@@ -44,6 +52,30 @@ const wordsOf = (r) => (typeof r?.content === 'string' ? r.content.trim() : '');
 /** What went out along the way this turn, in order. */
 export function turnWords(toolRounds = []) {
   return toolRounds.map(wordsOf).filter(Boolean).join('\n\n');
+}
+
+/** Every tool this round's calls ran, with the ones my butler put things away with. */
+export function toolsRan(toolCalls) {
+  return (toolCalls ?? []).flatMap((tc) => {
+    const { name, args } = effectiveCall(tc);
+    return name === 'butler' ? [name, ...saversIn(args)] : [name];
+  });
+}
+
+// "Let me save that." isn't an answer, whatever the call says. Only short ones are
+// checked: a wrong "not yet" costs one more round, a wrong "done" costs the answer.
+const LEAD_IN = /(?:[:…—]|\.\.\.)$|\b(?:let me|saving|filing|putting|logging|noting|one sec|hold on|on it)\b[^.!?\n]*[.!?]?$/i;
+const SHORT = 200;
+
+/** I wrote my answer, said it was all of it, and everything beside it went in: the turn can end here. */
+export function answeredWhileFiling(round) {
+  const words = wordsOf(round);
+  if (!words || (words.length < SHORT && LEAD_IN.test(words))) return false;
+  const saysSo = (round.toolCalls ?? []).some((tc) => {
+    const { name, args } = effectiveCall(tc);
+    return name === 'butler' && (args.answered === true || args.answered === 'true');
+  });
+  return saysSo && emptyEnding({ content: '', toolRounds: [round] }) === 'done';
 }
 
 /** null (not this case), 'done' or 'ask'. */

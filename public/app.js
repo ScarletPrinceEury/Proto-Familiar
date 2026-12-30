@@ -254,7 +254,7 @@ const state = {
   unreachableAlertEnabled: true, // the app itself tells me when no connection can answer (0.14.169)
   fallbackAnyConnection:   true, // …then every other saved one (replies to me, calls, safety checks; 0.14.168)
   memoryFallbacksEnabled:  true, // memory work goes on to the primary, then the ticked ones (0.14.179)
-  butlerEnabled:          false, // a small model that looks things up for my Familiar (0.14.180)
+  butlerEnabled:          false, // looks things up for my Familiar and puts things away (0.14.180, 0.14.182)
   maxEmptyRetries:         2,    // retries per connection when response is empty
   phylacteryConnectionId:  null, // id of the connection whose API key Phylactery uses
   phylacteryLlmMaxTokens:  null, // memory consolidation output cap; null → engine default (8000)
@@ -916,7 +916,7 @@ function closeConnectionsModal() {
 // resolves via connectionForFeature(); label = what the ward sees. Chat itself
 // always uses the primary + fallbacks and isn't listed.
 const FEATURE_CONNECTIONS = [
-  { key: 'butler',         label: 'The butler (looks things up)' },
+  { key: 'butler',         label: 'The butler (looking things up)' },
   { key: 'pondering',      label: 'Autonomous pondering' },
   { key: 'projects',       label: 'Working on its own projects' },
   { key: 'memorization',   label: 'Memorization & coverage sweep' },
@@ -14804,10 +14804,11 @@ function loopsRowSummary(kind, e) {
 function butlerOrderRow(e) {
   const how = {
     found: `brought ${e.brought} thing${e.brought === 1 ? '' : 's'}`, 'found nothing': 'found nothing that fits', asked: 'asked something back',
+    saved: `put away: ${e.save}`, 'not saved': `didn't go in: ${e.save}`,
     time: 'ran out of time', failed: 'no connection answered', 'no hand_back': 'came back without an answer',
   }[e.outcome] || e.outcome || '';
   const meta = [
-    how, Number.isFinite(e.ms) ? `took ${(e.ms / 1000).toFixed(1)} s` : '',
+    how, Number.isFinite(e.ms) && !e.save ? `took ${(e.ms / 1000).toFixed(1)} s` : '',
     e.model ? `${e.connection || e.model}${e.insteadOf ? ` (instead of ${e.insteadOf})` : ''}` : '',
     Number.isFinite(e.tokensIn) ? `${(e.tokensIn + (e.tokensOut || 0)).toLocaleString()} tokens` : '',
   ].filter(Boolean).join(' · ');

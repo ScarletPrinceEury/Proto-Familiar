@@ -39,6 +39,8 @@ test('legacy hex ids still parse (ids are opaque; old rows stay valid)', () => {
 });
 
 test('no id in the text → null, never a throw', () => {
+  assert.deepEqual(parseMemoryCreateResult('Memory already there word for word id=tea-merged-x1.'), { id: 'tea-merged-x1', merged: false, repeat: true });
+  assert.deepEqual(parseMemoryCreateResult('Memory saved (significant/2026-07-13_tea-x9) id=tea-x9. One like it: id=tea-a1.'), { id: 'tea-x9', merged: false, similar: 'tea-a1' });
   assert.deepEqual(parseMemoryCreateResult(''), { id: null, merged: false });
   assert.deepEqual(parseMemoryCreateResult(undefined), { id: null, merged: false });
 });

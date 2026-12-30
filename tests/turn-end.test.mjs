@@ -5,7 +5,7 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { emptyEnding, turnWords, FILING_TOOLS, SAY_WHAT_CAME_OF_IT_NOTE } from '../src/util/turn-end.js';
+import { answeredWhileFiling, emptyEnding, toolsRan, turnWords, FILING_TOOLS, SAY_WHAT_CAME_OF_IT_NOTE } from '../src/util/turn-end.js';
 import { toolRoundMessages } from '../src/sessions/turn-record.js';
 import { extractTurnReply } from '../llm-call.js';
 
@@ -41,11 +41,40 @@ describe('emptyEnding', () => {
     assert.equal(emptyEnding({ content: '', toolRounds: [{ content: 'Hm.', toolCalls: [call('save_memory')], results: [] }] }), 'ask', 'no result came back');
   });
   test('every filing tool exists', () => {
-    const known = new Set(BUILTIN_TOOLS.map((t) => t.function.name));
+    const known = new Set([...BUILTIN_TOOLS.map((t) => t.function.name), 'butler']);   // its own module, src/butler
     assert.deepEqual([...FILING_TOOLS].filter((n) => !known.has(n)), []);
   });
   test('turnWords joins what went out', () => {
     assert.equal(turnWords([round('One.', ['recall']), round(null, ['recall']), round('Two.', ['save_memory'])]), 'One.\n\nTwo.');
+  });
+});
+
+const put = (content, args = { answered: true }, result = 'ok: Saved.\n- "Tea": saved.', more = []) => ({
+  content, toolCalls: [call('butler', 'b1', { orders: [{ save: 'Tea', to: 'task' }], ...args }), ...more.map((n) => call(n))],
+  results: [{ tool_call_id: 'b1', content: result }, ...more.map((n) => ({ tool_call_id: `c-${n}`, content: 'ok: done' }))],
+});
+
+describe('answeredWhileFiling', () => {
+  test('I said my answer is complete and everything went in', () => {
+    assert.equal(answeredWhileFiling(put('Tea it is.')), true);
+    assert.equal(answeredWhileFiling(put('Tea it is.', { answered: 'true' }, 'Saved.\n- "Tea": saved.', ['set_mood'])), true);
+    assert.equal(answeredWhileFiling({ ...put('Tea it is.'), toolCalls: [call('use_tool', 'b1', { name: 'butler', arguments: { orders: [], answered: true } })] }), true);
+  });
+  test('not said, no words, something to look at, or something else beside it: I get my next message', () => {
+    for (const [r, why] of [
+      [put('Tea it is.', {}), 'not said'], [put('Tea it is.', { answered: false }), 'said no'], [put('  '), 'no words'], [put(null), 'no words'],
+      [put('Tea it is.', undefined, "It's all in, and there's something to look at."), 'something to look at'], [put('Tea it is.', undefined, "1 of 2 didn't go in."), 'one failed'],
+      [put('Tea it is.', undefined, 'Found 1 thing for "tea".\n\n---\n\nSaved.'), 'it brought something'], [put('Tea it is.', undefined, undefined, ['recall']), 'a lookup beside it'],
+      [round('Tea it is.', ['save_memory']), 'a save of my own says nothing about being finished'],
+    ]) assert.equal(answeredWhileFiling(r), false, why);
+  });
+  test("a line that only leads in isn't an answer, whatever the call says", () => {
+    for (const w of ['Let me save that.', 'Oh, that is lovely. Filing it now!', 'One sec…', 'Putting these away:']) assert.equal(answeredWhileFiling(put(w)), false, w);
+    for (const w of ['Good night, sleep well.', `${'A real answer. '.repeat(15)}Filing this one under treasures.`]) assert.equal(answeredWhileFiling(put(w)), true, w);
+  });
+  test('toolsRan names what the butler put away with', () => {
+    assert.deepEqual(toolsRan([call('recall'), call('butler', 'b', { orders: [{ save: 'x', to: 'reminder' }, { task: 'y' }] })]), ['recall', 'butler', 'schedule_add_reminder']);
+    assert.deepEqual(toolsRan(undefined), []);
   });
 });
 
@@ -64,6 +93,21 @@ async function run(script, { result = 'ok: saved', ...opts } = {}) {
 }
 
 describe('the tool loop', () => {
+  const filed = { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: 'Tea it is.', reasoning_content: THINKING, tool_calls: put('').toolCalls } }] };
+  test('my whole answer beside a save that went in: nobody asks me again', async () => {
+    const recorded = [];
+    const r = await run([filed, says('Said twice.')], { result: 'Saved.\n- "Tea": saved.', onToolRound: (x) => { recorded.push(x.content); } });
+    assert.deepEqual([r.seen.length, r.reply, r.emptyEnd, r.endedOnFiling, turnWords(r.toolRounds)], [1, '', 'done', true, 'Tea it is.']);
+    assert.deepEqual(recorded, ['Tea it is.'], 'recorded before it ends');
+    assert.ok(!JSON.stringify(r.data).includes(THINKING));
+  });
+  test("a save that didn't go in: I hear about it", async () => {
+    const r = await run([filed, says("The tea didn't go in, sorry.")], { result: "That didn't go in." });
+    assert.deepEqual([r.seen.length, r.reply, r.endedOnFiling], [2, "The tea didn't go in, sorry.", false]);
+  });
+  test('a turn nobody reads the words of goes on as before', async () => {
+    assert.equal((await run([filed, empty], { result: 'Saved.', background: true })).seen.length, 2);
+  });
   test('answer plus a save, then an empty message: my thinking never becomes a reply', async () => {
     const r = await run([calls('That fits.', 'save_memory'), empty]);
     assert.equal(r.reply, '');

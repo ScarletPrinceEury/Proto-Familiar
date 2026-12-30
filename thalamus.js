@@ -3151,31 +3151,11 @@ export async function reportSurfacingOutcomes({ responseText, bookmarks }) {
  * ensuring `slug` is set whenever `granularity === 'significant'`; we
  * forward whatever it gives us.
  *
- * @param {{ content: string, granularity: string, date?: string, slug?: string, instanceId?: string }} opts
- * @returns {Promise<{ ok: boolean, error?: string }>}
+ * Takes everything createMemoryFull does; only the tier's default differs.
+ * @returns {Promise<{ ok: boolean, id?: string, error?: string }>}
  */
-export async function createMemory({ content, granularity = 'daily', date, slug, register = 'episodic', careWeight, audience, sourceMeta, instanceId = 'proto-familiar' }) {
-  await startThalamus();
-  if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
-  try {
-    const today = wardLocalNowISO(wardTimeZoneSetting()).slice(0, 10);  // ward-local day, not UTC (near-midnight cross-zone filing)
-    const args = { content, granularity, date: date ?? today, instanceId };
-    if (slug) args.slug = slug;
-    if (register && register !== 'episodic') args.register = register;
-    // My own high_care call ('high' / 'low'); unset → Phylactery goes by the wording.
-    if (careWeight) args.care_weight = careWeight;
-    // Audience clamp + provenance for a write caused by someone acting through me
-    // (a villager on Discord) — the record then carries WHO caused it and lands in
-    // the room's circle, not ward-private.
-    if (audience) args.audience = audience;
-    if (sourceMeta && typeof sourceMeta === 'object') args.source_meta = sourceMeta;
-    await mcpClient.callTool({ name: 'memory_create', arguments: args });
-    console.log(`[thalamus] createMemory() saved ${granularity}${register !== 'episodic' ? `/${register}` : ''} memory${slug ? ` (slug=${slug})` : ''}`);
-    return { ok: true };
-  } catch (err) {
-    console.error('[thalamus] createMemory failed:', err.message);
-    return { ok: false, error: err.message };
-  }
+export async function createMemory({ granularity = 'daily', ...rest }) {
+  return createMemoryFull({ granularity, ...rest });
 }
 
 /**
@@ -3184,9 +3164,11 @@ export async function createMemory({ content, granularity = 'daily', date, slug,
  * Returns { ok, id?, error? }.
  */
 /**
- * Parse memory_create's text reply into { id, merged }. The MCP prints one of
- * "Memory saved id=<id>.", "Memory saved (significant/<dk>) id=<id>.", or
- * "Memory merged into existing id=<id>." — always `id=<id>.` with a trailing
+ * Parse memory_create's text reply into { id, merged, repeat?, similar? }. The MCP
+ * prints one of "Memory saved id=<id>.", "Memory saved (significant/<dk>) id=<id>.",
+ * "Memory merged into existing id=<id>.", or with on_duplicate "keep" also "Memory
+ * already there word for word id=<id>." and "Memory saved id=<id>. One like it:
+ * id=<other>." — always `id=<id>.` with a trailing
  * period bounding the token. `id` must match the WHOLE token: memory ids are
  * readable slugs now (`carpal-tunnel-k3`), and the old hex-only `[a-f0-9]+`
  * stopped at the first non-hex char (returning `ca`), so a new slug memory's
@@ -3197,10 +3179,14 @@ export async function createMemory({ content, granularity = 'daily', date, slug,
  */
 export function parseMemoryCreateResult(text) {
   const s = String(text ?? '');
-  return { id: s.match(/id=([\w-]+)/)?.[1] ?? null, merged: /merged/i.test(s) };
+  const similar = s.match(/One like it: id=([\w-]+)/)?.[1];
+  return {
+    id: s.match(/id=([\w-]+)/)?.[1] ?? null, merged: /^Memory merged/i.test(s),
+    ...(/already there word for word/.test(s) ? { repeat: true } : {}), ...(similar ? { similar } : {}),
+  };
 }
 
-export async function createMemoryFull({ content, granularity = 'significant', date, slug, audience = 'ward-private', subjects = [], category, contentTag, consent_pending = false, confidence = 1.0, attributionConfidence, standalone = false, register, sourceMeta }) {
+export async function createMemoryFull({ content, granularity = 'significant', date, slug, audience = 'ward-private', subjects = [], category, contentTag, consent_pending = false, confidence = 1.0, attributionConfidence, standalone = false, register, sourceMeta, careWeight, onDuplicate }) {
   await startThalamus();
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   try {
@@ -3224,14 +3210,25 @@ export async function createMemoryFull({ content, granularity = 'significant', d
     // Cross-store provenance (temporal-bridges Piece 2): schedule_refs riding
     // in source_meta ties a memorized fact to the schedule node(s) it's about.
     if (sourceMeta && typeof sourceMeta === 'object') args.source_meta = sourceMeta;
+    // My own high_care call ('high' / 'low'); unset → Phylactery goes by the wording.
+    if (careWeight) args.care_weight = careWeight;
+    // 'keep': what I put down on purpose is stored even when one like it is there.
+    if (onDuplicate) args.on_duplicate = onDuplicate;
     const raw = await mcpClient.callTool({ name: 'memory_create', arguments: args });
     // Parse the returned string for the id and whether it merged into an
     // existing memory ("Memory saved id=<id>." vs "Memory merged into existing
     // id=<id>."). `merged` lets the memorization loop skip re-queuing dupes.
     const text = raw?.content?.find(c => c.type === 'text')?.text ?? '';
-    const { id, merged } = parseMemoryCreateResult(text);
+    // callTool doesn't throw when the store refuses or fails: it answers with the
+    // error as text, and that used to count as saved.
+    if (raw?.isError || !/^Memory (?:saved|merged|already there)\b/.test(text.trim())) {
+      const error = text.trim().replace(/^Memory save failed:\s*/, '') || 'the memory store gave no answer';
+      console.error('[thalamus] createMemoryFull refused:', error);
+      return { ok: false, error };
+    }
+    const { id, merged, ...like } = parseMemoryCreateResult(text);
     console.log(`[thalamus] createMemoryFull() ${granularity}${register && register !== 'episodic' ? `/${register}` : ''}${slug ? ` (${slug})` : ''}${consent_pending ? ' [consent_pending]' : ''}${merged ? ' [merged-dedup]' : ''}`);
-    return { ok: true, id, merged };
+    return { ok: true, id, merged, ...like };
   } catch (err) {
     console.error('[thalamus] createMemoryFull failed:', err.message);
     return { ok: false, error: err.message };

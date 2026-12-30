@@ -32,7 +32,7 @@ from typing import Any
 
 from phylactery.db import get_conn, now_iso
 from phylactery.memory import create as memory_create
-from phylactery.memory import update_memory_by_id
+from phylactery.memory import any_stays_private, mark_stays_private, update_memory_by_id
 from phylactery.excerpt import excerpt
 
 
@@ -385,6 +385,7 @@ def _write_rollup(
     granularity: str,
     date_key: str,
     summary: str,
+    source_ids: list[str],
 ) -> dict[str, Any]:
     """Write a tier rollup so a re-rolled period REPLACES its summary instead of
     stacking another copy onto the same row.
@@ -396,6 +397,9 @@ def _write_rollup(
     160 KB row before the once-only guards existed. Reaching past dedup with a
     direct update is correct here: the row being replaced is the rollup WE wrote
     for this exact period, not an independently remembered fact.
+
+    A summary with something in it that stays between my human and me stays between
+    us too, also when this period's summary had been opened for sharing before.
 
     An empty summary is refused outright rather than stored — a zero-length row
     would both say nothing and (pre-fix) mark the period as rolled."""
@@ -410,10 +414,14 @@ def _write_rollup(
         "ORDER BY length(trim(coalesce(content,''))) DESC LIMIT 1",
         (granularity, date_key),
     ).fetchone()
+    private = any_stays_private(conn, source_ids)
     if row:
+        if private:
+            mark_stays_private(conn, row["id"])
         res = update_memory_by_id(row["id"], new_content=summary, conn=conn)
         return {"ok": bool(res.get("ok")), "dateKey": date_key, "replacedId": row["id"]}
-    res = memory_create(summary, granularity, date_key=date_key, conn=conn)
+    res = memory_create(summary, granularity, date_key=date_key, conn=conn,
+                        source_meta={"stays_private": True} if private else None)
     return {"ok": bool(res.get("ok")), "dateKey": res.get("dateKey") or date_key}
 
 
@@ -480,7 +488,7 @@ def consolidate_to_weekly(
     summary = _summarize_entries(
         cfg, "daily", "weekly", [e["content"] for e in entries],
         prior_summary=existing["content"] if existing else None)
-    result = _write_rollup(conn, "weekly", week_start.isoformat(), summary)
+    result = _write_rollup(conn, "weekly", week_start.isoformat(), summary, [e["id"] for e in entries])
     # Prune the daily sources now captured in this weekly rollup, so daily rows
     # don't pile up forever after they've been summarised. Only the rows we
     # actually consolidated (consent-pending dailies were excluded above and are
@@ -504,7 +512,7 @@ def consolidate_to_monthly(
     if len(entries) < 2:
         return {"ok": True, "skipped": True, "reason": "too few weekly entries"}
     summary = _summarize_entries(cfg, "weekly", "monthly", [e["content"] for e in entries])
-    result = _write_rollup(conn, "monthly", f"{month}-01", summary)
+    result = _write_rollup(conn, "monthly", f"{month}-01", summary, [e["id"] for e in entries])
     return {**result, "sourceWeeks": len(entries)}
 
 
@@ -521,7 +529,7 @@ def consolidate_to_yearly(
     if len(entries) < 2:
         return {"ok": True, "skipped": True, "reason": "too few monthly entries"}
     summary = _summarize_entries(cfg, "monthly", "yearly", [e["content"] for e in entries])
-    result = _write_rollup(conn, "yearly", f"{year}-01-01", summary)
+    result = _write_rollup(conn, "yearly", f"{year}-01-01", summary, [e["id"] for e in entries])
     return {**result, "sourceMonths": len(entries)}
 
 
@@ -873,7 +881,8 @@ def run_distillation(
         if sj.get("distilled_at"):
             continue  # already judged — never re-distill the same fact
         candidates.append({"id": r["id"], "content": r["content"] or "",
-                           "schedule_refs": sj.get("schedule_refs")})
+                           "schedule_refs": sj.get("schedule_refs"),
+                           "stays_private": sj.get("stays_private") is True})
         if len(candidates) >= _DISTILL_MAX_PER_RUN:
             break
     if not candidates:
@@ -888,6 +897,8 @@ def run_distillation(
         meta = {"via": "distillation", "distilled_from": src["id"]}
         if src.get("schedule_refs"):
             meta["schedule_refs"] = src["schedule_refs"]
+        if src["stays_private"]:
+            meta["stays_private"] = True
         # The pattern is a standing truth about my human → the `ward` register,
         # the recalled-when-relevant home for identity-grade facts. Derived from
         # already-consented facts, so no re-consent (same as tier consolidation).
