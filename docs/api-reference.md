@@ -557,7 +557,7 @@ Every delivery (and every failed attempt) is also written to the outbox as an `o
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `name` | string | Yes | Exact name of the contact, matching one entry in `settings.json → trustedContacts` |
+| `name` | string | Yes | The contact's name in `settings.json → trustedContacts`, or another name that person has in the Village |
 | `message` | string | Yes | The message to send. Delivered as-is. |
 
 **Response:**
@@ -566,7 +566,7 @@ Every delivery (and every failed attempt) is also written to the outbox as an `o
 { "ok": true, "channel": "discord" }
 ```
 
-On error (contact not found, webhook delivery failure):
+On error (contact not found, delivery failure):
 
 ```json
 { "ok": false, "channel": "discord", "error": "discord 400: …" }

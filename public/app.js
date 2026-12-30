@@ -7031,6 +7031,7 @@ function init() {
 
   if ($('contact-add')) {
     $('contact-add').addEventListener('click', addTrustedContact);
+    $('contact-villager-add').addEventListener('click', addVillagerContact);
     renderTrustedContacts();
   }
 
@@ -14770,7 +14771,7 @@ function loopsRowSummary(kind, e) {
     const bits = [];
     if (e.threat?.tier) bits.push(`threat: ${e.threat.tier}`);
     if (Number.isFinite(e.silenceMs)) bits.push(`silence: ${Math.round(e.silenceMs / 60000)}min`);
-    return { at, label, meta: bits.join(' · '), reason: e.decision?.message || '' };
+    return { at, label, meta: bits.join(' · '), reason: [e.decision?.message, e.decision?.contactProblem].filter(Boolean).join('\n') };
   }
   if (kind === 'pagewatch') {
     return {
@@ -15319,25 +15320,79 @@ function renderTrustedContacts() {
   const list = $('contacts-list');
   if (!list) return;
   const contacts = Array.isArray(state.trustedContacts) ? state.trustedContacts : [];
+  renderContactPicker();
   if (!contacts.length) {
-    list.innerHTML = '<p class="field-hint" style="opacity:0.6; margin: 0">No contacts yet. Outreach is disabled.</p>';
+    list.innerHTML = '<p class="field-hint hint-keep" style="margin: 0">Nobody yet, so nobody would get a message.</p>';
     return;
   }
   list.innerHTML = contacts.map((c, i) => {
-    const name    = teEscapeHtml(c.name ?? '?');
-    const channel = teEscapeHtml(c.channel ?? '?');
-    const hint    = c.webhook ? `${c.webhook.slice(0, 32)}…` : '(no webhook)';
+    const name    = teEscapeHtml(contactVillager(c)?.name ?? c.name ?? '?');
+    const how     = c.villagerId ? 'Discord DM' : c.webhook ? 'webhook' : 'no way to reach them';
+    const trouble = contactTrouble(c);
     return `
-      <div style="display: flex; gap: 8px; align-items: baseline; padding: 4px 0; border-bottom: 1px solid var(--border-subtle, #2a2a2a)">
+      <div style="display: flex; gap: 4px 8px; align-items: baseline; flex-wrap: wrap; padding: 4px 0; border-bottom: 1px solid var(--border-subtle, #2a2a2a)">
         <strong style="flex: 1">${name}</strong>
-        <span style="font-size: 0.85em; opacity: 0.7">${channel}</span>
-        <code style="font-size: 0.75em; opacity: 0.55">${teEscapeHtml(hint)}</code>
-        <button class="btn-ghost contact-remove" data-idx="${i}" style="font-size: 0.8em; padding: 2px 8px" title="Remove this contact" aria-label="Remove this contact">${msIcon('delete')}</button>
+        <span style="font-size: 0.85em; color: var(--text-dim)">${how}</span>
+        <button class="btn-ghost contact-remove" data-idx="${i}" style="font-size: 0.8em; padding: 2px 8px" title="Remove this contact" aria-label="Remove ${name} from the list">${msIcon('delete')}</button>
+        ${trouble ? `<span style="flex-basis: 100%; font-size: 0.85em">⚠ ${teEscapeHtml(trouble)}</span>` : ''}
       </div>`;
   }).join('');
   list.querySelectorAll('.contact-remove').forEach(btn => {
     btn.addEventListener('click', () => removeTrustedContact(parseInt(btn.dataset.idx, 10)));
   });
+}
+
+function contactVillager(c) {
+  return (c.villagerId && (_vlReg?.villagers ?? []).find(v => v.id === c.villagerId)) || null;
+}
+function contactDiscordId(v) {
+  return (v?.aliases ?? []).find(a => a?.platform === 'discord' && a.id)?.id ?? null;
+}
+function contactBlocked(id) {
+  return (_vlReg?.blocked ?? []).some(b => b?.platform === 'discord' && String(b.id) === String(id));
+}
+
+/** Why a message to them couldn't go out as things stand, or ''. */
+function contactTrouble(c) {
+  if (!c.villagerId || !_vlReg) return '';
+  const v = contactVillager(c);
+  if (!v) return 'Not in your Village any more, so a message can\'t reach them.';
+  const id = contactDiscordId(v);
+  if (!id) return 'No Discord account in their Village entry, so a message can\'t reach them.';
+  if (contactBlocked(id)) return 'You blocked this account, so your Familiar won\'t write to it.';
+  if (state.discordEnabled === false || !(state.discordBotToken ?? '').trim()) return 'Your Familiar\'s Discord is switched off, so a message can\'t go out.';
+  return '';
+}
+
+// Who can be picked: anyone in the Village my Familiar can DM who isn't on the
+// list yet. The Emergency Contacts circle comes first.
+function renderContactPicker() {
+  const sel = $('contact-villager');
+  if (!sel) return;
+  const listed = new Set((state.trustedContacts || []).map(c => c.villagerId).filter(Boolean));
+  const free = (_vlReg?.villagers ?? [])
+    .filter(v => !listed.has(v.id) && contactDiscordId(v) && !contactBlocked(contactDiscordId(v)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const inCircle = (v) => (v.categoryIds ?? []).includes(VL_EMERGENCY);
+  const group = (label, people) => (people.length
+    ? `<optgroup label="${label}">${people.map(v => `<option value="${esc(v.id)}">${esc([v.name, ...(v.nicknames ?? [])].join(' / '))}</option>`).join('')}</optgroup>` : '');
+  sel.innerHTML = `<option value="">${free.length ? 'Pick someone…' : _vlReg ? 'Nobody left to pick' : 'Couldn\'t load your Village yet'}</option>`
+    + group('In your Emergency Contacts circle', free.filter(inCircle)) + group('Everyone else', free.filter(v => !inCircle(v)));
+  sel.disabled = !free.length;
+}
+
+function addVillagerContact() {
+  const v = (_vlReg?.villagers ?? []).find(x => x.id === $('contact-villager').value);
+  if (!v) return;
+  state.trustedContacts = [...(state.trustedContacts || []), { name: v.name, channel: 'discord', villagerId: v.id }];
+  saveSettings();
+  renderTrustedContacts();
+}
+
+async function vlLoadContacts() {
+  try { await vlFetch(true); }
+  catch (err) { console.warn('[village] couldn\'t load the people to pick from:', err?.message ?? err); }
+  renderTrustedContacts();
 }
 
 function addTrustedContact() {
@@ -15412,7 +15467,7 @@ function vlSwitchTab(tab) {
   if (tab === 'people')     vlLoadPeople();
   if (tab === 'categories') vlLoadCategories();
   if (tab === 'locations')  vlLoadLocations();
-  if (tab === 'contacts')   renderTrustedContacts();
+  if (tab === 'contacts')   vlLoadContacts();
 }
 
 async function vlFetch(force = false) {

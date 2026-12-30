@@ -4,7 +4,7 @@
  * An entry has one name, and any other names that person goes by (`nicknames`:
  * short forms, handles, what my human calls them). Everything that works out
  * who somebody means reads them here: relays, things I set aside for someone,
- * memories, tome notes, the [Village] cards.
+ * memories, tome notes, the [Village] cards, my trusted contacts.
  *
  * The room gate doesn't (audience.js `resolveParticipant`). It decides what
  * somebody may be told, and anyone can call themselves anything.
@@ -14,6 +14,9 @@ const MAX_NICKNAME_CHARS = 60;
 
 /** A name as it's compared: case, spacing and a leading @ don't matter. */
 const key = (s) => String(s ?? '').normalize('NFC').trim().replace(/^@/, '').replace(/\s+/g, ' ').toLowerCase();
+
+/** Whether two spellings are the same name. Pure. */
+export const sameName = (a, b) => key(a) !== '' && key(a) === key(b);
 
 /** Other names from a list or a comma-separated line: trimmed, once each, never the name itself. Pure. */
 export function cleanNicknames(raw, name = '') {

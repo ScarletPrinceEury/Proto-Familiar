@@ -153,6 +153,7 @@ ponderings injection, care-check framing) and as background loops
 ├── weather-mirror.js        Weather READ-mirror (W-A; the last-activity.js precedent): writeWeatherMirror/clearWeatherMirror keep tomes/.weather-now.json in sync so the hot [Now]-block path reads synchronously. readWeatherNowLine (the ONE call buildTimeAnchorBlock makes on a ward-private turn — takes `unit` and threads it to buildNowWeatherLine) + readWeatherVagueLine (W-B; the gated-turn line, qualitative only, no unit needed) — both sync, never throw, honour the env off-switch + staleness. weatherEnabled(settings) is the one shared gate (env off-switch + default-ON toggle), imported by cerebellum/thalamus/server so every surface reads it identically
 ├── reachout.js              Warm-outreach decision: getWarmVillagers (relationToFamiliar==='warm' + reachable), buildReachoutPrompt (warm-framed, not crisis), decideReachoutViaLLM
 ├── names.js                 What people are called (0.14.181): name + `nicknames`, and the lookups for "who is meant". See "Nicknames"
+├── crisis-contacts.js       The people I may reach in a crisis (0.14.185): which one a name means, and the DM to one picked from the Village. See "Trusted contacts"
 ├── relay-log.js             logs/relays.jsonl: every relay, and since 0.14.181 the ones that didn't go out, with why
 ├── reach-policy.js          Who I may write to first, and how (0.14.172). See "Saying things to other people"
 ├── reach-person.js          The one path for a message of my own to someone who isn't my human (0.14.172)
@@ -1429,8 +1430,9 @@ on tier (calm/mild = no-op) and cool-down (LLM-controlled
 omitted). Tier-rise preempts the cool-down. The LLM call IS the
 decision — `wait` is honored. On `reach_out`, posts to outbox (and out
 the push channel via `enqueueAndDispatch`); if `contactHuman` is
-included AND the name matches a configured trusted contact, schedules
-a deferred Discord-webhook delivery (held until the user acknowledges
+included AND the name is a configured trusted contact's (or another one
+that person has in the Village, `src/safety/crisis-contacts.js`), schedules
+a deferred delivery (a DM or their webhook, held until the user acknowledges
 or `CONTACT_ESCALATION_DELAY_MS` elapses — counted from confirmed push
 delivery; see cerebellum's `contactDeadlineFor`). The deliberation
 prompt includes the Familiar's still-unacknowledged check-ins with
@@ -2965,7 +2967,7 @@ popover to those.
     surface is the right place for it — ephemeral, non-intrusive,
     doesn't pollute the chat log. Reminders and triage stay as chat
     messages; pondering/thinking visibility would use banners.
-- **Trusted contacts** UI for M12c (Discord webhook list).
+- **Trusted contacts** UI for M12c (picked from the Village, or a Discord webhook).
 - **Topic system** — gutter bars, "▷ Topic start" / "■ Topic end"
   buttons per-message, summarizer modal.
 - **Tome engine** unchanged from the original SillyTavern-compatible
@@ -4595,6 +4597,10 @@ content tag, one person), not an intention on my own list.
     the answer lists the ids.
   - *Who a text is about* (`personCalled`: memory subjects): the only match, or the one really named that.
     A nickname two people share counts as nobody registered, so the fact is asked about.
+  - *Which trusted contact a crisis message is for* (`src/safety/crisis-contacts.js`, 0.14.185, ward-signed): the
+    name on the list goes first, and the Village is read only when nobody has it. It finds people already on
+    `trustedContacts` and adds nobody. Two possible people means nobody is picked; the tool's answer names
+    them, and a safety check that couldn't place a name says so in its log line (`decision.contactProblem`).
   - *Spotting a name in a text* (`namesOf` / `namesToSpot` / `villageNames`): the [Village] cards, the extraction
     legend, tome notes' circles and share tags, "Ask Moth whether…", tool surfacing.
   - Nicknames are shown in shared rooms like the name is; the editor and the tool say a legal or old name
@@ -4602,6 +4608,17 @@ content tag, one person), not an intention on my own list.
     anything, so a nickname never earns a circle.
   - `village_upsert` won't add a second entry under a name somebody already goes by, and the editor says so
     when two entries share one.
+- **Trusted contacts (0.14.185, ward-signed).** `settings.trustedContacts` is the one list of people the
+  Familiar may write to in a crisis. An entry is somebody my human picked from the Village
+  (`{name, channel: 'discord', villagerId}`) or a name with a webhook (`{name, channel, webhook}`). Every
+  crisis path (`contact_trusted_person`, `POST /api/contact-trusted-person`, the safety check's held message,
+  a gauge's opt-in reach) ends in `deliverToTrustedContact`: a picked person gets a DM through
+  `relayToDiscord`, recorded in the Familiar's conversation with them, the others their webhook. The mirror to
+  my human is the same for both. The keep-between-us list is swapped out of the text and never holds it
+  back. A picked person goes by the name the Village has now, and is found by their nicknames and handle.
+  The Emergency Contacts circle adds nobody to the list; it only comes first in the picker (Village →
+  Trusted contacts), which also says when a listed person can't be reached. The reach-out stances don't
+  apply: being on this list is my human's explicit yes.
 - **A relay that didn't go out** is a line in `logs/relays.jsonl` (`sent: false`, `why`; keep-between-us
   matches blanked), held ones included. One my human okays later is recorded as sent, in that person's
   conversation too. The reasons talk about the Village entry ("there's no Discord account on their Village

@@ -98,6 +98,7 @@ import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/w
 import { tellContentTag } from './src/warmth/villager-context.js';
 import { recordReachOut } from './src/warmth/reach-out-log.js';
 import { waysToReach } from './src/village/reach-policy.js';
+import { contactsNow, dmContact, findCrisisContact, noSuchContact } from './src/safety/crisis-contacts.js';
 import { allNamesOf, alsoCalled, cleanNicknames, discordIdOf, listPeople, peopleCalled, personToReach, sharedNames } from './src/village/names.js';
 import { reachPerson, reachRoom, reachContext, deliveryOf, channelIdOf } from './src/village/reach-person.js';
 import { heldForOthersLines } from './src/village/held-thoughts.js';
@@ -833,9 +834,14 @@ export function contactDeadlineFor(item, { pushConfigured, now = Date.now, voice
   return null;
 }
 
+/** The Village, for the names my trusted contacts go by there. */
+const villageForContacts = () => _toolDeps.getVillageRegistry?.();
+
 /**
- * Deliver a message to a trusted contact via their configured channel.
- * Currently supports Discord webhooks. Every outbound is ALSO enqueued
+ * Deliver a message to a trusted contact: a DM from my bot when my human picked
+ * them from the Village, their Discord webhook otherwise. What my human keeps
+ * between us is swapped out first, the way it is in every message to somebody
+ * else; it never holds the message back. Every outbound is ALSO enqueued
  * into the user's outbox as kind='outbound_alert' so the user sees
  * exactly what was sent and to whom. "No covert contact" is enforced
  * here, not by trusting the caller.
@@ -848,17 +854,20 @@ export async function deliverToTrustedContact({
   readSettings    = readSettingsSync,
   fetchFn         = fetch,
   enqueueOutboxFn = enqueueAndDispatch,
+  loadRegistry    = villageForContacts,
+  sendDm          = _toolDeps.relayToDiscord,
 }) {
   const s = readSettings();
-  const contact = (s?.trustedContacts || []).find(c => c.name === name && (c.channel ?? 'discord') === channel);
+  const onChannel = (s?.trustedContacts || []).filter(c => (c.channel ?? 'discord') === channel);
+  const { contact } = await findCrisisContact(onChannel, name, loadRegistry);
   if (!contact) return { ok: false, error: 'contact_not_found' };
   let delivered = false, deliveryError = null;
+  const text = redactProtected(message, s?.privateIdentifiers).text;
   if (channel === 'discord') {
-    const r = await sendDiscordWebhook(
-      contact.webhook,
-      `**(message from your friend's Familiar — proactive check-in)**\n\n${message}`,
-      fetchFn,
-    );
+    const wording = `**(message from your friend's Familiar — proactive check-in)**\n\n${text}`;
+    const r = contact.villagerId
+      ? await dmContact(contact, wording, { loadRegistry, send: sendDm })
+      : await sendDiscordWebhook(contact.webhook, wording, fetchFn);
     delivered     = r.ok;
     deliveryError = r.error ?? null;
   } else {
@@ -872,9 +881,9 @@ export async function deliverToTrustedContact({
     kind:     'outbound_alert',
     originId: `outbound-${Date.now()}`,
     title:    delivered
-      ? `Reached out to ${name} on your behalf (${channel})`
-      : `Tried to reach ${name} (${channel}) — delivery failed`,
-    body:     `Message sent:\n\n${message}${deliveryError ? `\n\n(Error: ${deliveryError})` : ''}`,
+      ? `Reached out to ${contact.name} on your behalf (${channel})`
+      : `Tried to reach ${contact.name} (${channel}) — delivery failed`,
+    body:     `Message sent:\n\n${text}${deliveryError ? `\n\n(Error: ${deliveryError})` : ''}`,
   });
   return { ok: delivered, error: deliveryError };
 }
@@ -1064,7 +1073,7 @@ export async function decideTriageViaLLM({ threat, silenceMs, signals }) {
   // which is what made Familiars ask "is it done yet?" 30s after the user
   // said they were starting a task — the time signal was effectively gone).
   const silencePhrase = plainInterval(nowMs - silenceMs, nowMs);
-  const contacts = Array.isArray(s?.trustedContacts) ? s.trustedContacts : [];
+  const contacts = await contactsNow(s?.trustedContacts, villageForContacts);
 
   // Wait-streak awareness (initiative-build-spec Pass 1, ward-signed):
   // exactly ONE neutral, code-built fact line appended to the deliberation
@@ -1299,8 +1308,9 @@ The "message" field (to the human) must be 1–2 sentences. First person. Authen
     // outbox banner, the Discord push, and the trusted-contact relay — is clean,
     // and the stored body can't re-inject a fabricated time next turn.
     const out = { action: 'reach_out', message: stripLlmTimestamps(parsed.message.trim()), ...(nextCheckInMs != null ? { nextCheckInMs } : {}), ...tried };
-    // Validate contactHuman strictly — must be an exact name from the configured
-    // list. Delivery is DEFERRED: the user receives the outbox item first.
+    // Validate contactHuman strictly — must be someone on the configured list, by
+    // the name there or another one they go by in the Village (ward-signed
+    // 0.14.185). Delivery is DEFERRED: the user receives the outbox item first.
     // The trusted contact is only reached after CONTACT_ESCALATION_DELAY_MS
     // counted from confirmed push delivery (enqueue time as fallback — see
     // contactDeadlineFor) if the user has not acknowledged the item. This is
@@ -1309,19 +1319,21 @@ The "message" field (to the human) must be 1–2 sentences. First person. Authen
     // tick handles delivery.
     const ch = parsed.contactHuman;
     if (ch && typeof ch.name === 'string' && typeof ch.message === 'string' && ch.message.trim()) {
-      const match = contacts.find(c => c.name === ch.name);
+      const { contact: match, several } = await findCrisisContact(contacts, ch.name, villageForContacts);
       if (match) {
         const delayMs = CONTACT_ESCALATION_DELAY_MS[threat.tier] ?? CONTACT_ESCALATION_DELAY_MS.severe;
         out.meta = {
           pendingContact: {
-            name:    ch.name,
+            name:    match.name,
             message: stripLlmTimestamps(ch.message.trim()),
             channel: match.channel ?? 'discord',
           },
           contactDelayMs: delayMs,
         };
       } else {
-        console.warn(`[triage] LLM tried to contact unknown name "${ch.name}" — ignored`);
+        // On the decision too, so the log my human can open says it.
+        out.contactProblem = noSuchContact(ch.name, contacts, several);
+        console.warn(`[triage] wanted a trusted contact, and none was reached: ${out.contactProblem}`);
       }
     }
     return out;
@@ -3193,7 +3205,7 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'get_trusted_contacts',
-      description: 'I return the list of trusted contacts {{user}} has configured — people I am authorised to reach in a crisis. More importantly though: People who care about my human and are my allies in making sure {{user}} will be okay. I call this before contact_trusted_person to confirm who is available and get the exact name I need to pass. Returns names and channels only (no webhook details).',
+      description: 'I return the list of trusted contacts {{user}} has configured — people I am authorised to reach in a crisis. More importantly though: People who care about my human and are my allies in making sure {{user}} will be okay. I call this before contact_trusted_person to confirm who is available and get the names. Returns names and channels only (no webhook details).',
       parameters: { type: 'object', properties: {}, required: [] },
     },
   },
@@ -3205,7 +3217,7 @@ export const BUILTIN_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          name:    { type: 'string', description: 'Exact name of the contact, as returned by get_trusted_contacts.' },
+          name:    { type: 'string', description: 'Who it goes to: a name from get_trusted_contacts, or another name they go by in the Village.' },
           message: { type: 'string', description: '1–3 sentences to that person. I identify myself as {{user}}\'s Familiar. I describe what I have observed — specific, honest, not sensationalised.' },
         },
         required: ['name', 'message'],
@@ -5795,14 +5807,13 @@ export const TOOL_EXECUTORS = {
   },
 
   // ── Crisis outreach executors ────────────────────────────────────────
-  get_trusted_contacts: () => {
-    const s = readSettingsSync();
-    const contacts = Array.isArray(s?.trustedContacts) ? s.trustedContacts : [];
+  get_trusted_contacts: async () => {
+    const contacts = await contactsNow(readSettingsSync()?.trustedContacts, villageForContacts);
     if (!contacts.length) {
-      return 'No trusted contacts are configured yet. They can be added in Settings → Trusted Contacts. show_crisis_resources is still available.';
+      return 'No trusted contacts are set up yet. My human picks them in the Village, under Trusted contacts. show_crisis_resources is still available.';
     }
     const list = contacts.map(c => `- ${c.name} (via ${c.channel ?? 'discord'})`).join('\n');
-    return `Configured trusted contacts:\n${list}\n\nPass the exact name above to contact_trusted_person.`;
+    return `Configured trusted contacts:\n${list}\n\nI pass one of these names to contact_trusted_person. Another name they go by in the Village works too.`;
   },
 
   contact_trusted_person: async ({ name, message }) => {
@@ -5810,10 +5821,8 @@ export const TOOL_EXECUTORS = {
     if (!message || typeof message !== 'string' || !message.trim()) return `Could not reach ${name}: message is required. The attempt was not made.`;
     if (message.trim().length > 1000) return `Could not reach ${name}: message too long (max 1000 characters). The attempt was not made.`;
     const s = readSettingsSync();
-    const contact = (s?.trustedContacts || []).find(c => c.name === name.trim());
-    if (!contact) {
-      return `Could not reach ${name}: No trusted contact named "${name.trim()}" is configured. The attempt was logged to the outbox.`;
-    }
+    const { contact, several } = await findCrisisContact(s?.trustedContacts, name.trim(), villageForContacts);
+    if (!contact) return noSuchContact(name.trim(), await contactsNow(s?.trustedContacts, villageForContacts), several);
     try {
       const result = await deliverToTrustedContact({
         name:    contact.name,
@@ -5821,9 +5830,9 @@ export const TOOL_EXECUTORS = {
         channel: contact.channel ?? 'discord',
       });
       if (!result.ok) {
-        return `Could not reach ${name}: ${result.error ?? 'unknown error'}. The attempt was logged to the outbox.`;
+        return `Could not reach ${contact.name}: ${result.error ?? 'unknown error'}. The attempt was logged to the outbox.`;
       }
-      return `Message delivered to ${name} via ${contact.channel ?? 'discord'}. {{user}} can see exactly what was sent — the mirror copy lands in their chat.`;
+      return `Message delivered to ${contact.name} via ${contact.channel ?? 'discord'}. {{user}} can see exactly what was sent — the mirror copy lands in their chat.`;
     } catch (err) { return `Failed to contact ${name}: ${err.message}`; }
   },
 

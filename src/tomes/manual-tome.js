@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 68;
+export const MANUAL_TOME_VERSION = 69;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -205,8 +205,14 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
   );
   add(
     ['nickname', 'nicknames', 'also called', 'goes by', 'other name', 'two entries', 'duplicate person'],
-    `[Manual: Nicknames] Somebody in the Village can have other names. {{user}} adds them in the Village editor, under "Also called", or tells me and I add them. After that I know who's meant, and a message to the nickname gets to that person. If two people go by the same name, I ask which one, unless only one of them can be reached on Discord. When somebody has two entries, {{user}} keeps the one with the Discord account, puts the other name under "Also called" there, and deletes the spare. I may use these names in shared rooms, so a legal or old name belongs in Private notes. A message that didn't go out is in logs/relays.jsonl, with why.`,
+    `[Manual: Nicknames] Somebody in the Village can have other names. {{user}} adds them in the Village editor, under "Also called", or tells me and I add them. After that I know who's meant, and a message to the nickname gets to that person. The trusted contacts I may reach in a crisis go by these names too. If two people go by the same name, I ask which one, unless only one of them can be reached on Discord. When somebody has two entries, {{user}} keeps the one with the Discord account, puts the other name under "Also called" there, and deletes the spare. I may use these names in shared rooms, so a legal or old name belongs in Private notes. A message that didn't go out is in logs/relays.jsonl, with why.`,
     { comment: 'Nicknames' },
+  );
+
+  add(
+    ['trusted contact', 'trusted contacts', 'emergency contact', 'emergency contacts', 'crisis contact', 'crisis contacts'],
+    `[Manual: Trusted contacts] These are the people I may write to when {{user}} is in a crisis and I need somebody there in person. {{user}} picks them in the Village, under Trusted contacts. Somebody from the Village gets a Discord DM from me, and I remember what I wrote when they answer. Somebody who isn't in there, or who I can't DM, can be added with a webhook. Only that list counts. Being in the Emergency Contacts circle doesn't put anyone on it. If the list is empty, nobody gets a message. Whatever I send, {{user}} gets to read it too.`,
+    { comment: 'Trusted contacts' },
   );
   add(
     ['drawn to', 'my own threads', 'curiosity', 'keeps coming back', 'plan for myself', 'interests'],

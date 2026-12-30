@@ -230,6 +230,7 @@ import { searchMemoryRestricted } from './thalamus.js';
 import { redactProtected, normalizePrivateList, variantExamples, othersPresentLine } from './src/village/outgoing-tripwire.js';
 import { listHeldRelays, releaseHeldRelay, dropHeldRelay, releaseRefusalText } from './src/village/held-relays.js';
 import { readButlerOrders } from './src/butler/butler.js';
+import { contactsNow, findCrisisContact, noSuchContact } from './src/safety/crisis-contacts.js';
 import { startDiscordGateway, stopDiscordGateway, getDiscordStatus, relayToDiscord, applyDiscordSettings, callChatRaw, setConsolidationRunners, setQuarantineRunners, setHeldRelayRunners } from './src/discord/discord-gateway.js';
 import { buildGuideSystem, guideChatDisabled } from './guide-chat.js';
 import { substituteMacros } from './macros.js';
@@ -6452,9 +6453,9 @@ app.post('/api/contact-trusted-person', async (req, res) => {
     return res.status(400).json({ ok: false, error: 'message too long (max 1000 characters)' });
   }
   const s = readSettingsSync();
-  const contact = (s?.trustedContacts || []).find(c => c.name === name.trim());
+  const { contact, several } = await findCrisisContact(s?.trustedContacts, name.trim(), getVillageRegistry);
   if (!contact) {
-    return res.status(404).json({ ok: false, error: `No trusted contact named "${name.trim()}" is configured.` });
+    return res.status(404).json({ ok: false, error: noSuchContact(name.trim(), await contactsNow(s?.trustedContacts, getVillageRegistry), several) });
   }
   try {
     const result = await deliverToTrustedContact({

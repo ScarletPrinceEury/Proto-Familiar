@@ -58,8 +58,8 @@ Three further tools — `look_up`, `web_search`, and `read_webpage` — are **op
 | `schedule_link` | Connect two scheduled items into Unruh's **consequence graph**: `src` {`causes`\|`requires`\|`depends_on`\|`blocks`\|`during`\|`carries_forward`\|`co_occurs_with`} `dst`. Optionally records a **consequence**: `valence`, `condition` (`on_resolve`/`on_lapse` — the two futures), `horizon_hours`, `severity`, `certainty`, `observed`, `note`; `dst_state` resolve-or-creates a consequence-state node by label. The src id comes from the `[schedule ids]` legend | Confirmation string |
 | `interest_bump` | Nudge an interest topic's weight (creates the topic on first bump); feeds the pondering loop | Confirmation string |
 | `interest_set_standing` | Promote a topic to a never-decaying standing value | Confirmation string |
-| `get_trusted_contacts` | Return the names and channels of any trusted contacts configured in Settings. Call this before `contact_trusted_person` to confirm who is available and get the exact name to pass. | Plain-text list, or a note that none are configured |
-| `contact_trusted_person` | Immediately send a message to one of the user's trusted contacts (Discord webhook). Intended for live conversations where the user is actively present but in genuine danger. Every outbound is also mirrored into the user's chat (and pushed to their own webhook when configured) — nothing is covert. | Confirmation string, or an error string on failure |
+| `get_trusted_contacts` | Return the names and channels of any trusted contacts configured in Settings. Call this before `contact_trusted_person` to confirm who is available and get the names. | Plain-text list, or a note that none are configured |
+| `contact_trusted_person` | Immediately send a message to one of the user's trusted contacts (a Discord DM to somebody picked from the Village, else their webhook). Intended for live conversations where the user is actively present but in genuine danger. Every outbound is also mirrored into the user's chat (and pushed to their own webhook when configured) — nothing is covert. | Confirmation string, or an error string on failure |
 | `show_crisis_resources` | Surface international crisis-line and safety-resource links as a chat message (and push). Low friction — call early rather than late. No contacts required. | Confirmation string |
 | `memory_confirm_consent` | After {{user}} says yes to keeping records flagged in the [PENDING MEMORY CONSENT] block: clear `consent_pending` on the given `ids` so they become permanent and enter the normal recall pool | Confirmation string |
 | `memory_drop_pending` | Discard pending-consent records {{user}} declined (or that should be dropped), by `ids` from the [PENDING MEMORY CONSENT] block. Auto-snapshots first | Status string + snapshot note |
@@ -295,7 +295,7 @@ The suggested sequence is: **`show_crisis_resources`** first (no prerequisites, 
 
 #### `get_trusted_contacts`
 
-No parameters. Reads `trustedContacts` from `settings.json` server-side. Returns names and channels only; webhook URLs are never exposed to the model.
+No parameters. Reads `trustedContacts` from `settings.json` server-side. Returns names and channels only; webhook URLs and account ids are never exposed to the model.
 
 #### `contact_trusted_person`
 
