@@ -64,7 +64,8 @@ server.js  (Express, Node 22+, ESM)
     ├── noticing-held.js    ── what came due while the model wasn't answering: held for my next live ward turn (D1)
     ├── util/connection-chain.js ── server-side fallback chain: my connection, then my human's fallbacks (D1, noticing first)
     ├── memory/memory-connection.js ── the same for memory work: its connection, the main one, the ticked fallbacks (0.14.179)
-    ├── butler/             ── a small model that looks things up for the Familiar and brings back originals (0.14.180)
+    ├── butler/             ── finds things for the Familiar with a small model (0.14.180), puts its words away with none (0.14.182)
+    ├── memory/about-whom.js ── who a memory the Familiar saves is about, and which ones may never be opened for sharing (0.14.182)
     │
     │  ── village (audience gating + external presence) ───────────
     ├── village.js          ── registry: categories/grants, villagers, locations
@@ -669,6 +670,13 @@ Currently owns:
   `runToolCallLoop` (web non-stream, voice, bridge, Discord) wired; noticing
   and project sittings N/A (`background: true`, nobody reads their words).
   A tool missing from `FILING_TOOLS` costs one extra round, never a silence.
+  **A turn that ends while filing** (`answeredWhileFiling`, 0.14.182). When my
+  answer and a `butler` call with `answered: true` come in one message and
+  every call beside those words was filing that went in without anything to look
+  at, neither loop asks for a last message; the turn ends as `done`. I say so
+  myself: going by the text alone would cut off turns that still have something to do. A short line that only leads in ("Let me
+  save that.") never counts. The turn log has `endedOnFiling`. Same surfaces as
+  above; background turns never end this way.
   **Words beside a tool call go through the room gate too** (0.14.176): in a
   room with someone else in it, `/api/chat`'s non-stream loop runs them through
   `gateRoomReply` before the round is stored, so the page, a group call and the
@@ -2309,6 +2317,11 @@ detail is never folded into an already-confirmed memory (it gets its own row).
 The merge marker rides back through `memory_create` → `thalamus.createMemoryFull`
 → `memorization.js`, which skips re-queuing a merged dup for consent. This is
 what stopped the "82 queued, only 5 new" duplicate pile-up.
+`createMemoryFull` reports ok only when the reply says saved, merged or already
+there (0.14.182). The MCP client doesn't throw on a refusal, it returns the error
+as text, and that used to count as saved: `save_memory` told the Familiar "saved",
+and the memorizer dropped the fact and closed the job. Now it's a failed job,
+retried up to five times like any other.
 
 **Pending-queue dedup (0.8.27):** the confirmed store's conservative bar leaves
 the *review* queue noisier than it should be — a reworded restatement of a
@@ -4783,7 +4796,10 @@ request has `stream_options.include_usage`, so streamed turns had none. It's ask
 provider documents it. The extra event that carries the counts isn't passed on, and the turn log's
 `tokens` now covers streamed turns too.
 
-## The butler (0.14.180, step 1: looking things up)
+## The butler (0.14.180 looking things up, 0.14.182 putting things away)
+
+One tool, two kinds of order. An order with `task` goes to a small model that searches. An order with
+`save` goes to no model at all. The rest of this section is about finding, up to "Putting things away".
 
 A lookup used to cost one more request with the whole conversation in it for every step. With the
 butler, the Familiar calls one tool (`butler`, up to five orders side by side), and a small model on its
@@ -4793,7 +4809,8 @@ tools. Off unless `butlerEnabled`; hard off-switch `PROTO_FAMILIAR_BUTLER_DISABL
 | File | Does |
 |---|---|
 | `butler.js` | the tool, the list of lookups an order may run (`FINDERS`), orders kept for a follow-up (one hour, same conversation, memory only), the text the Familiar gets, the log |
-| `run-order.js` | one order from start to `hand_back`, in the shared `runToolCallLoop`: 8 requests, 150 s (45 s in a call), connection chain |
+| `save-order.js` | an order to put something away: where it goes, what each place takes, what the Familiar reads afterwards |
+| `run-order.js` | one order to find something, from start to `hand_back`, in the shared `runToolCallLoop`: 8 requests, 150 s (45 s in a call), connection chain |
 | `results.js` | marks (`[r3]`) on the way in, originals on the way out |
 | `known-links.js` | which web addresses an order may open |
 | `pace.js` | at most 4 requests at once and 20 a minute, all orders together, so the butler can't use up a request limit the Familiar's own replies share |
@@ -4821,6 +4838,34 @@ order in the Butler tab; `[butler]` logs a line.
 | My human's Discord DM | yes (`discord-gateway.js`, `justUs`) |
 | Any room someone else can read, villagers | no: not offered, and the executor refuses without `ctx._butler` |
 | Noticing, sittings, triage, reach-outs, pondering | no: they compose their own tools |
+
+**Putting things away** (`save-order.js`). The Familiar writes the words (`save`) and says where they go
+(`to`: memory, tome, reminder, task, event, intention). Code picks the tool and its arguments, and the
+words reach it character for character. The step 0 test had small models do this, and every one of them
+filled in things nobody had said; with no model there is nobody to do that, it takes a fraction of a
+second, and it needs no connection. The rules:
+
+- What the order leaves out stays out: no title, no topic tag, no care mark. A memory without `about` is
+  kept, marked as unsure, and the Familiar is told. A time without `to` isn't stored (it could be four things).
+- A field that doesn't go with the place is named in the answer. A time that can't be read or is over, or
+  a tome name that's only nearly right, stores nothing and says why.
+- `SAVERS` holds only tools that add. Changing and deleting aren't in it.
+- The tools' own answers come back as they are. The text starts with "Saved." only when every order went in
+  and there's nothing to look at; that word is what lets the turn end (`answered`, see turn-end.js).
+- The same order again within ten minutes isn't stored twice. More than twenty in one call: the rest is named.
+- `saversIn` tells the promise catch which tools a butler call really used.
+
+**Who a memory is about** (`src/memory/about-whom.js`, in `save_memory` itself, so with or without the
+butler). `about` and `just_us` decide whether a memory may ever be opened for sharing. About somebody
+other than my human and the Familiar, about nobody certain, or marked just us → `stays_private` in the
+memory's `source_json`. Phylactery then keeps it `ward-private`: `list_content_gate_candidates` leaves it
+out, weekly, monthly and yearly summaries and distilled patterns made from it carry the mark, and the same
+thing noted again by the memorizer stays private too. Who it's about goes into `source_json.about`, not into
+`subjects`: a subject can read what's kept about them (`!consent`). My human can still open one by hand.
+
+**Two saves that are alike.** What the Familiar puts down on purpose is always stored
+(`memory_create(on_duplicate="keep")`), with the id of the one it resembles; word for word the same isn't
+stored twice. The memorizer keeps merging as before.
 
 The tool has no module in `TOOL_MODULES`, so it counts as part of the fixed list and never moves the
 cached start of a request between turns.

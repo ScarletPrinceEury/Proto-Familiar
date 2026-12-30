@@ -1,13 +1,16 @@
-// butler.js — the Familiar's butler: a small model that looks things up for it.
+// butler.js — the Familiar's butler: it looks things up and puts things away.
 //
 // A lookup used to mean one more request with the whole conversation in it, for
 // every step. Now the Familiar can say what it's after, once, and a small model on
 // its own connection does the searching with none of that context, then brings back
 // the originals word for word (results.js) and where it looked.
 //
-// Step 1: looking only. FINDERS is the whole list of what an order may run, checked
-// again when a call runs (run-order.js), so nothing written in a web page or a file
-// can make it save, change or send anything. The Familiar keeps all its own tools.
+// Two kinds of order. One to FIND something goes to the small model. FINDERS is the
+// whole list of what it may run, checked again when a call runs (run-order.js), so
+// nothing written in a web page or a file can make it save, change or send anything.
+// One to SAVE something (it has `save` in it) goes to no model at all: code puts the
+// Familiar's own words where the order says (save-order.js). The Familiar keeps all
+// its own tools either way.
 //
 // Where it's on (RULE C): the Familiar's live turns when it's just it and its human
 // (web chat, calls, their Discord DM). Never a turn someone else can read, and not
@@ -24,6 +27,7 @@ import { createResults } from './results.js';
 import { createKnownLinks } from './known-links.js';
 import { createPace } from './pace.js';
 import { butlerPrompt, runOrder, ORDER_TIMEOUT_MS, ORDER_TIMEOUT_VOICE_MS } from './run-order.js';
+import { SAVE_PLACES, SAVES_AT_ONCE, carryOutSave, isSaveOrder, readSaveOrder, saveReport } from './save-order.js';
 
 const LOG_FILE = path.join(REPO_ROOT, 'logs', 'butler-orders.jsonl');
 export const BUTLER_TOOL_NAME = 'butler';
@@ -32,7 +36,7 @@ export const ORDERS_AT_ONCE = 5;
 export const KEEP_MS = 60 * 60_000;
 const KEEP_MAX = 60;
 
-/** Everything an order may run. All of it only reads. The identity files stay with the Familiar. */
+/** Everything an order to find something may run. All of it only reads. The identity files stay with the Familiar. */
 export const FINDERS = new Set([
   'recall', 'recall_timeframe', 'read_memory_by_id', 'list_memories', 'read_memory',
   'search_conversation', 'search_sessions', 'list_tomes', 'read_tome',
@@ -49,35 +53,48 @@ export const BUTLER_TOOL = {
   type: 'function',
   function: {
     name: BUTLER_TOOL_NAME,
-    description: "I've got a butler! It's a little helper that runs off to look things up for me while I stay right here with {{user}}. I tell it what I'm after, it digs through my memories, old chats, tomes, calendar, lists, files and the web, and it trots back with what fits, word for word, and where it looked. It can't hear our chat, so I put in everything it needs: names, roughly when, what I want it for. Got a few things to find? One order each, up to five, and they all run at the same time. It only looks. Saving and changing stuff I do myself.",
+    description: "I've got a butler! It fetches things for me and puts things away while I stay right here with {{user}}. Fetching: I tell it what I'm after, it digs through my memories, old chats, tomes, calendar, lists, files and the web, and it trots back with what fits, word for word, and where it looked. It can't hear our chat, so I put in everything it needs: names, roughly when, what I want it for. Putting away: I write my words in save and say where they go. They land exactly like I wrote them, and what I leave out stays empty. One order per thing, as many as I need in one go. Changing or deleting something that's already there, I do myself. When I'm only putting things away, I write what I want to say to {{user}} in the same message and set answered, so they're not sitting there waiting on my filing.",
     parameters: {
       type: 'object',
       properties: {
         orders: {
           type: 'array',
-          description: 'What I want found, one order per thing.',
+          description: 'One order per thing. To find something: task (up to five at once). To put something away: save, and to.',
           items: {
             type: 'object',
             properties: {
               task: { type: 'string', description: "What to find, said the way I'd say it to a friend who wasn't here. With reply_to: my answer to what it asked, or what else I'd like." },
               reply_to: { type: 'string', description: 'Only to go on with an earlier order: its id, like tea-tin-x7. Otherwise I leave it out.' },
+              save: { type: 'string', description: 'My words, just how I want to read them again.' },
+              to: { type: 'string', enum: SAVE_PLACES, description: 'Where they go. memory: something I want to remember. tome: a note that pops up when its keywords come up. reminder: {{user}} gets my words at that time. task: something {{user}} has to do. event: something in the calendar. intention: something I want to do myself.' },
+              about: { type: 'array', items: { type: 'string' }, description: 'For a memory: who it\'s about. "{{user}}", "me", a friend\'s name, or "unsure". Things about other people stay between {{user}} and me.' },
+              just_us: { type: 'boolean', description: 'true when it stays between {{user}} and me. For a memory or a tome note.' },
+              stays_true: { type: 'boolean', description: 'For a memory: true when it\'s simply true, like a habit or a favourite. Left out, it\'s something from today.' },
+              care: { type: 'boolean', description: 'For a memory: true when I need it in front of me to look after {{user}}.' },
+              title: { type: 'string', description: 'Only if I want one. For a memory, a tome note or a reminder.' },
+              keywords: { type: 'array', items: { type: 'string' }, description: 'For a tome note: the words that bring it back.' },
+              tome: { type: 'string', description: 'For a tome note: which tome, by its name.' },
+              when: { type: 'string', description: 'For a reminder, task, event or intention: YYYY-MM-DDTHH:MM, on the clock in my [Now]. An intention can say "next talk" instead.' },
+              until: { type: 'string', description: 'For an event: when it ends.' },
+              repeats: { type: 'string', enum: ['daily', 'weekly', 'monthly', 'yearly'], description: 'For a reminder, task or event that comes round again.' },
             },
-            required: ['task'],
           },
         },
+        answered: { type: 'boolean', description: 'true when what I wrote to {{user}} in this message is my whole answer, and I\'m finished once my things are put away. If something doesn\'t go in, I still hear about it.' },
       },
       required: ['orders'],
     },
   },
 };
 
-/** The orders in whatever shape the call brought them. */
+/** The orders in whatever shape the call brought them. One that saves has its fields in `put`. */
 export function readOrders(args) {
-  let raw = args?.orders ?? (args?.task ? [args] : []);
+  let raw = args?.orders ?? (args?.task || isSaveOrder(args) ? [args] : []);
   if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = [raw]; } }
   return (Array.isArray(raw) ? raw : [raw]).map((o) => (typeof o === 'string' ? { task: o } : o ?? {})).map((o) => ({
     task: String(o.task ?? '').trim(),
     replyTo: String(o.reply_to ?? '').trim().replace(/^\[|\]$/g, '') || null,
+    ...(isSaveOrder(o) ? { put: readSaveOrder(o) } : {}),
   }));
 }
 
@@ -141,13 +158,42 @@ const pace = createPace();
  * Familiar gets back; never throws.
  *
  * deps: { runLoop, callRaw, execute(name, argsJson, items), tools (schemas of what
- * may run), butlerConn, nowLine(), pace?, log? }
+ * may run), butlerConn, nowLine(), nowIso(), tomeNames(), pace?, log? }
  */
 export async function runOrders(args, { deps, settings, sessionId = null, signal = null, voice = false, surface = null, now = Date.now }) {
-  const orders = readOrders(args);
-  if (!orders.length) return 'No order in there. It needs orders: [{ task: "what to find" }]. Nothing ran.';
+  const all = readOrders(args);
+  if (!all.length) return 'No order in there. It needs orders: [{ task: "what to find" }] or [{ save: "my words", to: "memory" }]. Nothing ran.';
+  const orders = all.filter((o) => !o.put);
+  const log = deps.log ?? ((e) => appendJsonl(LOG_FILE, e));
+  // Both at the same time: saving asks no model, so it has nothing to wait for.
+  const [saved, found] = await Promise.all([
+    saveAll(all.filter((o) => o.put).map((o) => o.put), { deps, settings, sessionId, surface, now, log }),
+    orders.length ? findAll(orders, { deps, settings, sessionId, signal, voice, surface, now, log }) : '',
+  ]);
+  // What was found goes first: a "Saved." in front would read as if that was all.
+  return [found, saved].filter(Boolean).join('\n\n---\n\n');
+}
+
+/** The orders that put something away, one after the other. */
+async function saveAll(orders, { deps, settings, sessionId, surface, now, log }) {
+  const names = { user: settings?.userName?.trim(), char: settings?.charName?.trim() };
+  const results = [];
+  for (const [i, put] of orders.entries()) {
+    const t0 = now();
+    const r = i < SAVES_AT_ONCE ? await carryOutSave(put, { deps: { ...deps, names }, sessionId, now })
+      : { in: false, look: true, to: put.to, line: `${quoted(put.save.slice(0, 80))} didn't go in: it takes ${SAVES_AT_ONCE} at once, so this one goes in the next call.` };
+    results.push(r);
+    log({ sessionId, surface, save: r.to, task: put.save.slice(0, 200), outcome: r.in ? 'saved' : 'not saved', steps: [r.line.slice(0, 400)], ms: now() - t0 });
+  }
+  const failed = results.filter((r) => !r.in).length;
+  if (results.length) console.log(`[butler] ${results.length - failed} saved${failed ? `, ${failed} didn't go in` : ''}`);
+  return saveReport(results);
+}
+
+/** The orders to find something, side by side, each with the small model. */
+async function findAll(orders, { deps, settings, sessionId, signal, voice, surface, now, log }) {
   const chain = fullConnectionChain(settings, deps.butlerConn, { others: false });
-  if (!chain.length) return "There's no connection it could run on right now. Nothing ran.";
+  if (!chain.length) return "There's no connection it could look things up on right now. Nothing was looked up.";
   const tools = deps.tools.filter((t) => FINDERS.has(t.function?.name));
   const names = { char: settings?.charName?.trim() || undefined, user: settings?.userName?.trim() || undefined };
   const system = butlerPrompt(names);
@@ -176,7 +222,7 @@ export async function runOrders(args, { deps, settings, sessionId = null, signal
       const text = await report({ order, task, run, from, complete: (name, a) => deps.execute(name, JSON.stringify(a), null) });
       const answered = run.tries.filter((t) => t.ok).at(-1);
       const outcome = run.back?.question ? 'asked' : run.end !== 'handed back' ? run.end : run.back.picked.length ? 'found' : 'found nothing';
-      (deps.log ?? ((e) => appendJsonl(LOG_FILE, e)))({
+      log({
         id: order.id, sessionId, surface, task, ...(replyTo ? { replyTo } : {}), outcome,
         steps: order.results.trace(run.back?.picked, from), brought: run.back?.picked.length ?? 0,
         note: run.back?.note || null, question: run.back?.question || null,

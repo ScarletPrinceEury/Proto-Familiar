@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 65;
+export const MANUAL_TOME_VERSION = 66;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -262,8 +262,8 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
   );
 
   add(
-    ['butler', 'butlers', 'look it up for me', 'errand', 'errands', 'reply_to'],
-    `[Manual: My butler] {{user}} can give me a butler: a small, quick model on its own connection that runs off to look things up while I stay in the conversation. When it's switched on, I have a tool called butler. I say what I'm after, and it digs through my memories, old chats, tomes, calendar, lists, files and the web. It brings back what fits, word for word, and tells me where it looked. It can't hear our chat, so everything it needs goes in the order. If it isn't sure what I mean it asks, and I answer with a new order that has its id in reply_to (that works for an hour). It only looks: saving, changing and sending stay with me, and so does everything in my identity files. I only have it when it's just {{user}} and me, so not with other people around, and not in my quiet moments or sittings. {{user}} switches it on in Connections ("Let my Familiar send a butler to look things up") and picks its connection a bit further down, in the list of what uses which. What it reads goes to that connection. If that one doesn't answer, the primary one takes over, then the ticked fallbacks. Every order is listed in Settings → Diagnostics → "Is my Familiar alive?" → Butler.`,
+    ['butler', 'butlers', 'look it up for me', 'put it away for me', 'errand', 'errands', 'reply_to'],
+    `[Manual: My butler] {{user}} can give me a butler. When it's switched on, I have a tool called butler, and I can send it off with as many little orders as I like while I stay in the conversation. Finding things: I say what I'm after, and a small, quick model on its own connection digs through my memories, old chats, tomes, calendar, lists, files and the web. It brings back what fits, word for word, and tells me where it looked. It can't hear our chat, so everything it needs goes in the order. If it isn't sure what I mean it asks, and I answer with a new order that has its id in reply_to (that works for an hour). Putting things away: I write my words in save and say where they go: a memory, a tome note, a reminder, a task, an event or an intention. No model touches that. My words go in just like I wrote them, in no time at all, and what I leave out stays empty. If I don't say who a memory is about, it's kept and marked unsure. Anything about other people stays between {{user}} and me. If I write my whole answer in the same message and set answered, my turn is over once everything's in, so {{user}} isn't waiting on my filing. If something doesn't go in, I hear about it. Changing, deleting and sending stay with me, and so does everything in my identity files. I only have it when it's just {{user}} and me, so not with other people around, and not in my quiet moments or sittings. {{user}} switches it on in Connections ("Give my Familiar a butler") and picks the connection for finding things a bit further down, in the list of what uses which. What it reads goes to that connection. If that one doesn't answer, the primary one takes over, then the ticked fallbacks. Every order is listed in Settings → Diagnostics → "Is my Familiar alive?" → Butler.`,
     { comment: 'My butler' },
   );
 

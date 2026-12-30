@@ -54,7 +54,7 @@ import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCa
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
 import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tools-at-depth.js';
 import { effectiveName } from '../util/effective-call.js';
-import { turnWords } from '../util/turn-end.js';
+import { toolsRan, turnWords } from '../util/turn-end.js';
 import { replaceFile, readFileSteady } from '../util/busy-file.js';
 import { logTurn, toolNames, turnLogEnabled } from '../diagnostics/turn-log.js';
 import { catchPromisesAfterTurn } from '../schedule/promise-catch.js';
@@ -3618,7 +3618,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
     } : null;
     const turnDiagStart = Date.now();
     try {
-      const { data, toolRounds, usage, unbackedClaim, emptyEnd } = await runToolCallLoop({
+      const { data, toolRounds, usage, unbackedClaim, emptyEnd, endedOnFiling } = await runToolCallLoop({
         // opts.forceText (round-cap closing round): call WITHOUT tools so the
         // model must answer in text instead of ending the turn silent.
         callUpstream: async (msgs, roundTools, opts) => {
@@ -3658,6 +3658,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         closeOnCallTimeout: true,
       });
       if (turnDiag && usage) turnDiag.tokens = usage;   // the turn's whole token cost (0.14.96)
+      if (turnDiag && endedOnFiling) turnDiag.endedOnFiling = true;
       const finalChoice = data?.choices?.[0];
       if (turnSignal?.aborted && finalChoice?.finish_reason === 'tool_calls') {
         // The deadline cut the loop off between tool rounds, with calls still
@@ -3696,7 +3697,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
         rawReply = await plainReply(withAnchor(apiMessages)).catch(e => { closingErr = e; return ''; });
       }
     }
-    ranToolNames = turnRounds.flatMap(r => (r.toolCalls ?? []).map(effectiveName));
+    ranToolNames = turnRounds.flatMap(r => toolsRan(r.toolCalls));
     if (turnDiag) {
       logTurn({
         ...turnDiag,

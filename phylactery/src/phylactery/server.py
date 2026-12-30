@@ -287,6 +287,7 @@ def memory_create(
     register: Optional[str] = None,
     source_meta: Optional[dict] = None,
     content_tag: Optional[str] = None,
+    on_duplicate: Optional[str] = None,
     instanceId: Optional[str] = None,
 ) -> str:
     """I use this to store a new memory about my human or our world. I reach for it
@@ -308,6 +309,8 @@ def memory_create(
     separate from confidence (whether it happened). I set it low when a referent
     is unresolved; recall downweights it rather than dropping it. Omitted → fully
     attributed.
+    on_duplicate "keep" stores it even when one like it is there, and names that
+    one; omitted → a near-duplicate is folded into the one already there.
     """
     result = mem.create(
         content, granularity, date_key=date, slug=slug,
@@ -322,6 +325,7 @@ def memory_create(
         register=register or "episodic",
         source_meta=source_meta if isinstance(source_meta, dict) else None,
         content_tag=content_tag,
+        on_duplicate="keep" if on_duplicate == "keep" else "merge",
         conn=_c(),
     )
     if not result.get("ok"):
@@ -331,10 +335,13 @@ def memory_create(
         # creating a new row (the dedup path). The marker lets callers skip
         # re-queuing it for consent.
         return f"Memory merged into existing id={result.get('id', '')}."
+    if result.get("repeat"):
+        return f"Memory already there word for word id={result.get('id', '')}."
     dk = result.get("dateKey", "")
+    like = f" One like it: id={result['similar']}." if result.get("similar") else ""
     if granularity == "significant":
-        return f"Memory saved (significant/{dk}) id={result.get('id', '')}."
-    return f"Memory saved id={result.get('id', '')}."
+        return f"Memory saved (significant/{dk}) id={result.get('id', '')}.{like}"
+    return f"Memory saved id={result.get('id', '')}.{like}"
 
 
 @mcp.tool()

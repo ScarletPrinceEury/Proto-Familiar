@@ -78,6 +78,7 @@ export const RETIRED_LIMITS = Object.freeze([
   { id: 'reply-fallback', version: '0.14.168', text: 'When the connection I run on is down or out of plan, my Discord replies, my calls and my check-ins when things look bad for my human now go out on another of their saved connections instead of failing.' },
   { id: 'call-street-noise', version: '0.14.167', text: 'On a call, street noise no longer reaches me as "(static)" or "(air whooshing)" in place of my human\'s words: the app cuts pieces where they actually talk. When they talk and no words come through, I get a plain note saying so.' },
   { id: 'picture-looks', version: '0.14.123', text: 'WebP pictures and big screenshots get looked at now (the app hands my image reader a small JPG copy, and tries my human\'s other image-capable connections if it fails). A picture\'s note says if I\'m still looking or why I couldn\'t, and in a Discord room I get one more turn when a slow look comes through.' },
+  { id: 'saves-that-failed', version: '0.14.182', text: 'When a memory doesn\'t go in, save_memory tells me so now. It used to say saved either way. And one that\'s a lot like an older one is kept as its own, with a word about which one it resembles.' },
 ]);
 
 // Under `node --test` both are throwaway paths (runtimeStatePath).

@@ -24,7 +24,7 @@ export const DEFAULT_VALUE = '__default__';
 // sync: same keys, same labels. Chat itself always uses the primary + fallbacks
 // and isn't routable, so it isn't listed.
 export const FEATURE_CONNECTIONS = [
-  { key: 'butler',         label: 'The butler (looks things up)' },
+  { key: 'butler',         label: 'The butler (looking things up)' },
   { key: 'pondering',      label: 'Autonomous pondering' },
   { key: 'projects',       label: 'Working on its own projects' },
   { key: 'memorization',   label: 'Memorization & coverage sweep' },

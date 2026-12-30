@@ -75,6 +75,7 @@ import {
 import { formatOrganStatus } from './organs.js';
 import { formatCareFactsBlock, careWeightFromFlag, formatCareFactsReview } from './src/safety/care-facts.js';
 import { formatCleanupProposalsReview } from './src/memory/cleanup-proposals.js';
+import { aboutWhom, aboutFields, aboutWords } from './src/memory/about-whom.js';
 import { checkCanariesInFiles, formatCanaryEditNote, formatCanaryList, lastCanaryStates } from './src/memory/identity-canaries.js';
 import { gcalMarkerFor } from './src/schedule/temporal-format.js';
 import { identityBudgetNote, identityBudgetTokens } from './src/memory/identity-budget.js';
@@ -117,7 +118,7 @@ import { settleTextToolCalls } from './src/util/text-tool-calls.js';
 import { runRoundCalls } from './src/util/round-calls.js';
 import { executeCall, runUseTool, requestedToolsText, planTurnTools, USE_TOOL_NAME } from './src/tools/tools-at-depth.js';
 import { unbackedClaims, claimCheckNote, saysAsIs, withKeptReply } from './src/util/claimed-actions.js';
-import { emptyEnding, withoutReasoning, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
+import { answeredWhileFiling, emptyEnding, withoutReasoning, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
 import { PROMISE_SOURCE } from './src/schedule/promise-source.js';
 import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
@@ -1494,6 +1495,13 @@ const _toolDeps = {
 // `:open`. Returns the entry's share fields and a short note for the result —
 // only when the tag was held or couldn't be read. A clean save stays quiet; a
 // save whose tag changed returns its full text, so I know what it became.
+/** The Village, when there are names to look up in it; null when it can't be read. */
+async function villageForNames(names) {
+  if (names == null || !_toolDeps.getVillageRegistry) return null;
+  try { return await _toolDeps.getVillageRegistry(); }
+  catch (err) { console.warn('[tools] the Village couldn\'t be read for a name:', err?.message ?? err); return null; }
+}
+
 async function tomeShareForSave(rawTag, text) {
   if (rawTag == null || String(rawTag).trim() === '') return { share: {}, shareNote: '' };
   const picked = normalizeTomeTag(rawTag);
@@ -1727,6 +1735,8 @@ export const BUILTIN_TOOLS = [
           title:       { type: 'string', description: 'Short human-readable label for this memory — required for "significant" granularity and for any "me"/"ward" standing truth, ignored for plain daily/weekly/etc. A few words that name it (e.g. "first meeting", "{{user}}\'s grandmother", "what calms {{user}} down"). Used to generate the file slug so each lives in its own file.' },
           register:    { type: 'string', enum: ['episodic', 'me', 'ward'], description: 'The register axis (separate from granularity). "episodic" (default) is a lived moment. "ward" is a standing fact about {{user}}, care details included; "me" is a standing fact about myself. My identity files are only for who I am and the shape of us.' },
           high_care:   { type: 'boolean', description: 'true when this is something I need in front of me to care for {{user}} (what helps, what doesn\'t, health, triggers, who to call, a standing care request). With register "ward" it goes in my care list on every turn of our own conversations. false when it only sounds like care but isn\'t. Left out, I go by the wording.' },
+          about:       { type: 'array', items: { type: 'string' }, description: 'Who it\'s about: "{{user}}", "me", a friend\'s name (["Sam"], or several), or "unsure" if I can\'t tell. Things about other people never get opened up for anyone else later.' },
+          just_us:     { type: 'boolean', description: 'true when this stays between {{user}} and me, for good.' },
         },
         required: ['content', 'granularity'],
       },
@@ -3960,7 +3970,7 @@ export const TOOL_EXECUTORS = {
     return "Done — I've set this conversation to be drawn into my long-term memory now, so it carries across to wherever we talk next. I'll still check with you before keeping anything sensitive.";
   },
 
-  save_memory: async ({ content, granularity, title, register, high_care }, ctx = {}) => {
+  save_memory: async ({ content, granularity, title, register, high_care, about, just_us }, ctx = {}) => {
     if (!content || typeof content !== 'string' || !content.trim()) return 'Failed to save memory: content is required.';
     if (content.length > 8192) return 'Failed to save memory: content exceeds 8 KB limit.';
     // A me/ward standing truth is identity-grade: filed as a standalone
@@ -3982,24 +3992,48 @@ export const TOOL_EXECUTORS = {
       // source later. Ward/web writes are my own authorship, unchanged.
       const prov = discordWriteProvenance(ctx);
       const careWeight = careWeightFromFlag(high_care);
+      // Who it's about, and whether it stays between us (about-whom.js). On a villager's
+      // turn a save belongs to that room's circle, unless I say it's just for us.
+      const s = readSettingsSync();
+      const justUs = just_us === true || just_us === 'true';
+      const who = prov ? null : aboutWhom(about, { registry: await villageForNames(about), userName: s?.userName, charName: s?.charName });
+      const own = !!who || justUs;
+      if (own && effGranularity !== 'daily' && effGranularity !== 'significant') {
+        return `Failed to save memory: "${effGranularity}" is a summary of many things, so it can't be about one person or just between us. "daily" or "significant" can.`;
+      }
       const result = await createMemory({
         content: content.trim(), granularity: effGranularity, slug, register: reg,
         ...(careWeight ? { careWeight } : {}),
-        ...(prov ? { audience: prov.audience, sourceMeta: prov.sourceMeta } : {}),
+        ...(prov ? { audience: justUs ? 'ward-private' : prov.audience, sourceMeta: { ...prov.sourceMeta, ...(justUs ? { stays_private: true } : {}) } } : { onDuplicate: 'keep' }),
+        // The day's journal is one entry, so what has its own "who" gets its own.
+        ...(own ? { ...(prov ? {} : aboutFields(who, justUs)), standalone: true } : {}),
       });
       if (!result.ok) return `Memory save failed: ${result.error ?? 'unknown error'}`;
+      const idTail = result.id ? ` (id: ${result.id})` : '';
+      if (result.repeat) {
+        const once = `already in my memory, word for word${idTail}, so there's still just the one`;
+        // Nothing about the one that's there changed, so a care mark needs another look.
+        return careWeight === 'high' ? `It's ${once}. If it isn't marked as care yet, update_memory_by_id does that.` : okResult(`That was ${once}.`);
+      }
+      const words = aboutWords(who, justUs);
+      if (result.similar || who?.unclear.length) {
+        return [`It's in my memory${idTail}${words}.`,
+          result.similar ? `There's one a lot like it: ${result.similar}. I kept both.` : '',
+          who?.unclear.length ? `${who.unclear.join('; ')}, so I left open who it's about. update_memory_by_id settles that.` : '',
+        ].filter(Boolean).join(' ');
+      }
       // Only a ward standing fact reaches my care list. Said in full (not a quiet
       // "ok"), so I don't believe a high-care episodic or "me" save is in front of me.
       if (careWeight === 'high' && reg !== 'ward') {
-        return 'Memory saved and marked high-care, so it won\'t fade. It\'s not in my care list, though: only a standing fact about my human (register "ward") goes there.';
+        return `Memory saved${own ? `${idTail}${words},` : ''} and marked high-care, so it won't fade. It's not in my care list, though: only a standing fact about my human (register "ward") goes there.`;
       }
       if (careWeight === 'high') {
-        return okResult("Saved as a high-care standing fact about my human: it's in my care list on every turn of our own conversations, never in group chats.");
+        return okResult(`Saved as a high-care standing fact about my human: it's in my care list on every turn of our own conversations, never in group chats.${idTail}`);
       }
       // me/ward standing truths read back in their own voice so I know where it landed.
       if (reg !== 'episodic') {
         const whose = reg === 'me' ? 'about myself' : "about my human";
-        return okResult(`Saved as a standing truth ${whose} (recalled when relevant, not on my always-injected surface).`);
+        return okResult(`Saved as a standing truth ${whose} (recalled when relevant, not on my always-injected surface)${words}.${idTail}`);
       }
       // For significant memories, hand back the composite key — it's how
       // the entry is addressed later (update_memory / delete_memory take
@@ -4010,9 +4044,9 @@ export const TOOL_EXECUTORS = {
         // server a UTC key would name the wrong day and a later update/delete by
         // that key would miss.
         const today = wardLocalNowISO(readSettingsSync()?.wardTimeZone || null).slice(0, 10);
-        return okResult(`Memory saved (significant/${today}_${slug}).`);
+        return okResult(`Memory saved (significant/${today}_${slug})${words}.${own ? idTail : ''}`);
       }
-      return 'Memory saved.';
+      return own ? okResult(`Memory saved${idTail}${words}.`) : 'Memory saved.';
     } catch (err) { return `Failed to save memory: ${err.message}`; }
   },
 
@@ -6250,9 +6284,9 @@ export const TOOL_EXECUTORS = {
   read_webpage: async ({ url } = {}, ctx = {}) => readPageText(url, { settings: readSettingsSync(), ctx }),
 
   // My butler (src/butler/butler.js): it looks things up on its own small
-  // connection and brings back the originals. Only on a live turn with just my
-  // human and me, which is where the surface puts `_butler` in my context; its
-  // lookups run in that same private room, one of its own each.
+  // connection and brings back the originals, and puts my words where I say. Only
+  // on a live turn with just my human and me, which is where the surface puts
+  // `_butler` in my context; what it runs, runs in that same private room.
   butler: async (args = {}, ctx = {}) => {
     const s = readSettingsSync();
     if (!ctx?._butler || ctx.wardPrivate !== true) {
@@ -6272,6 +6306,8 @@ export const TOOL_EXECUTORS = {
           const iso = wardLocalNowISO(s?.wardTimeZone || null);
           return `${new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}, ${iso.slice(0, 10)}, ${iso.slice(11, 16)}`;
         },
+        nowIso: () => wardLocalNowISO(s?.wardTimeZone || null),
+        tomeNames: async () => ((await _toolDeps.listTomes?.()) ?? []).map((t) => t?.name).filter(Boolean),
         execute: (name, argsJson, onItems) => executeToolCall(name, argsJson, {
           ...room,
           ...(onItems ? { _items: (found) => onItems(found.map(i => (typeof i === 'string' ? sub(i) : { ...i, text: sub(i.text) }))) } : {}),
@@ -7117,6 +7153,7 @@ export async function runToolCallLoop({
   let longestRoundMs = 0;      // the slowest round so far (model call + its tools)
   let timeCapHit     = false;  // stopped early for the deadline; the closing round says so
   let callTimedOut   = false;  // a working round's call ran past its own limit
+  let endedOnFiling  = false;  // I answered and filed in one message, and that was all
   const report = (r) => { try { onRound?.(describeRound(r)); } catch { /* diagnostics never break a turn */ } };
 
   for (let round = 0; round <= maxRounds; round++) {
@@ -7208,6 +7245,13 @@ export async function runToolCallLoop({
     if (onToolRound) {
       try { await onToolRound(done); }
       catch (err) { console.warn('[tools] recording a tool round failed (the turn goes on):', err?.message ?? err); }
+    }
+    // My answer is out, I said it's all of it, and everything went in (turn-end.js).
+    if (!background && answeredWhileFiling(done)) {
+      endedOnFiling = true;
+      data = { ...data, choices: [{ ...choice, finish_reason: 'stop', message: { role: 'assistant', content: '' } }] };
+      console.log('[tools] answered while filing, and it all went in — turn ends');
+      break;
     }
 
     currentMsgs = [
@@ -7301,5 +7345,5 @@ export async function runToolCallLoop({
       message: { role: 'assistant', content: withKeptReply(keptReply.text, c?.message?.content) } }] };
   }
 
-  return { data, toolRounds, roundCapHit, timeCapHit, callTimedOut, callCapHit, usage, claimRetried, unbackedClaim, emptyEnd };
+  return { data, toolRounds, roundCapHit, timeCapHit, callTimedOut, callCapHit, usage, claimRetried, unbackedClaim, emptyEnd, endedOnFiling };
 }

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import sys
 from datetime import datetime, date, timedelta
 from typing import Any
 
@@ -504,6 +505,64 @@ def backfill_content_tags(conn: sqlite3.Connection | None = None, limit: int | N
             conn.close()
 
 
+# ── Staying between my human and me (0.14.182) ────────────────────────────────
+# `stays_private` in a memory's source_json: it was kept as just between the two of
+# us, or it's about somebody else, or I wasn't sure who it's about. Such a memory is
+# never offered to the pass that opens older notes for sharing
+# (list_content_gate_candidates), whatever is rolled up out of it carries the mark
+# on (consolidate.py), and the same thing noted a second time stays private too.
+
+# CASE, because AND doesn't promise its order: a row whose source_json isn't JSON
+# would break the whole query.
+_STAYS_PRIVATE_SQL = ("(CASE WHEN json_valid({t}source_json) "
+                      "THEN coalesce(json_extract({t}source_json, '$.stays_private'), 0) ELSE 0 END = 1)")
+
+
+def stays_private_sql(table: str = "") -> str:
+    """The SQL condition for the mark. `table` is an alias, without its dot."""
+    return _STAYS_PRIVATE_SQL.format(t=f"{table}." if table else "")
+
+
+def any_stays_private(conn: sqlite3.Connection, ids: list[str]) -> bool:
+    if not ids:
+        return False
+    marks = ",".join("?" * len(ids))
+    return conn.execute(
+        f"SELECT 1 FROM memories WHERE id IN ({marks}) AND {stays_private_sql()} LIMIT 1", ids,
+    ).fetchone() is not None
+
+
+def mark_stays_private(conn: sqlite3.Connection, record_id: str) -> None:
+    """Put the mark on a row, and take it out of reach of anyone else."""
+    with conn:
+        conn.execute(
+            "UPDATE memories SET audience='ward-private', "
+            "source_json=json_set(CASE WHEN json_valid(source_json) THEN source_json ELSE '{}' END, "
+            "'$.stays_private', json('true')) WHERE id=?", (record_id,))
+
+
+def _says_what_a_private_one_says(conn: sqlite3.Connection, content: str) -> bool:
+    """Is one of the nearest memories to this a private one saying the same? The
+    session's own notes are written later, by the memorizer, from the same words."""
+    if conn.execute(f"SELECT 1 FROM memories WHERE {stays_private_sql()} LIMIT 1").fetchone() is None:
+        return False
+    try:
+        from phylactery.embed import embed_text
+        rows = conn.execute(f"""
+            SELECT v.distance FROM memory_vecs v JOIN memories m ON m.id = v.memory_id
+            WHERE v.embedding MATCH ? AND k = 10 AND {stays_private_sql('m')}
+            ORDER BY v.distance LIMIT 1
+        """, [embed_text(content)]).fetchall()
+        if any(1.0 - r["distance"] / 2.0 >= _DEDUP_PENDING_MERGE_MIN for r in rows):
+            return True
+    except Exception as err:
+        print(f"[phylactery] couldn't compare with the private notes by meaning: {err}", file=sys.stderr)
+    n_new = _norm_text(content)
+    return bool(n_new) and any(
+        n_new in _norm_text(r["content"]) for r in
+        conn.execute(f"SELECT content FROM memories WHERE {stays_private_sql()}").fetchall())
+
+
 def _find_lexical_duplicate(conn: sqlite3.Connection, content: str, audience: str,
                             standalone_only: bool = False, *,
                             ignore_audience: bool = False, limit: int = 300):
@@ -681,8 +740,15 @@ def create(
     standalone: bool = False,
     register: str = "episodic",
     source_meta: dict | None = None,
+    on_duplicate: str = "merge",
     conn: sqlite3.Connection | None = None,
 ) -> dict[str, Any]:
+    """Store one memory.
+
+    on_duplicate: "merge" folds a near-duplicate into the memory already there (the
+    memorizer's facts). "keep" is for something I put down on purpose: it's always
+    stored, and the result names the one it resembles (`similar`). Only a repeat,
+    word for word, isn't stored twice (`repeat`)."""
     if granularity not in VALID_GRANULARITIES:
         return {"ok": False, "error": f"invalid granularity: {granularity!r}"}
     if register not in VALID_REGISTERS:
@@ -731,7 +797,12 @@ def create(
         src = {"author": source_author, "via": "memorization", "at": now}
         if source_meta:
             src.update(source_meta)
+        if audience != "ward-private" and _says_what_a_private_one_says(conn, content):
+            src["stays_private"] = True
+        if src.get("stays_private"):
+            audience = "ward-private"
         source = json.dumps(src)
+        similar = None
 
         # Semantic dedup/merge — fold a near-identical fact into an existing
         # memory instead of piling up paraphrase duplicates (the consent-queue
@@ -739,7 +810,17 @@ def create(
         # consent-pending write; plain daily journal buckets keep their
         # date-bucketed append below. A per-fact row only dedups against other
         # per-fact rows, never into a journal bucket.
-        if content and content.strip() and (is_standalone or consent_pending):
+        if on_duplicate == "keep" and content and content.strip():
+            if is_standalone:
+                dup = _find_duplicate(conn, content, audience, True,
+                                      threshold=_DEDUP_MERGE_MIN, ignore_audience=True)
+                if dup is not None:
+                    if _norm_text(dup[1]) == _norm_text(content):
+                        if src.get("stays_private"):
+                            mark_stays_private(conn, dup[0])
+                        return {"ok": True, "id": dup[0], "dateKey": dk, "repeat": True}
+                    similar = dup[0]
+        elif content and content.strip() and (is_standalone or consent_pending):
             merged = _dedup_merge(conn, content, audience, consent_pending, now, source,
                                   standalone_only=is_standalone)
             if merged is not None:
@@ -755,6 +836,11 @@ def create(
                     (granularity, dk),
                 ).fetchone()
                 if existing:
+                    if on_duplicate == "keep":
+                        there = {_norm_text(l) for l in (existing["content"] or "").split("\n")}
+                        lines = [n for n in map(_norm_text, content.split("\n")) if n]
+                        if lines and all(l in there for l in lines):
+                            return {"ok": True, "id": existing["id"], "dateKey": dk, "repeat": True}
                     new_content = (existing["content"] or "") + "\n" + content
                     conn.execute(
                         "UPDATE memories SET content=?, updated_at=?, source_json=? WHERE id=?",
@@ -791,7 +877,7 @@ def create(
             )
 
         _upsert_embedding(conn, rec_id, content)
-        return {"ok": True, "id": rec_id, "dateKey": dk}
+        return {"ok": True, "id": rec_id, "dateKey": dk, **({"similar": similar} if similar else {})}
     finally:
         if own_conn:
             conn.close()
@@ -900,6 +986,7 @@ def list_content_gate_candidates(
             "FROM memories "
             "WHERE kind='narrative' AND audience='ward-private' "
             "AND (subjects_json IS NULL OR subjects_json='' OR subjects_json='[]') "
+            f"AND NOT {stays_private_sql()} "
             "ORDER BY date_key DESC LIMIT ?",
             (limit,),
         ).fetchall()
