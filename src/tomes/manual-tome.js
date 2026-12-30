@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 62;
+export const MANUAL_TOME_VERSION = 63;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -151,7 +151,7 @@ export function buildManualTome() {
 
   add(
     ['which model', 'what model', 'switch model', 'change model', 'connection', 'api key', 'reasoning effort', 'thinking', 'provider'],
-    `[Manual: Models & connections] I'm currently running on {{activeModel}}. Every turn, my [Now] line also says which model is answering, and notes when that changed since my last turn in the same conversation. {{user}} manages saved connections (provider, API key, model) in the Connections modal, sets which is active/primary, assigns specific models to background jobs, and sets each connection's reasoning effort (Default/Low/High/Max/Off — use Low for GLM-5.3-style always-on-thinking models if replies come back as raw "thinking"). When a connection fails (down, or its plan is used up), the ticked fallbacks are tried in {{user}}'s order, then their other saved connections: that covers replies to {{user}} here, on Discord and in calls, and my safety checks. The switch for that last step is "When my fallbacks run out, try my other saved connections too", in the Connections modal. If none of them answers, the app itself tells {{user}} once, here and on Discord ("App notice: …"), and once more when I can answer again; when concern for {{user}} is high that message includes crisis lines. That's the app talking, not me, and it contacts nobody else. The switch is "Tell me when no connection can answer". On Discord the same controls are the \`!connection\` menu.`,
+    `[Manual: Models & connections] I'm currently running on {{activeModel}}. Every turn, my [Now] line also says which model is answering, and notes when that changed since my last turn in the same conversation. {{user}} manages saved connections (provider, API key, model) in the Connections modal, sets which is active/primary, assigns specific models to background jobs, and sets each connection's reasoning effort (Default/Low/High/Max/Off — use Low for GLM-5.3-style always-on-thinking models if replies come back as raw "thinking"). When a connection fails (down, or its plan is used up), the ticked fallbacks are tried in {{user}}'s order, then their other saved connections: that covers replies to {{user}} here, on Discord and in calls, and my safety checks. The switch for that last step is "When my fallbacks run out, try my other saved connections too", in the Connections modal. If none of them answers, the app itself tells {{user}} once, here and on Discord ("App notice: …"), and once more when I can answer again; when concern for {{user}} is high that message includes crisis lines. That's the app talking, not me, and it contacts nobody else. The switch is "Tell me when no connection can answer". The work around my memories (saving them, catching my promises, sorting tome notes) has its own connection; when that one doesn't answer, it goes on to the primary one, then the ticked fallbacks, and never to the others. The switch is "If my memory connection doesn't answer, use my primary one". On Discord the same controls are the \`!connection\` menu.`,
     { comment: 'Connections & models' },
   );
 

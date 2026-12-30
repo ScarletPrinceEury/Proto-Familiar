@@ -15,8 +15,9 @@ import { modifyTomeFile, enrich } from '../../thalamus.js';
 import { getRegistry } from '../village/village.js';
 import { isCallActiveFromFile } from '../voice/call-engine.js';
 import { readSettingsSync, connectionForFeature } from '../../cerebellum.js';
-import { connectionReady, resolveReasoningEffort } from '../../providers.js';
-import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
+import { connectionReady } from '../../providers.js';
+import { familiarDeliberationMessages } from '../../llm-call.js';
+import { memoryChat } from '../memory/memory-connection.js';
 import { substituteMacros } from '../../macros.js';
 import { readTomeFiles } from './tome-store.js';
 import { runOneTaggingTick, DEFAULT_BATCH_SIZE } from './tome-tagging.js';
@@ -58,11 +59,7 @@ export async function runTomeTaggingTick() {
       body: substituteMacros(prompt, readSettingsSync()),   // macro boundary #1
       cue: '(sorting my tome notes)',
     }),
-    // RULE A: callProviderChat — generous cap + reasoning-content recovery.
-    callLLM: (messages) => callProviderChat({
-      provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
-      messages, temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'tome sorting',
-    }),
+    callLLM: (messages) => memoryChat(s, conn, { messages, where: 'tome sorting' }),
     batchSize: DEFAULT_BATCH_SIZE,
   });
   if (summary.reason === 'sorted' || summary.errors?.length || summary.reason === 'llm_failed') {

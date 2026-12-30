@@ -19,8 +19,9 @@ import { fileURLToPath } from 'url';
 import { mkdirSync, promises as fsp } from 'fs';
 import { isCallActiveFromFile } from '../voice/call-engine.js';
 import { randomUUID } from 'crypto';
-import { resolveProviderUrl, authHeader, providerRequiresKey } from '../../providers.js';
+import { resolveProviderUrl, authHeader, providerRequiresKey, resolveReasoningEffort } from '../../providers.js';
 import { extractContent } from '../../llm-call.js';
+import { memoryCaller } from './memory-connection.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
 import { slugifyLabel, meaningSlugId } from '../../slug-ids.js';
@@ -747,7 +748,7 @@ type — a short snake_case label read from→to (lives_in, works_at, married_to
 
 // ── LLM call ─────────────────────────────────────────────────────
 
-async function callProvider({ provider, apiKey, model, baseUrl, messages, timeoutMs = EXTRACTION_TIMEOUT_MS, maxTokens = EXTRACTION_MAX_TOKENS }) {
+async function callProvider({ provider, apiKey, model, baseUrl, messages, reasoningEffort = null, timeoutMs = EXTRACTION_TIMEOUT_MS, maxTokens = EXTRACTION_MAX_TOKENS }) {
   const url = resolveProviderUrl({ provider, baseUrl });
   if (!url) throw new Error(`Unknown provider: ${provider}`);
 
@@ -771,6 +772,7 @@ async function callProvider({ provider, apiKey, model, baseUrl, messages, timeou
         // (finish_reason) instead of surfacing as a confusing parse error.
         // Ward-tunable via the "Memory summary length cap" setting (default 8000).
         max_tokens:  maxTokens,
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
       }),
       // Bounded so a hung provider can't freeze the single-slot worker — it
       // fails, backs off, and the worker rotates to the next job. Ward-tunable
@@ -1293,18 +1295,26 @@ export async function processJob(job, deps = {}) {
   // the model natively reads who said what — then a neutral system cue re-anchors
   // the extraction task. Only the notes carry macros; the transcript is literal.
   const sharedRoom = promptFn !== buildPrompt;
-  const withNames = nameFieldEnabledFor(job, settings);
   // The ward's "Memory summary" limits (Settings) govern THIS extraction call
   // too, not only Phylactery consolidation — so a slow or always-thinking model
   // that was timing out at the old fixed 120s / 8000 can be given more room.
   const { timeoutMs: extractTimeoutMs, maxTokens: extractMaxTokens } = resolveExtractionLimits(settings);
   // One extraction (with the optimistic `name`-field + 400 fallback) over a
   // given message subset. Factored out so an oversized slice can run it per chunk.
-  const extractOne = (msgs) => withNameFieldFallback({
-    withNames,
-    buildMessages: (names) => buildExtractionMessages({ instructions, messages: msgs, sharedRoom, wardLabel: wardName, withNames: names, settings }),
-    callProviderFn: (m) => callProviderDep({ provider: job.provider, apiKey: job.apiKey, model: job.model, baseUrl: job.baseUrl, messages: m, timeoutMs: extractTimeoutMs, maxTokens: extractMaxTokens }),
-    onLearn: (result) => recordNameFieldResult(job, result),
+  // The job's connection first; when it gives no answer, the main one and my
+  // human's fallbacks (memory-connection.js), each asked the same way.
+  const extractOne = memoryCaller({
+    settings, first: job, what: `saving ${job.scope === 'day' ? job.topicId : 'a conversation'}`,
+    call: (conn, msgs, { fallback }) => withNameFieldFallback({
+      withNames: nameFieldEnabledFor(conn, settings),
+      buildMessages: (names) => buildExtractionMessages({ instructions, messages: msgs, sharedRoom, wardLabel: wardName, withNames: names, settings }),
+      callProviderFn: (m) => callProviderDep({
+        provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
+        messages: m, timeoutMs: extractTimeoutMs, maxTokens: extractMaxTokens,
+        ...(fallback ? { reasoningEffort: resolveReasoningEffort(conn) } : {}),
+      }),
+      onLearn: (result) => recordNameFieldResult(conn, result),
+    }),
   });
 
   // Capacity (Pass C): an oversized transcript can't fit one 8000-token reply, so

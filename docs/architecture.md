@@ -63,6 +63,7 @@ server.js  (Express, Node 22+, ESM)
     ├── noticing-loop.js    ── autonomous: drives the noticing tick, self-paced (Initiative Pass 4); retries a failed look at something due (D1)
     ├── noticing-held.js    ── what came due while the model wasn't answering: held for my next live ward turn (D1)
     ├── util/connection-chain.js ── server-side fallback chain: my connection, then my human's fallbacks (D1, noticing first)
+    ├── memory/memory-connection.js ── the same for memory work: its connection, the main one, the ticked fallbacks (0.14.179)
     │
     │  ── village (audience gating + external presence) ───────────
     ├── village.js          ── registry: categories/grants, villagers, locations
@@ -4613,12 +4614,19 @@ same request. `chainCaller` walks it, sticky, with a `worthy(err)` rule per call
 | Voice calls, web and Discord (`voice-chat-turn.js`) | full; others only for my human's own words | no answer after that connection's own retry; the 90 s turn limit covers all of them, so a hung provider uses it up |
 | Web chat (`getConnectionSequence`, public/app.js) | the same order, walked in the page | error or empty reply, before any tool ran |
 | Noticing, vision describe | `connectionChain` / `describeChain` | as signed for each |
+| Memory work: extraction, promise catch, said check, log contents, tome tagging and graduation (`src/memory/memory-connection.js`, 0.14.179) | full, without others; just its own with `memoryFallbacksEnabled: false` | any failure |
 | Claude Code bridge | one connection | n/a: the session is told and can resend |
 
 A Discord turn stays with the connection that answered, so tool rounds are never re-run. A
 connection that can't see gets the picture stand-ins (`messagesFor`). When several were tried
 and none answered, my human reads what each one said (`allConnectionsFailedNote`), in their own
 private chat only. `turn-tools.jsonl` and `triage-events.jsonl` list the tries.
+
+Memory work stays off the unticked connections: those are for my human's own turns and safety
+checks. A queued job keeps the connection it was queued with as `first`, and stays with the one
+that answered for the rest of that job. When none does, the job's `lastError` names each one.
+Phylactery's own consolidation still knows one connection (it gets it at spawn): a failed roll-up
+leaves its sources alone and runs again on the next pass.
 
 **The app says so when nobody can answer (`src/safety/unreachable.js`, 0.14.169, ward-approved).** A
 failed safety check looks like a calm one from outside, so when a triage look, or a reply to my

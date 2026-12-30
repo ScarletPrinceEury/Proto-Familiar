@@ -121,6 +121,7 @@ import { restartRhythmWatch } from './src/schedule/stewardship.js';
 import { staleTimeIn } from './src/schedule/reminder-text.js';
 import { usableConnection } from './src/util/models-gone.js';
 import { anyConnectionFallback, chainCaller, connectionLabel, fullConnectionChain } from './src/util/connection-chain.js';
+import { memoryChat } from './src/memory/memory-connection.js';
 import { noteAnswered, noteNobodyAnswered } from './src/safety/unreachable.js';
 import { describeIntentionTrigger, isToDo } from './src/schedule/intention-kinds.js';
 import { formatIntentionList } from './src/schedule/intention-list.js';
@@ -258,12 +259,11 @@ function partLabelCall() {
   const s = readSettingsSync();
   const conn = connectionForFeature(s, 'memorization');
   if (!connectionReady(conn)) return null;
-  return (prompt) => callProviderChat({
-    provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl,
+  return (prompt) => memoryChat(s, conn, {
     messages: familiarDeliberationMessages({
       identity: '', body: substituteMacros(prompt, s), cue: '(making a table of contents for one of my logs)',
     }),
-    temperature: 0.2, maxTokens: 4000, reasoningEffort: resolveReasoningEffort(conn), where: 'log contents',
+    where: 'log contents',
   });
 }
 
