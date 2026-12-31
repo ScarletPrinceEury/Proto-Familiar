@@ -38,8 +38,8 @@ Village entry.
 ## Decision
 
 `waysToReach(villager, ...)` in `src/village/reach-policy.js` is the one pure function every
-unprompted outbound message — the warm reach-out loop, and `relay_message` or `sitting_result`-
-triggered messages from a quiet moment or a project sitting — now goes through [@reach-policy-js]:
+unprompted outbound message — the warm reach-out loop's, and a `relay_message` of the Familiar's
+own from a quiet moment or a project sitting — now goes through [@reach-policy-js]:
 
 - **`warm`** gets a direct message, falling back to a shared Discord room only when no DM channel
   exists at all (named in the module's own comment as covering "some of my friends are bots").

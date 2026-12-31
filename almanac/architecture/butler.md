@@ -35,9 +35,6 @@ sources:
   - id: app-js
     type: file
     path: public/app.js
-  - id: butler-plan
-    type: file
-    path: Butler-Plan.md
   - id: butler-test
     type: file
     path: tests/butler.test.mjs
@@ -62,7 +59,7 @@ followed by a settings-location fix (0.14.184) and a reliability pass (0.14.189)
 steps — letting the butler change or delete an entry, and shrinking the Familiar's own tool
 list once enough tools move through it — are deliberately not built; each needs the ward's own
 sign-off first, because handing a small model any kind of write or delete changes the
-blast radius of a mistake [@butler-plan].
+blast radius of a mistake.
 
 ## Two kinds of order, one tool
 
@@ -79,7 +76,7 @@ are handled by entirely different code paths, and that split is the core design 
   small model into [@butler-test].
 - **A save order goes to no model at all.** An order with `save` set is handled entirely by
   `save-order.js`: the Familiar writes the exact words and names where they go, and code maps
-  that onto one of five real tools, filling in only the fields the order actually gave
+  that onto one of six real tools, filling in only the fields the order actually gave
   [@save-order-js]. See "Saving: no model between the words and the tool" below.
 
 Both kinds of order can run in the same call, side by side — saves need no model so they start
@@ -153,16 +150,16 @@ with everything spelled out again works the same as a fresh one [@butler-js].
 ## Saving: no model between the words and the tool
 
 Step 2 (0.14.182) shipped differently from how it was originally planned. The plan called for a
-small model to write saves too; a 30-order test across three candidate models (documented in
-`Butler-Plan.md`) found that every one of them filled in details nobody had actually said — one
+small model to write saves too; a 30-order test across three candidate models found that every
+one of them filled in details nobody had actually said — one
 model marked a note about an open window as care-relevant, another invented a title in the
 Familiar's own voice — which became the reason step 2 was built around no model at all
-[@butler-plan]. `save-order.js` maps a save order onto exactly one of five tools —
+[@save-order-js]. `save-order.js` maps a save order onto exactly one of six tools —
 `save_memory`, `save_to_tome`, `schedule_add_reminder`, `schedule_add_task`,
 `schedule_add_event`, or `intention_set` — and fills in only the arguments the order itself
 supplied; a field the order left out stays empty rather than being guessed at, and a field the
 order gave that doesn't apply to the chosen place is named back to the Familiar as unused rather
-than silently dropped [@save-order-js]. `placeOf` infers which of the five places is meant from
+than silently dropped [@save-order-js]. `placeOf` infers which of the six places is meant from
 `to`, falling back to `tome` or `memory` when the order carries no explicit time, since a time
 alone is ambiguous between a reminder, a task, and an event [@save-order-js]. The same save
 repeated within ten minutes is recognized as a slip, not a second wish, and reports back that it
@@ -185,7 +182,8 @@ drop](../decisions/attribution-confidence-degrades-not-drops) already uses elsew
 the fact and marking the subject merely unclear, rather than either guessing a subject or
 discarding a fact that is otherwise solid [@about-whom-js]. `just_us` sets `stays_private` in the
 memory's own metadata: a memory marked this way is never offered to the pass that opens older
-memories for sharing with someone else, and no summary is made from it [@about-whom-js]. Locking
+memories for sharing with someone else, and a summary made from it stays private as well
+[@about-whom-js]. Locking
 every memory the Familiar writes about someone else would mean forgetting its own friends in the
 rooms it knows them from, so only an explicit `just_us` locks a memory this way — being about
 someone other than the ward is not itself a privacy signal [@about-whom-js].
@@ -204,7 +202,8 @@ tool lists independently, by design, rather than inheriting whatever a live turn
 test pins the gate by asserting the tool is offered only when the setting is on and the surface
 itself says the turn is just the ward and the Familiar [@butler-js] [@butler-switch-test]. The
 safety check and the crisis tools never go through the butler either way; they
-are not in `FINDERS` and have no entry in `save-order.js`'s five places [@butler-plan].
+are not in `FINDERS` and have no entry in `save-order.js`'s six places [@butler-js]
+[@save-order-js].
 
 ## Settings surface and visibility
 
