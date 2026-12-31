@@ -13,7 +13,7 @@ process.env.PROTO_FAMILIAR_PHYLACTERY_DISABLED = '1';
 
 const thalamus = await import('../thalamus.js');
 const { executeToolCall } = await import('../cerebellum.js');
-const { wordsOf, hasWord, rankByWords, findByWords, insteadOfNothing } = await import('../src/schedule/schedule-words.js');
+const { wordsOf, hasWord, namesSome, rankByWords, findByWords, insteadOfNothing } = await import('../src/schedule/schedule-words.js');
 
 after(() => {
   try { thalamus.shutdownUnruh?.(); } catch { /* best-effort */ }
@@ -22,6 +22,14 @@ after(() => {
   try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best-effort */ }
 });
 const find = (args, ctx = { wardPrivate: true }) => executeToolCall('schedule_find', JSON.stringify(args), ctx);
+
+test('a third of a title is enough for a closer look', () => {
+  assert.equal(namesSome('Mend the bike tyre', 'Still flat, that tyre?'), true);
+  assert.equal(namesSome('Ask Sam to bring the big blue folder over', 'Blue suits you.'), false);
+  assert.equal(namesSome('Tea line — 11:45 (Mon Dec 28)', 'See you Monday, 11 sharp.'), false);
+  assert.equal(namesSome('7:50', 'It is 7:50.'), false);
+  assert.equal(namesSome('', 'Anything.'), false);
+});
 
 test('the words of a search: no filler, no weekday, month or day number', () => {
   assert.deepEqual(wordsOf('Submit the two essays'), ['submit', 'essays']);

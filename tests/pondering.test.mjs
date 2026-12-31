@@ -994,7 +994,35 @@ test('ponderOnce: with no roster, a recipient-bearing tell degrades to a ward te
   } finally { cleanup(); }
 });
 
-// ── Room to think (0.14.190) ─────────────────────────────────────
+// ── Room to think (0.14.190, more since 0.14.191) ────────────────
+async function roomAsked(t, answer) {
+  const { dir, cleanup } = tempTomesDir();
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const { max_tokens } = JSON.parse(body); asked.push(max_tokens);
+    const no = answer(max_tokens);
+    return no ? new Response(JSON.stringify({ error: { message: no[1] } }), { status: no[0] })
+      : new Response(JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: JSON.stringify({ title: 'T', content: 'I noticed something.' }) } }] }), { status: 200 });
+  });
+  try {
+    const r = await ponderOnce({ topic: { mode: 'reflection', outcomes: [] }, provider: 'nanogpt', apiKey: 'k', model: 'm', tomesDir: dir, callLLM: ponderCaller({ provider: 'nanogpt' }) }).then((x) => x.title, (err) => err.message);
+    return { asked, r };
+  } finally { cleanup(); }
+}
+test('a model that takes less gets asked for less', async (t) => {
+  assert.deepEqual(await roomAsked(t, () => null), { asked: [16000], r: 'T' });
+  assert.deepEqual(await roomAsked(t, (n) => n > 8192 && [400, 'max_tokens must be in [1, 8192]']), { asked: [16000, 8000], r: 'T' });
+  assert.deepEqual(await roomAsked(t, (n) => n > 4096 && [422, 'parameter out of range']), { asked: [16000, 8000, 4000], r: 'T' });
+  assert.deepEqual(await roomAsked(t, (n) => n > 5000 && [402, 'You requested up to 16000 tokens, but can only afford 5000.']), { asked: [16000, 8000, 4000], r: 'T' });
+});
+test('any other failure is not asked again', async (t) => {
+  for (const no of [[429, 'weekly token limit reached'], [401, 'bad key'], [500, 'oops'], [402, 'no balance left']]) {
+    const { asked, r } = await roomAsked(t, () => no);
+    assert.deepEqual(asked, [16000], no[1]); assert.match(r, new RegExp(no[0]));
+  }
+  const { asked, r } = await roomAsked(t, () => [400, 'nope']);
+  assert.deepEqual(asked, [16000, 8000, 4000], 'three refusals, then it gives up'); assert.match(r, /nope/);
+});
 // A thinking model that needs 6,000 tokens before it writes: at 4,000 every
 // reflection came back empty. Through the real call, with the provider stubbed.
 test('a reflection gets room to finish, at the thinking level set on the connection', async (t) => {

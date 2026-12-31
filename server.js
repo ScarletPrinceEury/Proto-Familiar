@@ -178,7 +178,7 @@ import { startModelCall, readModelCalls } from './src/diagnostics/model-log.js';
 import { streamUsageField, isUsageOnlyEvent } from './src/util/stream-usage.js';
 import { readCallEvents } from './src/voice/call-events.js';
 import { catchPromisesAfterTurn } from './src/schedule/promise-catch.js';
-import { settleSaidAfterTurn } from './src/schedule/said-check.js';
+import { settleOwnMessage, settleSaidAfterTurn } from './src/schedule/said-check.js';
 import { SITTING_RESULT_TOOL, noteSitting, readSittingState, runSitting, sittingDue, sittingsPerDay, sortProjects } from './src/pondering/project-sitting.js';
 import { appendJsonl, readJsonlTail } from './src/util/jsonl-log.js';
 import { readStewardshipState, recordRoutineReview } from './src/schedule/stewardship.js';
@@ -653,7 +653,7 @@ async function chatTurn(req, res, rec, priorTurn) {
     // …and what I'd set aside to say is done once I said it, in the reply or
     // along the way. The same look scores what I had in view from my human's list.
     settleSaidAfterTurn({
-      reply: allWordsOf(rounds, replyText), shown: enriched?.nextContactShown, offered: enriched?.surfacedTasks,
+      reply: allWordsOf(rounds, replyText), shown: enriched?.nextContactShown, offered: enriched?.surfacedTasks, earlier: enriched?.surfacedEarlier,
       surface: voiceMode ? 'voice' : 'web', sessionId: sessionInfo?.sessionId ?? null,
     });
   };
@@ -8212,6 +8212,7 @@ function startReachout() {
       if (enq?.id && !enq?.deduped) {
         recordReachOut({ message, about, why, channel: 'ward-banner', source })
           .catch(err => console.error('[reachout] recordReachOut failed:', err?.message ?? err));
+        settleOwnMessage({ text: message, surface: 'reach-out' });   // did I bring up something from their list?
       }
       // Saying it was the whole action of a tell, so the knock closes it.
       if (enq?.id && !enq?.deduped && tell?.id) {
@@ -8640,6 +8641,7 @@ async function noticingDeliberate({ situationReport, threatTier, quietHours, con
           channel: 'noticing',
           source: noticingSource,
         }).catch(err => console.error('[noticing] recordReachOut failed:', err?.message ?? err));
+        settleOwnMessage({ text: msg, surface: 'noticing' });
         effectiveNames.push(name);
         // Saying a waiting tell is the whole of it, so sending closes it
         // (0.14.164, the warm reach-out's tellId, from a quiet moment). Only

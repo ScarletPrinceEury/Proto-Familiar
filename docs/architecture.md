@@ -1258,9 +1258,12 @@ A try that fails waits before the next one: 5, 15, 30, then every 60 minutes
 reflection has its own wait, so a stuck one doesn't hold up ordinary
 pondering. Before, a failed try was repeated on every one-minute tick, and a
 reflection that spent its whole answer on thinking did that for as long as it
-kept failing. The call (`ponderCaller`) gets 8000 tokens and the thinking
-level set on the connection. A reflection that didn't finish is in
-`logs/reflection-events.jsonl` as `{ failed, error, retryInMs }`, and the
+kept failing. The call (`ponderCaller`) gets 16,000 tokens (`PONDER_ROOM`,
+0.14.191; a thinking model can use up nearly all of 8000) and the thinking
+level set on the connection. A model that refuses that much is asked for 8000,
+then 4000; any other failure goes to the wait above. There is no longer deadline
+for it: Node's fetch gives up on a silent answer after five minutes anyway. A
+reflection that didn't finish is in `logs/reflection-events.jsonl` as `{ failed, error, retryInMs }`, and the
 status line in the Temporal editor counts those.
 
 **`pondering-consolidate.js`** — the ponderings tome's rollup (2026-09, the
@@ -3607,8 +3610,9 @@ LLM returns:
 | `resolution === 'cancelled'` | `cancelled` |
 | `resolution === 'carried_forward'` | `deferred` |
 | `resolution === 'fired'` (reminder) | `fired` |
-| unresolved + offered > 24h ago + `raised === true`, a task | `unresponded` |
+| unresolved + `raised === true` + 24h since I said it, a task | `unresponded` |
 | the same, an event or a reminder (nobody ticks those off) | `brought_up` |
+| left out then, but said later, on a newer offer of the same thing | `raised_later` (kept on file, never handed to a reflection) |
 | unresolved + offered > 24h ago + `raised === false` | `not_raised` |
 | unresolved + offered > 24h ago + `raised === null` | `couldnt_tell` |
 | unresolved + < 24h | left null, re-checked next turn |
@@ -3620,7 +3624,8 @@ Once tagged, an event's `outcome` is immutable — the LLM later reasons about a
 **`raised` tagging (rebuilt in 0.14.187)** is a separate, earlier tag on the same event: did the Familiar *say* something about it in the turn it was offered? Until 0.14.187 this looked for the exact title in the reply, on the web only. Titles are hardly ever said word for word, and Discord was never looked at, so nearly everything read as "never brought up" and reflections learned from that. Now:
 - `enrich()` mints an id per offer and returns `surfacedTasks` (`{id, label, type, offerId}`), only on a turn my human is talking on (`liveTurn && wardSpeaking`). A chat with a listed speaker or Claude Code still shows the block, records nothing and uses up no rest.
 - After the reply, `settleSaidAfterTurn` (said-check.js) takes them as `offered`, with everything said that turn (`allWordsOf`: words beside tool calls count). A title said whole is a yes; a reply with next to nothing in it is a no; everything else goes into the **one** small question the said check may already be asking. No answer → `null`, which becomes `couldnt_tell`, never "I kept quiet". Neither side can fail the other. Log: `brought_up` / `not_brought_up` / `unclear` in `logs/said-events.jsonl`.
-- `tagRaised` keeps the answer on that very offer; the first answer stands.
+- `tagRaised` keeps the answer on that very offer; the first answer stands, except that a "no" becomes a "yes" when it's said later (next point). A "yes" never becomes a "no", and a closed offer is never touched.
+- **Said later counts too (0.14.191).** An item is in view for one turn and then rests, so it's often said a few replies later, or in a message the Familiar starts. `getOpenOffers` gives the newest open offer of each thing from the last day that hasn't been raised; `enrich()` returns them as `surfacedEarlier`, and `settleOwnMessage` reads them for the Familiar's own messages. Code first checks whether at least a third of the title's words are there (`namesSome`), at most eight go into the same small question, and only a "yes" is written. Saying it once settles the older open offers of that thing as `raised_later`, so one mention is neither several mentions nor a string of silences. A title in another language than the message isn't recognised here; the turn's own offers always are asked about. Log: `brought_up_later`. None of this changes what is shown or when: the rest times read only `at`.
 - Older rows filed as `not_raised` with nothing behind them read back as `couldnt_tell` (`getNewOutcomesSinceLastReflection`).
 
 | Surface | Scored |
@@ -3630,7 +3635,9 @@ Once tagged, an event's `outcome` is immutable — the LLM later reasons about a
 | Discord, my human in the DM or a room that's only ours | yes, end of `handleTurn` |
 | Discord villager / ambient / revisit turns | N/A (no block there) |
 | Listed web speakers, Claude Code bridge | no: shown, not counted |
-| Noticing, triage, reach-out | N/A (no offers recorded) |
+| Noticing (`reach_out_to_ward`), warm reach-out to my human | yes, what I had in view earlier (`settleOwnMessage`); they record no offers of their own |
+| Silence-triage check-ins | no: that path is safety code and stays as it is |
+| Reminders, event alerts, relays, messages to a villager | no: not me bringing something up with my human |
 
 **Reminders that ring by themselves aren't offered** (`ringsByItself`, 0.14.187): a timed one still to come, while the reminders loop is on. They stay in the briefing under "Reminders set to fire". Silence triage picks its own candidates with the same rest times, so when one *would* have been on the list, `noteStillInView` keeps that moment in `in_view` (same file, pruned after a day) and `getRecentOfferInfo` merges it: triage sees what it always saw.
 
@@ -4634,7 +4641,8 @@ to keep how far it got; habits sat in the to-do list; and text was cut at 400 ch
   "say" ones the reply said. Clear cases are settled by shared words; the rest get one small question
   (`src/util/small-model.js`, memorization connection). No answer → the doubtful ones rest until the
   next conversation, so nothing is asked twice in a row. Log: `logs/said-events.jsonl`. Since 0.14.187
-  the same question also covers which things from my human's list I brought up (see "`raised` tagging").
+  the same question also covers which things from my human's list I brought up (see "`raised` tagging"),
+  since 0.14.191 also the ones I had in view earlier that day and my own messages.
 - **One or two at a time.** `NEXT_CONTACT_CAP` = 2, dated asks first (`namesADay`), then the ones
   that have come up in the fewest conversations. Unruh counts showings (`shown_in_contact`,
   `contacts_shown`); one comes up on 3 turns of a conversation at most, then rests.

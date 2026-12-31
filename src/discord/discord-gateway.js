@@ -3869,7 +3869,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   // only ours, which can be a server channel as well as the DM.
   settleSaidAfterTurn({
     reply: alreadySaid || allWordsOf(roundsThisTurn, rawReply),
-    shown: enriched?.nextContactShown, offered: enriched?.surfacedTasks,
+    shown: enriched?.nextContactShown, offered: enriched?.surfacedTasks, earlier: enriched?.surfacedEarlier,
     surface: 'discord', sessionId: session?.sessionId ?? null,
   });
   settleHeldThoughts({ reply: saidThisTurn, shown: heldThoughts, name: decision.villager?.name, sessionId: session?.sessionId ?? null, drop: dropVillagerTell });

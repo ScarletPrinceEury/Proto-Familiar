@@ -339,9 +339,12 @@ The heading must be a single markdown heading line starting with "## ". In edge_
 // model spends tokens on chain-of-thought first, so the cap is generous (a cap
 // is free for non-thinking models — they stop when done). Shared helper owns
 // the reasoning-model handling + empty-content diagnostics.
-// The same room memory work gets. At 4000 a thinking model regularly spent all of
-// it on a reflection before writing a word (0.14.190).
-const PONDER_MAX_TOKENS = 8000;
+// How much room an answer gets. A thinking model can spend 8000 on a reflection
+// before it writes a word. The smaller sizes are for a model that refuses the
+// bigger one: some take less, and on a small local one the prompt and the answer
+// share the same space (0.14.191). A refusal comes at once and costs nothing.
+const PONDER_ROOM = [16_000, 8_000, 4_000];
+const refusedTheRoom = (err) => [400, 413, 422].includes(err?.status) || (err?.status === 402 && /token/i.test(err.message));
 export async function defaultCallLLM({ provider, apiKey, model, baseUrl, prompt, identity = '', reasoningEffort = null }) {
   // The pondering prompt is the Familiar's own first-person thinking, so it
   // rides as a system message with a bare user cue (see familiarDeliberationMessages),
@@ -349,11 +352,14 @@ export async function defaultCallLLM({ provider, apiKey, model, baseUrl, prompt,
   // `identity` (optional) is the persona/static block — passed for consolidation
   // so the fold reads its own month AS itself, not as an outside roleplay request
   // it then interrogates. Empty by default (the interest-ponder path is unchanged).
-  return callProviderChat({
-    provider, apiKey, model, baseUrl,
-    messages: familiarDeliberationMessages({ identity, body: prompt, cue: '(a quiet moment to think)' }),
-    temperature: 0.7, maxTokens: PONDER_MAX_TOKENS, reasoningEffort, where: 'pondering',
-  });
+  const messages = familiarDeliberationMessages({ identity, body: prompt, cue: '(a quiet moment to think)' });
+  for (const maxTokens of PONDER_ROOM) {
+    try {
+      return await callProviderChat({ provider, apiKey, model, baseUrl, messages, temperature: 0.7, maxTokens, reasoningEffort, where: 'pondering' });
+    } catch (err) {
+      if (maxTokens === PONDER_ROOM.at(-1) || !refusedTheRoom(err)) throw err;
+    }
+  }
 }
 
 /** The call for one saved connection, at the thinking level my human set on it. */

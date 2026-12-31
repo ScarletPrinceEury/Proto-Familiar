@@ -20,6 +20,12 @@
  * rides the same question, so a turn never costs two. Here not knowing is fine:
  * the app keeps "couldn't tell", never "I kept quiet". Either side can fail
  * without the other noticing.
+ *
+ * An item is in view for one turn and then rests, so I often bring it up a few
+ * replies later, or write first (a quiet moment, a warm reach-out). That counts
+ * too (0.14.191): what I had in view in the last day is looked at whenever what
+ * I say has a third of its title in it. Only a "yes" is kept there; not saying
+ * it again is no news.
  */
 import path from 'node:path';
 import { REPO_ROOT } from '../../repo-root.js';
@@ -28,7 +34,10 @@ import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { substituteMacros } from '../../macros.js';
 import { appendJsonl } from '../util/jsonl-log.js';
 import { contentWords } from '../pondering/interest-plans.js';
-import { tagRaised } from '../pondering/surface-events.js';
+import { getOpenOffers, tagRaised } from '../pondering/surface-events.js';
+import { namesSome } from './schedule-words.js';
+
+const EARLIER_MAX = 8;
 
 // Words every ask is made of, on top of the shared filler list.
 const ASKING = new Set(['ask', 'asking', 'tell', 'telling', 'human', 'once', 'lightly', 'gently', 'whether', 'them', 'they', 'her', 'his', 'him', 'she', 'you', 'your', 'have', 'has', 'does', 'did', 'share', 'bring', 'something', 'when', 'want']);
@@ -85,31 +94,38 @@ export function parseSaid(text, asked, key = 'said') {
 }
 
 /** Keep which of the offered ones I brought up. Never throws. For the log: ids by answer. */
-async function keepBroughtUp(offered, verdict, d) {
-  const ids = (v) => offered.filter((o) => verdict.get(o.offerId) === v).map((o) => o.id);
+async function keepBroughtUp(offered, before, verdict, d) {
+  const ids = (list, v) => list.filter((o) => verdict.get(o.offerId) === v).map((o) => o.id);
+  const later = before.filter((o) => verdict.get(o.offerId) === 'yes');
   try {
-    await d.tagRaised(offered.map((o) => ({ offerId: o.offerId, raised: { yes: true, no: false }[verdict.get(o.offerId)] ?? null })));
+    await d.tagRaised([...offered, ...later].map((o) => ({ offerId: o.offerId, raised: { yes: true, no: false }[verdict.get(o.offerId)] ?? null })));
   } catch (err) { console.warn("[said-check] couldn't keep what I brought up:", err?.message ?? err); }
-  return { brought_up: ids('yes'), not_brought_up: ids('no'), unclear: ids('maybe') };
+  return {
+    ...(offered.length ? { brought_up: ids(offered, 'yes'), not_brought_up: ids(offered, 'no'), unclear: ids(offered, 'maybe') } : {}),
+    ...(before.length ? { brought_up_later: later.map((o) => o.id) } : {}),
+  };
 }
 
 /**
  * After a live turn: close the "say" ones this reply said, and score the ones
  * from my human's list I had in view. `reply` is all I said this turn, `shown`
- * and `offered` ({ id, label, offerId }) what the turn had in front of me.
+ * and `offered` ({ id, label, offerId }) what the turn had in front of me,
+ * `earlier` what I had in view in the last day (getOpenOffers).
  * Fire-and-forget from the turn paths; never throws.
  */
-export async function settleSaidAfterTurn({ reply, shown, offered = [], to = 'my human', surface = 'web', sessionId = null, deps = {} } = {}) {
+export async function settleSaidAfterTurn({ reply, shown, offered = [], earlier = [], to = 'my human', surface = 'web', sessionId = null, deps = {} } = {}) {
   try {
     const items = (Array.isArray(shown) ? shown : []).filter((i) => i?.id && i.closes === 'said');
     const inView = (Array.isArray(offered) ? offered : []).filter((o) => o?.id && o.offerId);
     const text = stripLlmTimestamps(String(reply ?? '')).trim();
-    if ((!items.length && !inView.length) || !text) return { said: [], left: [], resting: [] };
+    const before = (Array.isArray(earlier) ? earlier : [])
+      .filter((o) => o?.id && o.offerId && !inView.some((v) => v.id === o.id) && namesSome(o.label, text)).slice(0, EARLIER_MAX);
+    if ((!items.length && !inView.length && !before.length) || !text) return { said: [], left: [], resting: [] };
     const d = { ...(await defaults()), ...deps };
     const verdict = new Map(items.map((i) => [i.id, saidByWords(i.what, text)]));
     const unsure = items.filter((i) => verdict.get(i.id) === 'maybe');
-    const raised = new Map(inView.map((o) => [o.offerId, broughtUpByWords(o.label, text)]));
-    const unsureOffers = inView.filter((o) => raised.get(o.offerId) === 'maybe');
+    const raised = new Map([...inView, ...before].map((o) => [o.offerId, broughtUpByWords(o.label, text)]));
+    const unsureOffers = [...inView, ...before].filter((o) => raised.get(o.offerId) === 'maybe');
     let answer = null;
     if (unsure.length || unsureOffers.length) {
       try {
@@ -118,10 +134,10 @@ export async function settleSaidAfterTurn({ reply, shown, offered = [], to = 'my
       } catch (err) { console.warn('[said-check] could not ask:', err?.message ?? err); }
     }
     let scored = {};
-    if (inView.length) {
+    if (inView.length || before.length) {
       const named = parseSaid(answer, unsureOffers.map((o) => o.id), 'brought_up');
       if (named) unsureOffers.forEach((o) => raised.set(o.offerId, named.includes(o.id) ? 'yes' : 'no'));
-      scored = await keepBroughtUp(inView, raised, d);
+      scored = await keepBroughtUp(inView, before, raised, d);
       if (!items.length) {
         await d.log({ surface, sessionId, ...scored, asked: unsureOffers.length });
         return { said: [], left: [], resting: [] };
@@ -147,6 +163,19 @@ export async function settleSaidAfterTurn({ reply, shown, offered = [], to = 'my
     return { said, left, resting };
   } catch (err) {
     console.warn('[said-check] failed (nothing closed):', err?.message ?? err);
+    return { said: [], left: [], resting: [], error: err?.message ?? String(err) };
+  }
+}
+
+/**
+ * The same look at a message of my own to my human, one they didn't write to me
+ * first for. Fire-and-forget; never throws.
+ */
+export async function settleOwnMessage({ text, surface, deps = {} } = {}) {
+  try {
+    return await settleSaidAfterTurn({ reply: text, earlier: await (deps.openOffers ?? getOpenOffers)(), surface, deps });
+  } catch (err) {
+    console.warn('[said-check] failed on a message of my own:', err?.message ?? err);
     return { said: [], left: [], resting: [], error: err?.message ?? String(err) };
   }
 }
