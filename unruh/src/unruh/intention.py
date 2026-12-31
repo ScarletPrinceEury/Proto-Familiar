@@ -31,9 +31,11 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from datetime import date, datetime
 from typing import Any
 
 from .db import insert_with_slug_retry, now_iso, to_local_naive
+from .phases import fits, marked_run, open_run, phase_matches, plain, resolve_phase, seen_to
 
 # ── Allowed values (surfaced so the MCP layer + tests validate without
 # re-typing strings) ─────────────────────────────────────────────────
@@ -139,45 +141,36 @@ def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
 # ── Writes ────────────────────────────────────────────────────────────
 
 
-def phase_matches(trigger_phase: str | None, current_label: str | None) -> bool:
-    """Forgiving phase-trigger match. The Familiar types a day-part word
-    ('evening'); the ward's routine phase carries a real, possibly custom label
-    ('Evening wind-down'). Match case-insensitively, and either way as a
-    substring — so a generic trigger still fires against a specifically-named
-    phase, and a legacy round starts working without being re-created. Empty on
-    either side is no match. (This is the due-time safety net; set_intention
-    also canonicalises the label up front — see resolve_phase.)"""
-    t = (trigger_phase or "").strip().lower()
-    c = (current_label or "").strip().lower()
-    if not t or not c:
-        return False
-    return t == c or t in c or c in t
-
-
-def resolve_phase(typed: str, available_labels: list[str]) -> tuple[str, bool]:
-    """Resolve a typed phase word to a real routine-phase label at SET time, so
-    a round is stored against the exact label it will later be checked against.
-    Case-insensitive exact wins; else a unique substring match (either
-    direction). Returns (canonical_label, matched). No or ambiguous match keeps
-    the typed word and matched=False, so the caller can warn the Familiar rather
-    than silently create an unfulfillable trigger."""
-    t = (typed or "").strip()
-    tl = t.lower()
-    labels = [l.strip() for l in (available_labels or []) if isinstance(l, str) and l.strip()]
-    exact = [l for l in labels if l.lower() == tl]
-    if exact:
-        return exact[0], True
-    subs = [l for l in labels if tl and (tl in l.lower() or l.lower() in tl)]
-    if len(subs) == 1:
-        return subs[0], True
-    return t, False
-
-
 def _too_long(name: str, text: str, cap: int) -> str | None:
     """A refusal that says how long it is, or None when it fits."""
     if len(text) <= cap:
         return None
     return f"{name} is {len(text)} characters and I can keep {cap}. Nothing was saved."
+
+
+# A day without a time is that day's morning (the same 08:00 as a promise caught
+# from chat, promise-time.js), never midnight.
+MORNING = "08:00:00"
+
+
+def read_at(raw: Any) -> str | None:
+    """A trigger's date and time as local-naive, or None when it can't be read.
+    One that can't be read used to be stored as it was and never came up."""
+    text = str(raw or "").strip()
+    try:
+        return f"{date.fromisoformat(text).isoformat()}T{MORNING}"
+    except ValueError:
+        pass
+    local = to_local_naive(text)
+    try:
+        return datetime.fromisoformat(local or "").isoformat(timespec="seconds")
+    except ValueError:
+        return None
+
+
+def _kept(trig: dict[str, Any]) -> dict[str, Any]:
+    """The trigger as it was stored, for telling me what I really set."""
+    return {"kind": trig["kind"], "at": trig["at"], "phase": trig["phase"], "recurring": bool(trig["recurring"])}
 
 
 def _parse_trigger(trigger: dict | None, available_phases: list[str] | None) -> dict[str, Any]:
@@ -187,29 +180,36 @@ def _parse_trigger(trigger: dict | None, available_phases: list[str] | None) -> 
     kind = trig.get("kind", "none")
     if kind not in TRIGGER_KINDS:
         return {"ok": False, "error": f"trigger.kind must be one of {sorted(TRIGGER_KINDS)}"}
-    at = to_local_naive(trig.get("at")) if kind == "at" else None
-    if kind == "at" and not at:
-        return {"ok": False, "error": "trigger.at is required (local ISO) when kind='at'"}
+    at = None
+    if kind == "at":
+        raw = str(trig.get("at") or "").strip()
+        if not raw:
+            return {"ok": False, "error": "trigger.at is required (local ISO) when kind='at'"}
+        at = read_at(raw)
+        if not at:
+            return {"ok": True, "kind": "none", "at": None, "phase": None, "recurring": 0, "unreadable": raw[:60],
+                    "warning": f"I couldn't read '{raw[:60]}' as a date, so this has no time and won't come up on its own. "
+                               "Dates go like 2027-01-04T09:00:00."}
     phase = (trig.get("phase") or "").strip() or None if kind == "phase" else None
     if kind == "phase" and not phase:
         return {"ok": False, "error": "trigger.phase is required when kind='phase'"}
     # Canonicalise a phase round to a real routine-phase label at set time, so it
-    # is stored against the exact label intentions_due checks — and, when nothing
-    # matches, warn instead of silently creating a round that can never fire.
+    # is stored against the exact label intentions_due checks. A word that fits
+    # several comes up in the first of them each day; one that fits none would
+    # never come up, so I hear about that. None = the routine couldn't be
+    # read, which is no reason to claim anything about it.
     warning = None
     if kind == "phase" and phase and available_phases is not None:
         phase, matched = resolve_phase(phase, available_phases)
-        if not matched:
-            labs = ", ".join(sorted({l.strip() for l in available_phases if isinstance(l, str) and l.strip()}))
-            warning = (
-                f"No routine phase matches '{phase}', so this round won't fire until one does. "
-                + (f"Your phases right now: {labs}. Tie it to one of those, or add a '{phase}' phase to the routine."
-                   if labs else "There are no routine phases defined yet — add one (e.g. an evening block) and this round will start firing.")
-            )
+        if not matched and not fits(phase, available_phases):
+            labs = ", ".join(dict.fromkeys(l.strip() for l in available_phases if isinstance(l, str) and l.strip()))
+            warning = (f"There's no '{phase}' in the routine, so this won't come up on its own. "
+                       + (f"The times of day there are: {labs}. " if labs else "There are no times of day in it at all. ")
+                       + "A day and time works too.")
     # recurring only means anything for a phase round; force 0 otherwise so a
     # one-shot 'at' can't accidentally read as re-firing.
     recurring = 1 if (kind == "phase" and trig.get("recurring")) else 0
-    return {"ok": True, "kind": kind, "at": at, "phase": phase, "recurring": recurring, "warning": warning}
+    return {"ok": True, "kind": kind, "at": at, "phase": phase, "recurring": recurring, "warning": warning, "unreadable": None}
 
 
 def set_intention(
@@ -274,9 +274,11 @@ def set_intention(
                      source, visibility, closes_clean, ts, ts),
         label=what_clean, kind="intention",
     )
-    result = {"ok": True, "id": new_id}
+    result = {"ok": True, "id": new_id, "trigger": _kept(trig)}
     if trig["warning"]:
         result["warning"] = trig["warning"]
+    if trig["unreadable"]:
+        result["unreadable"] = trig["unreadable"]
     return result
 
 
@@ -318,6 +320,10 @@ def update_intention(
         trig = _parse_trigger(trigger, available_phases)
         if not trig["ok"]:
             return trig
+        if trig["unreadable"]:
+            # Changing one keeps the time it has rather than losing it to a typo.
+            return {"ok": False, "error": f"I couldn't read '{trig['unreadable']}' as a date, so nothing was changed. "
+                                          "Dates go like 2027-01-04T09:00:00."}
         warning = trig["warning"]
         sets.append("trigger_kind=?, trigger_at=?, trigger_phase=?, recurring=?, last_fired_date=NULL")
         params += [trig["kind"], trig["at"], trig["phase"], trig["recurring"]]
@@ -333,7 +339,8 @@ def update_intention(
         f"UPDATE intentions SET {', '.join(sets)} WHERE id=? AND status='active'",
         (*params, id),
     )
-    return {"ok": True, "updated": cur.rowcount, **({"warning": warning} if warning else {})}
+    return {"ok": True, "updated": cur.rowcount, **({"trigger": _kept(trig)} if trigger is not None else {}),
+            **({"warning": warning} if warning else {})}
 
 
 def record_sitting(
@@ -406,16 +413,18 @@ def complete_intention(
 
 def mark_fired(
     conn: sqlite3.Connection, *, id: str, now: str | None = None, note: str | None = None,
+    phases: list | None = None,
 ) -> dict[str, Any]:
     """Record that this occurrence fired, for per-occurrence dedup. Stamps
-    last_fired_date with today's local date so `intentions_due` won't re-offer
+    last_fired_date with today's local date (for a round, the day its run
+    started: phases.marked_run) so `intentions_due` won't re-offer
     the same occurrence (a recurring round re-fires next day; a one-shot never
     re-fires once stamped). Firing is NOT completing — the Familiar still
     calls complete_intention when the intention is genuinely done. On a
     practice it's one more time I caught it: each one is kept with its few
     words, and the result carries the count. Returns {ok, updated, marks?}."""
     ts = now_iso()
-    row = conn.execute("SELECT trigger_kind, marks_json FROM intentions WHERE id=?", (id,)).fetchone()
+    row = conn.execute("SELECT trigger_kind, trigger_phase, marks_json FROM intentions WHERE id=?", (id,)).fetchone()
     if row is not None and row["trigger_kind"] == "practice":
         marks = json.loads(row["marks_json"] or "[]")
         marks.append({"at": to_local_naive(now) or ts, **({"note": note.strip()[:300]} if (note or "").strip() else {})})
@@ -424,9 +433,12 @@ def mark_fired(
             (json.dumps(marks[-MAX_MARKS:]), ts, id),
         )
         return {"ok": True, "updated": cur.rowcount, "marks": len(marks)}
+    day = _today_local(now)
+    if row is not None and row["trigger_kind"] == "phase":
+        day = marked_run(row["trigger_phase"], phases, to_local_naive(now) or ts) or day
     cur = conn.execute(
         "UPDATE intentions SET last_fired_date=?, updated_at=? WHERE id=?",
-        (_today_local(now), ts, id),
+        (day, ts, id),
     )
     return {"ok": True, "updated": cur.rowcount}
 
@@ -462,6 +474,7 @@ def intentions_due(
     *,
     now: str | None = None,
     current_phase_label: str | None = None,
+    phases: list | None = None,
 ) -> list[dict[str, Any]]:
     """Active intentions whose TRIGGER TIMING is satisfied right now. The
     caller still applies the `condition` gate (returned on each) using live
@@ -470,9 +483,11 @@ def intentions_due(
     Timing rules:
       - kind='at': trigger_at <= now, and not already fired (last_fired_date
         is NULL — a one-shot 'at' fires once; a stamp retires it from due).
-      - kind='phase': trigger_phase == current_phase_label. Recurring rounds
-        are due when last_fired_date != today (once per day the phase runs);
-        a non-recurring phase intention is due until it has ever fired.
+      - kind='phase': its phase is on (`phases`, the routine), whatever else is
+        on at the same time. Recurring rounds are due once per run of it; a
+        non-recurring phase intention is due until it has ever fired.
+        `current_phase_label` alone still counts, for a phase whose times
+        can't be read.
       - kind='on_next_contact': never time-due here. They come back at a
         contact instead, through next_contact_due (temporal_context, on my
         human's own live turns only). Noticing reads this function, so keeping
@@ -485,6 +500,7 @@ def intentions_due(
     """
     now = now or now_iso()
     today = _today_local(now)
+    local = to_local_naive(now) or now
     out: list[dict[str, Any]] = []
     rows = conn.execute("SELECT * FROM intentions WHERE status='active'").fetchall()
     for row in rows:
@@ -493,13 +509,40 @@ def intentions_due(
             if row["trigger_at"] and row["trigger_at"] <= now and not row["last_fired_date"]:
                 out.append(_row_to_dict(row))
         elif kind == "phase":
-            if phase_matches(row["trigger_phase"], current_phase_label):
+            run = open_run(row["trigger_phase"], phases, local)
+            if not run and phase_matches(row["trigger_phase"], current_phase_label):
+                run = today
+            if run:
                 if row["recurring"]:
-                    if row["last_fired_date"] != today:
+                    if not seen_to(row["last_fired_date"], run, local):
                         out.append(_row_to_dict(row))
                 elif not row["last_fired_date"]:
                     out.append(_row_to_dict(row))
     return out
+
+
+def without_a_time(conn: sqlite3.Connection, labels: list[str]) -> list[dict[str, Any]]:
+    """Active intentions tied to a time of day that isn't in the routine
+    (`labels`), so nothing will ever bring them up."""
+    rows = conn.execute(
+        "SELECT id, what, trigger_phase FROM intentions WHERE status='active' AND trigger_kind='phase' ORDER BY created_at",
+    ).fetchall()
+    return [{"id": r["id"], "what": r["what"], "phase": r["trigger_phase"]} for r in rows if not fits(r["trigger_phase"], labels)]
+
+
+def follow_rename(conn: sqlite3.Connection, *, old: str, new: str, labels: list[str]) -> int:
+    """A time of day got a new name: what was tied to the old one goes along.
+    `labels` is the routine after the rename. Another phase that still has the
+    old name keeps them, and a loose word ('evening') stays while it fits."""
+    if old.strip().lower() in {l.strip().lower() for l in labels}:
+        return 0
+    moved = 0
+    for r in conn.execute("SELECT id, trigger_phase FROM intentions WHERE status='active' AND trigger_kind='phase'").fetchall():
+        mine = plain(r["trigger_phase"]) == plain(old) and bool(plain(old)) or r["trigger_phase"].strip().lower() == old.strip().lower()
+        if mine or (phase_matches(r["trigger_phase"], old) and not fits(r["trigger_phase"], labels)):
+            conn.execute("UPDATE intentions SET trigger_phase=? WHERE id=?", (new.strip(), r["id"]))
+            moved += 1
+    return moved
 
 
 def next_contact_due(

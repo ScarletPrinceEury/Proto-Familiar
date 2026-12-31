@@ -1867,6 +1867,7 @@ import { checkCanaries, formatCanaryBlock, recordCanaryStates } from './src/memo
 import { syncSpineState, stripSensitiveScheduleNodes } from './src/safety/spine-states.js';
 import { takeRetiredLimitsNote } from './src/self/retired-limits.js';
 import { takeHeldNote } from './src/safety/noticing-held.js';
+import { takeWithoutTimeNote } from './src/schedule/rounds-without-time.js';
 
 /** Sort identity files by a predefined order, alphabetical for unknowns. */
 function sortFiles(files, order) {
@@ -2339,7 +2340,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       // Intentions are my own private cognition (Initiative Pass 3) — never
       // surfaced on a gated (villager) turn. The ward-facing rounds view is
       // separately visibility-controlled; a villager sees nothing of them.
-      if (gated && temporalPayload) temporalPayload.intentions_due = [];
+      if (gated && temporalPayload) { temporalPayload.intentions_due = []; temporalPayload.rounds_without_time = null; }
       // Next-contact items: never on a gated turn (belt and braces: Unruh only
       // lists them when a contact was passed). Capped here, so the 'said' ones
       // marked below are exactly the ones this turn shows.
@@ -2993,6 +2994,13 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       heldNoticingBlock = await takeHeldNote({ timeZone: wardTimeZoneSetting() });
     }
 
+    // Tied to a time of day that isn't there, or a date that couldn't be read:
+    // nothing will bring those up, so I hear about each one once.
+    let withoutTimeBlock = '';
+    if (liveTurn && !staticOnly && !gated) {
+      withoutTimeBlock = await takeWithoutTimeNote(temporalPayload?.rounds_without_time ?? null);
+    }
+
     // Organ-status readout: which context organs delivered this turn. Gated by
     // organStatusBlock ('degraded' default → shown only when one is down;
     // 'always'; 'off'). Ward-private, non-static turns only. Phylactery/Unruh
@@ -3047,6 +3055,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
     if (disclosureBlock)        dynamicSections.push(disclosureBlock);
     if (retiredLimitsBlock)     dynamicSections.push(retiredLimitsBlock);
     if (heldNoticingBlock)      dynamicSections.push(heldNoticingBlock);
+    if (withoutTimeBlock)       dynamicSections.push(withoutTimeBlock);
     if (careFactsBlock)         dynamicSections.push(careFactsBlock);
     if (careBlock)              dynamicSections.push(careBlock);
     if (stewardshipBlock)       dynamicSections.push(stewardshipBlock);

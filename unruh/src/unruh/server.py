@@ -33,6 +33,7 @@ formatter in thalamus.js / temporal-format.js stays clean.
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -315,9 +316,20 @@ def schedule_update_node(
     """
     try:
         with get_conn() as conn:
+            was = conn.execute("SELECT type, label FROM nodes WHERE id=? AND layer='schedule'", (id,)).fetchone()
             updated = sched.update_node(
                 conn, id=id, label=label, when=when, end=end, payload=payload,
             )
+            # A renamed time of day takes its rounds along; trouble there never
+            # costs the rename.
+            if updated and label is not None and was and was["type"] == "phase" and was["label"].strip() != label.strip():
+                now_there = _phases(conn)
+                if now_there is not None:
+                    try:
+                        intentions_mod.follow_rename(conn, old=was["label"], new=label,
+                                                     labels=[p.get("label") or "" for p in now_there])
+                    except Exception as e:
+                        print(f"[unruh] rounds didn't follow the rename: {e}", file=sys.stderr)
         return {"ok": True, "updated": updated}
     except ValueError as e:
         return _err(str(e))
@@ -992,6 +1004,14 @@ def session_mark_handoff_consumed(id: str) -> dict[str, Any]:
 # ── Intentions (Initiative Pass 3) ────────────────────────────────────
 
 
+def _phases(conn) -> list[dict[str, Any]] | None:
+    """Every live phase, or None when they can't be read."""
+    try:
+        return sched.list_phases(conn)
+    except Exception:
+        return None
+
+
 def _phase_labels(conn, trigger: dict | None) -> list[str] | None:
     """The ward's real routine-phase labels when `trigger` is a phase round, so
     the typed word can be matched to one (and a miss warned about). None
@@ -1001,7 +1021,7 @@ def _phase_labels(conn, trigger: dict | None) -> list[str] | None:
     try:
         return [p.get("label") for p in sched.list_phases(conn) if p.get("label")]
     except Exception:
-        return []
+        return None   # couldn't read it: say nothing about it
 
 
 @mcp.tool()
@@ -1144,7 +1164,7 @@ def intention_mark_fired(id: str, now: str | None = None, note: str | None = Non
     Returns: {ok, updated, marks?}.
     """
     with get_conn() as conn:
-        return intentions_mod.mark_fired(conn, id=id, now=now, note=note)
+        return intentions_mod.mark_fired(conn, id=id, now=now, note=note, phases=_phases(conn))
 
 
 @mcp.tool()
@@ -1160,7 +1180,7 @@ def intention_due(now: str | None = None) -> dict[str, Any]:
     with get_conn() as conn:
         phase = sched.current_phase(conn, at=now)
         return {"ok": True, "due": intentions_mod.intentions_due(
-            conn, now=now, current_phase_label=(phase or {}).get("label"),
+            conn, now=now, current_phase_label=(phase or {}).get("label"), phases=_phases(conn),
         )}
 
 
@@ -1409,13 +1429,18 @@ def temporal_context(now: str | None = None, mode: str | None = None, contact_si
         # per-turn call — a payoff turn instead of a standalone request. The
         # Node side applies the live-signal `condition` gate before rendering.
         # Empty unless something is genuinely due.
+        all_phases = _phases(conn)
         intentions_due = intentions_mod.intentions_due(
-            conn, now=now, current_phase_label=(phase or {}).get("label"),
+            conn, now=now, current_phase_label=(phase or {}).get("label"), phases=all_phases,
         )
         # Next-contact intentions (D2 step 1): only when the chat path says a
         # contact is under way on my human's own live turn. The habits I'm
         # working on ride the same call: the Node side shows at most one.
         intentions_next_contact, intentions_practice = [], []
+        # What's tied to a time of day the routine doesn't have. None when the
+        # routine couldn't be read: that says nothing about them.
+        rounds_without_time = None if all_phases is None else intentions_mod.without_a_time(
+            conn, [p.get("label") or "" for p in all_phases])
         if contact_since:
             intentions_next_contact = intentions_mod.next_contact_due(conn, contact_since=contact_since, now=now)
             intentions_practice = intentions_mod.practices(conn)
@@ -1462,6 +1487,7 @@ def temporal_context(now: str | None = None, mode: str | None = None, contact_si
         # and marks the 'said' ones it showed.
         "intentions_next_contact": intentions_next_contact,
         "intentions_practice": intentions_practice,
+        "rounds_without_time": rounds_without_time,
         # M8 bookmarks due to resurface. The chat path reads these to weave in
         # AND to report the engaged/ignored outcome after the reply.
         "bookmarks": bookmarks,

@@ -58,6 +58,8 @@ import {
   listTrackers, readTracker, archiveTracker, dropTracker, trackerReflectionSeries,
   ensureTrackerFromTemplate, createTrackerFromTemplate, listTrackerTemplates, logTrackerEntry, useTrackerItem,
 } from './thalamus.js';
+import { reflectionWhenSection } from './src/pondering/reflection-when.js';
+import { keepUndated } from './src/schedule/rounds-without-time.js';
 import { checkCanaries, readCanaryEvents } from './src/memory/identity-canaries.js';
 // Mood → threat link (T-D.2, ward-signed): a distress mood-send gently raises
 // the threat tier, bounded so mood alone never reaches a crisis tier.
@@ -6284,6 +6286,15 @@ app.delete('/api/temporal/schedule/edge/:id', async (req, res) => {
 
 // Phases (Routine tab) — date-independent; schedule_get_window's
 // time filter misses phases stamped on previous calendar days.
+// What a reflection needs to give something a time. Either half may be missing.
+async function reflectionWhen() {
+  const [ph, held] = await Promise.all([listPhases().catch(() => null), listIntentions({ limit: 500 }).catch(() => null)]);
+  return reflectionWhenSection({
+    now: wardLocalNowISO(readSettingsSync().wardTimeZone || null),
+    phases: ph?.ok === false ? null : ph?.phases, rounds: held?.ok === false ? null : held?.intentions,
+  });
+}
+
 app.get('/api/temporal/phases', async (req, res) => {
   const includeResolved = req.query.includeResolved === '1' || req.query.includeResolved === 'true';
   const limit = Number.isFinite(+req.query.limit) ? +req.query.limit : 200;
@@ -7306,6 +7317,7 @@ function startAutonomousPondering() {
       return {
         mode: 'reflection', outcomes: projected, existingNotes, consequenceEdges, cooccurrences, recentMissedNeeds,
         windowMemories, windowSeries, routineReviewSection, isRoutineReview: !!review,
+        whenSection: await reflectionWhen(),
       };
     },
     // Threads: one hop along a related_to edge, so a ponder can wander from
@@ -7522,6 +7534,10 @@ function startAutonomousPondering() {
         // forget — one failing never blocks the others or the chat path.
         for (const it of (result.intentions ?? [])) {
           setIntention({ ...it, source: 'reflection' })
+            .then(async (r) => {
+              if (r?.unreadable) await keepUndated({ id: r.id, what: it.what, said: r.unreadable });
+              return r;
+            })
             .then(r => console.log(`[pondering] reflection → ${r?.ok !== false ? 'kept intention' : 'failed to keep intention'}: "${String(it.what).slice(0, 60)}"`))
             .catch(err => console.error('[pondering] intention set failed:', err?.message ?? err));
         }
