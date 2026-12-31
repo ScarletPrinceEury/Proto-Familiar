@@ -113,6 +113,9 @@ sources:
   - id: reminder-text-js
     type: file
     path: src/schedule/reminder-text.js
+  - id: schedule-words-js
+    type: file
+    path: src/schedule/schedule-words.js
 ---
 
 # Unruh
@@ -533,6 +536,23 @@ date does not count, and a recurring anchor is not double-counted against its ow
 occurrence) [@schedule-availability-js]. This is the same class of silently-too-narrow default
 [Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off)
 was written to catch, caught here after the fact rather than before.
+
+### Schedule search falls back to word-by-word matching (0.14.189)
+
+`schedule_find` matched a query as one phrase, so a search for "tea order" found nothing against
+an item labeled "Tea: big ORDER, waiting till May" — one word off and the whole search came back
+empty, read by the Familiar as "nothing like this exists" rather than "the exact phrase isn't
+anywhere" [@schedule-words-js]. `src/schedule/schedule-words.js` adds a second pass, used only
+when the phrase search finds nothing: `wordsOf(query)` strips filler words, weekdays, months, and
+bare one- or two-digit numbers, then `findByWords` searches the schedule for each remaining word
+separately and `rankByWords` keeps only items with at least a third of the words, rarest word
+first [@schedule-words-js]. Each result names which of the words it actually has
+(`hasNote`), so a near miss reads as a near miss rather than silently passing for the thing itself.
+`insteadOfNothing` also checks whether a *finished* item matches before falling back to word search
+at all, and says "nothing open matches, but N finished things do" rather than reporting nothing
+[@schedule-words-js]. The fallback is restricted to the ward's own room — a gated villager turn
+keeps the narrower, phrase-only search it already had, the same scope restriction `schedule_find`'s
+detail search uses elsewhere (see the reminder-message section above).
 
 ## The consequence-graph milestone (0.8.107–0.8.108): causal-chain fix
 
