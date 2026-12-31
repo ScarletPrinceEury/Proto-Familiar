@@ -12,7 +12,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import os from 'node:os';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, promises as fsp } from 'node:fs';
 
 import {
   recordSurfaceOffers,
@@ -253,4 +253,15 @@ test('concurrent recordSurfaceOffers calls do not lose data', async () => {
   assert.equal(store.events.length, 10, 'all 10 concurrent offers landed');
   const ids = new Set(store.events.map(e => e.task_id));
   assert.equal(ids.size, 10, 'no duplicates or overwrites');
+});
+
+test('an offer is kept though something is reading the file just then', async () => {
+  await recordSurfaceOffers([{ id: 'tea-t1', label: 'Tea', offerId: 'o1' }], {}, Date.now(), DIR);
+  // On Windows the swap to the new file fails for as long as this is open.
+  const reader = await fsp.open(path.join(DIR, '.surface-events.json'), 'r');
+  const saving = recordSurfaceOffers([{ id: 'cups-t2', label: 'Cups', offerId: 'o2' }], {}, Date.now(), DIR);
+  await new Promise((r) => setTimeout(r, 120));
+  await reader.close();
+  await saving;
+  assert.deepEqual((await loadSurfaceEvents(DIR)).events.map((e) => e.id), ['o1', 'o2']);
 });

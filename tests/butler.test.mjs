@@ -10,10 +10,10 @@ process.env.PROTO_FAMILIAR_UNRUH_DISABLED = '1';
 
 const { runToolCallLoop, composeActiveTools, composeDiscordTools, planNoticingTools, executeToolCall, BUILTIN_TOOLS } = await import('../cerebellum.js');
 const { runOrders, readOrders, butlerOn, BUTLER_TOOL, FINDERS, __forgetOrdersForTest } = await import('../src/butler/butler.js');
-const { createResults, piecesOf, parseMarks, describeCall } = await import('../src/butler/results.js');
+const { createResults, piecesOf, parseMarks, describeCall, marksText } = await import('../src/butler/results.js');
 const { createKnownLinks } = await import('../src/butler/known-links.js');
 const { createPace } = await import('../src/butler/pace.js');
-const { MAX_REQUESTS } = await import('../src/butler/run-order.js');
+const { MAX_REQUESTS, wantsAll } = await import('../src/butler/run-order.js');
 
 beforeEach(() => __forgetOrdersForTest());
 
@@ -97,6 +97,21 @@ test('the same memory found twice comes back once', async () => {
   assert.equal(text.match(/Tea\./g).length, 1);
 });
 
+test('a memory opened by its id counts as the one the search found', async () => {
+  const lines = ['1. (daily/2026-01-02, id tin-m1, 80% match) The tin moved.', '2. (daily/2026-01-03, id jar-m2, 60% match) The jar is blue.'];
+  const r = createResults();
+  r.add({ name: 'recall', args: { query: 'tin' }, text: lines.join('\n'), items: lines.map((text, i) => ({ text, key: `memory:${['tin-m1', 'jar-m2'][i]}`, head: ['tin-m1: The tin moved.', 'jar-m2: The jar is blue.'][i] })) });
+  const view = r.add({ name: 'read_memory_by_id', args: { id: 'tin-m1' }, text: 'Memory tin-m1 (daily/2026-01-02):\nThe tin moved.', items: [{ of: 'memory:tin-m1' }] });
+  assert.match(view, /^\[r3\] Memory tin-m1/);
+  assert.deepEqual(r.leftBehind(r.pick('r3').picked), { heads: ['jar-m2: The jar is blue.'], more: 0 }, 'only the other one, by what it says');
+  assert.equal((await r.originals(r.pick(['r1', 'r3']).picked)).count, 1, 'and it comes along once');
+});
+
+test('marks as short text', () => {
+  assert.equal(marksText([1, 2, 3, 5, 8, 9].map((n) => ({ n }))), 'r1-r3, r5, r8-r9');
+  assert.equal(marksText([]), '');
+});
+
 test('a search that found nothing has nothing to bring', async () => {
   const { text, requests } = await run([{ task: 'tea' }], (r, n) => (
     n === 1 ? reply(call('search_conversation', { query: 'tea' })) : reply(call('hand_back', { bring: n === 2 ? ['r1'] : [], note: 'Nothing.' }))
@@ -153,7 +168,7 @@ test('an order: search, hand back, originals and the trail', async () => {
   assert.equal(requests.length, 2, 'nothing is asked after hand_back');
   assert.match(text, /^Found 1 thing for "where the tea tin lives" \[where-the-tea-tin-[a-z0-9]{2}\]\.\nIn its own words, not checked: "Says where it is\."\nWhere it looked:\n- search_conversation "tea tin": 2 things\n\nsearch_conversation "tea tin", word for word:\n/);
   assert.ok(text.includes(teaLines[0]));
-  assert.match(text, /Also came up, not brought along:\n- - \[Them · 2 days ago\]/);
+  assert.match(text, /Also came up, not brought along \(a new order with reply_to "[a-z0-9-]+" can still get them\):\n- \[Them · 2 days ago\]/);
   const first = requests[0];
   assert.equal(first.conn.id, 'small');
   assert.equal(first.surface, 'butler');
@@ -164,6 +179,55 @@ test('an order: search, hand back, originals and the trail', async () => {
   assert.ok(first.tools.some((t) => t.function.name === 'hand_back'));
   assert.equal(log.length, 1);
   assert.deepEqual([log[0].outcome, log[0].brought, log[0].connection, log[0].requests, log[0].tokensIn], ['found', 1, 'small', 2, 200]);
+});
+
+// ── All of them ─────────────────────────────────────────────────────────────
+
+const jars = ['- jar one', '- jar two', '- a spoon', '- jar three'];
+const jarSearch = async (name, args, onItems) => { onItems?.(jars.map((text) => ({ text, key: text }))); return jars.join('\n'); };
+const bring = (...marks) => reply(call('hand_back', { bring: marks, note: 'These.' }));
+const search = () => reply(call('recall', { query: 'jar' }));
+
+test('asked for all, it stops at the first: one second look, and nothing it named gets lost', async () => {
+  const { text, requests, log } = await run([{ task: 'every memory about jars' }], (r, n) => [search, () => bring('r1'), () => bring('r2', 'r4')][n - 1](), { execute: jarSearch });
+  assert.equal(requests.length, 3);
+  assert.match(lastOf(requests[2]), /^Not done yet: the order asks for all that fit, and r2-r4 weren't named\. Look through them once more/);
+  assert.match(text, /^Found 3 things/, 'the first answer counts too, though the second left it out');
+  assert.ok(['- jar one', '- jar two', '- jar three'].every((j) => text.split('word for word:')[1].split('Also came up')[0].includes(j)), text);
+  assert.match(text, /Also came up[^\n]*\n- a spoon$/);
+  assert.equal(log[0].brought, 3);
+});
+
+test('the second look happens once, and the same answer again is fine', async () => {
+  const { text, requests } = await run([{ task: 'all jars' }], (r, n) => (n === 1 ? search() : bring('r1')), { execute: jarSearch });
+  assert.equal(requests.length, 3);
+  assert.match(text, /^Found 1 thing /);
+});
+
+test('no second look when it wasn\'t asked for all, named all, or has a question', async () => {
+  for (const [task, answer] of [['where is the jar', () => bring('r1')], ['all jars', () => bring('r1-r4')], ['all jars', () => reply(call('hand_back', { bring: [], note: '', question: 'Which jars?' }))]]) {
+    const { requests } = await run([{ task }], (r, n) => (n === 1 ? search() : answer()), { execute: jarSearch });
+    assert.equal(requests.length, 2, task);
+  }
+});
+
+test('the second look never comes to anything: what it had named still counts', async () => {
+  const only = await run([{ task: 'all jars' }], (r, n) => [search, () => bring('r1', 'r2')][n - 1]?.() ?? says('Hm.'), { execute: jarSearch });
+  assert.match(only.text, /^Found 2 things/);
+  const dead = await run([{ task: 'all jars' }], (r, n) => { if (n > 2) throw new Error('gone'); return [search, () => bring('r1')][n - 1](); }, { execute: jarSearch });
+  assert.match(dead.text, /^Found 1 thing /);
+  assert.equal(dead.log[0].outcome, 'found');
+});
+
+test('late in the order there\'s no second look', async () => {
+  let clock = 0;
+  const { requests } = await run([{ task: 'all jars' }], (r, n) => { clock += 40_000; return n === 1 ? search() : bring('r1'); }, { execute: jarSearch, now: () => clock });
+  assert.equal(requests.length, 2);
+});
+
+test('what asks for all, in both languages', () => {
+  for (const s of ['every match', 'bring all of them', 'Everything about tea', 'each date', 'any others?', 'alle Einträge', 'jede Notiz', 'sämtliche Termine']) assert.equal(wantsAll(s), true, s);
+  for (const s of ['the tall shelf', 'when did we call', 'small jars', 'the ballet', '']) assert.equal(wantsAll(s), false, s);
 });
 
 test('the start of every request is the same for two orders', async () => {

@@ -1682,6 +1682,15 @@ there are. Only in my human's own room (`ctx.wardPrivate === true`): a name has
 to be guessed, days would lay the whole calendar open. For villagers
 `schedule_find` comes with the `full` schedule grant only; `coarse` is
 free/busy, and until 0.14.186 it had the name search too, labels included.
+**A name that isn't there in one piece (0.14.189, `src/schedule/schedule-words.js`):**
+the search wants what was typed side by side, so "tea vaccination" never found
+"tea: booster". When nothing has the phrase, `insteadOfNothing` says how many
+finished things do, and looks for the words one by one (one Unruh search per
+word, no filler, weekdays or months): the items with the most of them, rarest
+word first, each saying which words it has. With days, the same on what's there.
+A search that finds the phrase reads exactly as before, and so does every search
+outside my human's own room. `template_apply` keeps the phrase search: it links
+what it finds.
 **Tells get delivered (ward-approved 0.14.164):** pondering turned ~27 thoughts
 a day into 'said' next-contact tells and almost none closed (warm reach-out,
 which used to carry them, stands down at moderate+ concern; a quiet moment's
@@ -4910,7 +4919,7 @@ both set `featureConnections.butler`.
 | `butler.js` | the tool, the list of lookups an order may run (`FINDERS`), orders kept for a follow-up (one hour, same conversation, memory only), the text the Familiar gets, the log |
 | `save-order.js` | an order to put something away: where it goes, what each place takes, what the Familiar reads afterwards |
 | `run-order.js` | one order to find something, from start to `hand_back`, in the shared `runToolCallLoop`: 8 requests, 150 s (45 s in a call), connection chain |
-| `results.js` | marks (`[r3]`) on the way in, originals on the way out |
+| `results.js` | marks (`[r3]`) on the way in, originals on the way out, and what came up but wasn't brought |
 | `known-links.js` | which web addresses an order may open |
 | `pace.js` | at most 4 requests at once and 20 a minute, all orders together, so the butler can't use up a request limit the Familiar's own replies share |
 
@@ -4921,6 +4930,15 @@ cut memory, a tome entry in a list) carries `more`, the call that fetches all of
 items comes in pieces. The one sentence the butler writes itself (its note) is marked "In its own words, not
 checked" (0.14.186): it once said a stretch of days was empty when it had only searched by name. A list with no items ("nothing found") has nothing to mark. **A new or changed lookup
 in `FINDERS` reports its items the same way** (`tests/butler-lookups.test.mjs` checks each one).
+A lookup that opens one known thing reports `{ of: key }`, so a memory a search found and then opened by its
+id counts as one.
+
+**All of them (0.14.189).** It used to stop at the first good match. When an order says all, every or each
+(`wantsAll`) and the first `hand_back` leaves things a search brought up unnamed, it's told which ones and
+looks once more. Both answers count together, and if no second one comes, the first stands. Not in the
+second half of the time limit. A search cut short by its limit says so (`recall` only to the butler,
+`search_conversation` to everyone). What stays behind is listed for the Familiar by what it says, ten at
+most, and an order with `reply_to` can still get it.
 
 **What it can't do.** `FINDERS` is checked when a call runs, not only when tools are offered, so text in a
 page or file can't make it save, change or send. It opens only addresses that stand in the order or in
