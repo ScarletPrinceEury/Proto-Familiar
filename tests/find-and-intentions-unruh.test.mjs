@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const tmp = mkdtempSync(path.join(tmpdir(), 'pf-find-intentions-'));
 mkdirSync(path.join(tmp, 'unruh'), { recursive: true });
@@ -57,4 +58,24 @@ test('pipeline: intention_list shows the why in detail, and one intention by id'
   assert.match(one, /Bring up the bus pass/);
   assert.doesNotMatch(one, /review/);
   assert.match(await executeToolCall('intention_list', JSON.stringify({ id: 'nope-zz' }), { wardPrivate: true }), /no intention with id nope-zz/);
+});
+
+test('pipeline: an old round is still found by its id once more than 500 newer ones came and went', async (t) => {
+  if (!await unruhUp(t)) return;
+  const old = await thalamus.setIntention({ what: 'Water the ferns', why: 'They dry out.', trigger: { kind: 'on_next_contact' } });
+  const wentInto = await thalamus.setIntention({ what: 'Fern care', trigger: { kind: 'on_next_contact' } });
+  await thalamus.completeIntention({ id: wentInto.id });
+  const db = new DatabaseSync(process.env.UNRUH_DB_PATH);
+  try {
+    db.exec('BEGIN');
+    const add = db.prepare("INSERT INTO intentions (id, what, trigger_kind, source, status, created_at, updated_at) VALUES (?, 'x', 'none', 'chat', ?, '2031-01-01T00:00:00', '2031-01-01T00:00:00')");
+    for (let i = 0; i < 1100; i++) add.run(`newer-${i}`, i % 2 ? 'done' : 'dropped');
+    db.exec('COMMIT');
+  } finally { db.close(); }
+  const read = (id) => executeToolCall('intention_list', JSON.stringify({ id }), { wardPrivate: true });
+  assert.match(await read(old.id), /Water the ferns/);
+  assert.match(await read(old.id), /They dry out/);
+  assert.match(await read('newer-7'), /newer-7/, 'finished ones too');
+  // Closing one into another looks both up by id as well.
+  assert.match(await executeToolCall('intention_done', JSON.stringify({ id: old.id, how: 'folded', went_into: wentInto.id }), { wardPrivate: true }), /Done: .*kept in the intention/);
 });

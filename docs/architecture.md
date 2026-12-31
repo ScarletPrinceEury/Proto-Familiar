@@ -1253,6 +1253,16 @@ getIntervalScale})` is the pure-ish surface; `startPonderingLoop`
 wraps it with setInterval + lifecycle. Reentrancy-guarded; stop awaits
 in-flight ticks.
 
+A try that fails waits before the next one: 5, 15, 30, then every 60 minutes
+(`RETRY_WAITS_MS`, 0.14.190); one that works starts the waits over. A
+reflection has its own wait, so a stuck one doesn't hold up ordinary
+pondering. Before, a failed try was repeated on every one-minute tick, and a
+reflection that spent its whole answer on thinking did that for as long as it
+kept failing. The call (`ponderCaller`) gets 8000 tokens and the thinking
+level set on the connection. A reflection that didn't finish is in
+`logs/reflection-events.jsonl` as `{ failed, error, retryInMs }`, and the
+status line in the Temporal editor counts those.
+
 **`pondering-consolidate.js`** — the ponderings tome's rollup (2026-09, the
 memory-consolidation analog ponderings never had; before it, ponderings
 accumulated forever). **Two tiers share one tier-parameterized engine**
@@ -4638,7 +4648,8 @@ to keep how far it got; habits sat in the to-do list; and text was cut at 400 ch
   the per-turn section; one not caught for 45 days stops coming up. None of it touches the identity
   or the cached prompt.
 - **Whole text.** `what`/`why`/`note` hold 4,000 characters and refuse more with the count.
-  `intention_list` groups by purpose, says when it shows only a start, and shows one whole by id.
+  `intention_list` groups by purpose, says when it shows only a start, and shows one whole by id
+  (`ids` in Unruh, however old or finished it is; it used to look among the newest 500 only).
 - **Projects keep state:** `note`, `blocked_on`, `worked_at` (`intention_sitting` in Unruh).
 
 ## Saying things to other people (0.14.172, ward decision)

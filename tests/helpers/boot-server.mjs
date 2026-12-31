@@ -123,7 +123,8 @@ export const toolCall = (name, args, id = `c-${Math.random().toString(36).slice(
 // --no-sync`, so its environment is never changed) on a database in the temp copy
 // (`dbPath` to hand it a prepared one). Skips when its venv isn't there.
 // `phylactery: true` does the same with a real Phylactery.
-export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh = false, dbPath = null, phylactery = false, bootTimeoutMs = 60_000 } = {}) {
+// `files` ({ 'tomes/.x.json': value }) are written into the copy before it starts.
+export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh = false, dbPath = null, phylactery = false, files = {}, bootTimeoutMs = 60_000 } = {}) {
   if (unruh && !existsSync(path.join(ROOT, 'unruh', '.venv'))) return { skip: 'Unruh has no venv here' };
   if (phylactery && !existsSync(path.join(ROOT, 'phylactery', '.venv'))) return { skip: 'Phylactery has no venv here' };
   let root;
@@ -136,6 +137,10 @@ export async function bootServer({ settings = {}, env = {}, keepOn = [], unruh =
     }
     symlinkSync(NODE_MODULES, path.join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
     writeFileSync(path.join(root, 'settings.json'), JSON.stringify(settings, null, 2));
+    for (const [f, value] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+      writeFileSync(path.join(root, f), JSON.stringify(value));
+    }
   } catch (err) {
     if (root) try { rmSync(root, { recursive: true, force: true }); } catch { /* best-effort */ }
     return { skip: `couldn't build the isolated copy: ${err?.message ?? err}` };

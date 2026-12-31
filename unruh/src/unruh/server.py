@@ -1089,19 +1089,20 @@ def intention_list(
     include_done: bool = False,
     include_dropped: bool = False,
     phase: str | None = None,
+    ids: list[str] | None = None,
     limit: int = 100,
 ) -> dict[str, Any]:
     """I use this to see the intentions I'm holding — my rounds and my open
     follow-throughs. Active-only by default; I can include done/dropped or
-    filter to a phase's rounds. The ids I get back are how I drop or complete
-    one.
+    filter to a phase's rounds. With ids I get exactly those, finished or
+    dropped ones too. The ids I get back are how I drop or complete one.
 
     Returns: {ok, intentions: [...]}.
     """
     with get_conn() as conn:
         return {"ok": True, "intentions": intentions_mod.list_intentions(
             conn, include_done=include_done, include_dropped=include_dropped,
-            phase=phase, limit=limit,
+            phase=phase, ids=ids, limit=limit,
         )}
 
 

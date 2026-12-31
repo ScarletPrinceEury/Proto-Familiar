@@ -71,7 +71,7 @@ import { fetchReadable } from './src/search/websearch.js';
 import { startPageWatchLoop, stopPageWatchLoop, isRunning as pageWatchRunning } from './src/browser/page-watch-loop.js';
 import { buildPageWatchPrompt, parsePageWatchDecision } from './src/browser/page-watch.js';
 import { recordThreat, resetThreat, getThreat, getThreatHistory } from './src/safety/threat-tracker.js';
-import { ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
+import { ponderCaller, ponderOnce, storeTellAsIntention } from './src/pondering/pondering.js';
 import { pendingTellsFrom, nextContactQueueFrom, tellsToClose } from './src/schedule/next-contact.js';
 import { nodesInSpan, isComingUp, formatComingUp } from './src/schedule/schedule-span.js';
 import { matchInterestLabel, closestPulls, planOfferFor, planIntentionFrom, freeTimeProjectsFrom } from './src/pondering/interest-plans.js';
@@ -7349,7 +7349,8 @@ function startAutonomousPondering() {
     runPonder: async (topic /* string OR { mode:'reflection', ... } */, picked = null, opts = {}) => {
       const s    = readSettingsSync();
       const conn = connectionForFeature(s, 'pondering');
-      if (!conn?.apiKey) throw new Error('no connection configured for pondering');
+      if (!connectionReady(conn)) throw new Error('no connection configured for pondering');
+      const callLLM = ponderCaller(conn);
 
       // Rides the pondering tick (no new loop): fold a past month of old
       // ponderings into one digest and prune the originals, so the tome doesn't
@@ -7360,7 +7361,7 @@ function startAutonomousPondering() {
       if (s?.ponderConsolidationEnabled !== false && process.env.PROTO_FAMILIAR_PONDER_CONSOLIDATE_DISABLED !== '1') {
         try {
           const identity = await enrich('', { staticOnly: true }).then(r => r?.static ?? '').catch(() => '');
-          const llm = { provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl };
+          const llm = { provider: conn.provider, apiKey: conn.apiKey, model: conn.model, baseUrl: conn.baseUrl, callLLM };
           // One fold per tick, monthly first: a past year only becomes yearbook-
           // eligible once its months are digested, so a fresh month-fold this tick
           // just lets the year fold on a later tick — no need to chain them here.
@@ -7441,6 +7442,7 @@ function startAutonomousPondering() {
         apiKey:   conn.apiKey,
         model:    conn.model,
         baseUrl:  conn.baseUrl,
+        callLLM,
         settings: s,
         grounding,
         // A tell for my human becomes a 'said' next-contact intention (D2 step 2).
@@ -7572,7 +7574,13 @@ function startAutonomousPondering() {
         console.log(`[pondering] "${r.picked.label}" (weight ${r.picked.weight?.toFixed?.(2) ?? r.picked.weight}, threat ${r.threatLevel?.toFixed?.(2) ?? r.threatLevel}, scale ${r.scale}×) → "${r.result.title}"`);
       }
     },
-    onError: (err) => console.error('[pondering]', err?.message ?? err),
+    onError: (err) => {
+      const inMin = Math.round((err?.retryInMs ?? 0) / 60_000);
+      console.error(`[pondering] ${err?.message ?? err}${inMin ? ` (next try in ${inMin} min)` : ''}`);
+      // A reflection that didn't finish goes in its log too, or it would look
+      // like one that was never due.
+      if (err?.mode === 'reflection') appendReflectionEvent({ failed: true, error: String(err.message).slice(0, 300), retryInMs: err.retryInMs });
+    },
   });
   console.log('[pondering] Autonomous pondering ENABLED (default). Toggle in Settings → Sidebar → Autonomous pondering; scale intervals via Pondering interval scale; hard-disable with PROTO_FAMILIAR_PONDERING_DISABLED=1.');
 }

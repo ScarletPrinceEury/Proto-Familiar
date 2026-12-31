@@ -452,12 +452,22 @@ def list_intentions(
     include_done: bool = False,
     include_dropped: bool = False,
     phase: str | None = None,
+    ids: list[str] | None = None,
     limit: int = 100,
 ) -> list[dict[str, Any]]:
-    """List intentions, newest first. Active-only by default."""
+    """List intentions, newest first. Active-only by default.
+
+    `ids` asks for exactly those, whatever their status and however old: past
+    `limit` newer ones, an old round couldn't be read by its id any more."""
     clauses, params = [], []
-    if not include_done:    clauses.append("status != 'done'")
-    if not include_dropped: clauses.append("status != 'dropped'")
+    if ids is not None:
+        if not ids:
+            return []
+        clauses.append(f"id IN ({','.join('?' * len(ids))})")
+        params.extend(ids)
+    else:
+        if not include_done:    clauses.append("status != 'done'")
+        if not include_dropped: clauses.append("status != 'dropped'")
     if phase is not None:
         clauses.append("trigger_kind='phase' AND trigger_phase=?")
         params.append(phase.strip())

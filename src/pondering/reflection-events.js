@@ -25,7 +25,8 @@ export const REFLECTION_LOG_FILE = path.join(LOGS_DIR, 'reflection-events.jsonl'
 
 /**
  * Append one reflection heartbeat. `entry` carries whatever the tick knew:
- *   { title, edgesGraded, promotions, wroteIdentity, routineReview, error }
+ *   { title, edgesGraded, promotions, wroteIdentity, routineReview }
+ * or, for one that didn't finish, { failed: true, error, retryInMs }.
  * All optional — an all-zero entry is exactly the point.
  */
 export async function appendReflectionEvent(entry = {}) {

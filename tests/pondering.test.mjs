@@ -5,6 +5,7 @@ import os from 'os';
 import { promises as fsp, mkdtempSync, rmSync } from 'fs';
 
 import {
+  ponderCaller,
   ponderOnce,
   buildPonderPrompt,
   buildGroundingBlock,
@@ -990,5 +991,28 @@ test('ponderOnce: with no roster, a recipient-bearing tell degrades to a ward te
     assert.deepEqual(result.villager_tells, []);
     const persisted = await readWants(result.tomeFile);
     assert.deepEqual(persisted, [{ kind: 'tell', summary: 'ask Rowan something', acted_on: false }]);
+  } finally { cleanup(); }
+});
+
+// ── Room to think (0.14.190) ─────────────────────────────────────
+// A thinking model that needs 6,000 tokens before it writes: at 4,000 every
+// reflection came back empty. Through the real call, with the provider stubbed.
+test('a reflection gets room to finish, at the thinking level set on the connection', async (t) => {
+  const { dir, cleanup } = tempTomesDir();
+  const sent = [];
+  t.mock.method(globalThis, 'fetch', async (_url, { body }) => {
+    const b = JSON.parse(body); sent.push(b);
+    const done = b.max_tokens >= 6000;
+    return new Response(JSON.stringify({ choices: [{
+      finish_reason: done ? 'stop' : 'length',
+      message: { content: done ? JSON.stringify({ title: 'What stuck', content: 'I noticed something.' }) : '', reasoning_content: 'hmm, let me think' },
+    }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+  });
+  try {
+    const run = (conn) => ponderOnce({ topic: { mode: 'reflection', outcomes: [] }, ...conn, apiKey: 'k', model: 'm', tomesDir: dir, callLLM: ponderCaller(conn) });
+    assert.equal((await run({ provider: 'nanogpt', reasoningEffort: 'high' })).title, 'What stuck');
+    await run({ provider: 'nanogpt' });
+    await run({ provider: 'zai-coding' });
+    assert.deepEqual(sent.map(b => b.reasoning_effort), ['high', undefined, 'low']);
   } finally { cleanup(); }
 });

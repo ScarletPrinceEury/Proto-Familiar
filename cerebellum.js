@@ -5011,7 +5011,7 @@ export const TOOL_EXECUTORS = {
         : null;
       const forOthers = others ? `\n\nFor other people (${others.total}):\n${others.lines.join('\n')}` : '';
       const one = typeof id === 'string' && id.trim() ? id.trim() : null;
-      const data = await listIntentions(one ? { include_done: true, include_dropped: true, limit: 500 } : { include_done, include_dropped, phase, limit: 500 });
+      const data = await listIntentions(one ? { ids: [one] } : { include_done, include_dropped, phase, limit: 500 });
       if (data?.ok === false) return `I couldn't read my intentions: ${data.error ?? 'Unruh unavailable'}.`;
       let items = Array.isArray(data?.intentions) ? data.intentions : [];
       if (one) {
@@ -5042,7 +5042,8 @@ export const TOOL_EXECUTORS = {
     const all = [...new Set([id, ...(Array.isArray(ids) ? ids : [])].map(x => String(x ?? '').trim()).filter(Boolean))];
     if (!all.length) return 'Failed to complete intention: id is required.';
     try {
-      const held = (await listIntentions({ include_done: true, limit: 500 }).catch(() => null))?.intentions ?? [];
+      const named = [...new Set([...all, String(went_into ?? '').trim()].filter(Boolean))];
+      const held = (await listIntentions({ ids: named, limit: named.length }).catch(() => null))?.intentions ?? [];
       let trace = null;
       if (how === 'answered' || how === 'folded') {
         trace = await findTrace(went_into, { not: all, intentions: held, readMemoryById, readTomes: _toolDeps.readTomes, searchGraphNodes });

@@ -25,8 +25,9 @@
  *   - Reentrancy guard: one tick at a time. Slow LLM calls don't pile up.
  *   - stopPonderingLoop() awaits any in-flight tick, so demos / shutdown
  *     don't strand a running ponder.
- *   - Errors in the tick don't kill the loop; they go to onError and
- *     the next tick tries again.
+ *   - Errors in the tick don't kill the loop; they go to onError, and the
+ *     next try waits (RETRY_WAITS_MS). A failed reflection waits on its own,
+ *     so ordinary pondering goes on meanwhile.
  *   - No eligible interests → quietly sleeps. Never invents a topic.
  */
 
@@ -36,6 +37,27 @@ import { computeRequiredInterval } from './pondering-cadence.js';
 import { createTickGuard }         from '../util/tick-guard.js';
 
 const DEFAULT_TICK_MS = 60_000; // poll once per minute by default
+
+// How long after a failed try the next one waits; the last one repeats. A
+// thinking model can use up its whole answer on thinking and leave nothing, and
+// trying again every tick paid for that same failure once a minute (0.14.190).
+export const RETRY_WAITS_MS = Object.freeze([5, 15, 30, 60].map(m => m * 60_000));
+
+/** Counts failures in a row and says whether it's still too early to try again. */
+export function createRetryWait({ waits = RETRY_WAITS_MS, now = Date.now } = {}) {
+  let inARow = 0;
+  let until  = 0;
+  return {
+    waiting: () => now() < until,
+    failed() {
+      const ms = waits[Math.min(inARow, waits.length - 1)];
+      inARow += 1;
+      until = now() + ms;
+      return ms;
+    },
+    worked() { inARow = 0; until = 0; },
+  };
+}
 
 // D2 step 5: a project of my own (a free_time intention) joins the weighted
 // pick at the weight of a thread that keeps coming back (interest-plans.js
@@ -143,8 +165,13 @@ export async function runOneTick({
     try { reflect = !!(await shouldReflect()); }
     catch (err) { /* if the check fails, just fall through to interest pondering */ }
     if (reflect) {
-      const input = await getReflectionInput();
-      const result = await runPonder(input, { mode: 'reflection' });
+      let result;
+      try {
+        const input = await getReflectionInput();
+        result = await runPonder(input, { mode: 'reflection' });
+      } catch (err) {
+        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { mode: 'reflection' });
+      }
       return { acted: true, mode: 'reflection', result, at: now(), threatLevel, scale, requiredMs: required };
     }
   }
@@ -205,7 +232,8 @@ const WATCHDOG_MS = 30 * 60_000;
  * ask "is it time yet?"
  *
  * Required: getInterests, runPonder.
- * Optional callbacks: onTick(result), onError(err).
+ * Optional callbacks: onTick(result), onError(err). An error from a failed try
+ * carries `retryInMs`, and `mode: 'reflection'` when it was a reflection.
  *
  * Returns { stop: stopPonderingLoop } for ergonomic teardown.
  */
@@ -215,6 +243,7 @@ export function startPonderingLoop({
   onError  = () => {},
   immediate = true,    // run one tick on start so demos don't wait a full tickMs
   watchdogMs = WATCHDOG_MS,
+  retryWaitsMs = RETRY_WAITS_MS,
   ...tickConfig
 }) {
   if (_started) throw new Error('pondering loop already running');
@@ -222,6 +251,9 @@ export function startPonderingLoop({
   _lastPonderAt = 0;
 
   _guard = createTickGuard({ name: 'pondering', watchdogMs });
+  const now = tickConfig.now ?? Date.now;
+  const retry           = createRetryWait({ waits: retryWaitsMs, now });
+  const reflectionRetry = createRetryWait({ waits: retryWaitsMs, now });
   const fire = () => _guard.run(async () => {
     try {
       // Governor (§4.3): defer while a live voice call is up — pondering is
@@ -229,10 +261,20 @@ export function startPonderingLoop({
       // work would contend with the call my human is in right now. The guard
       // clears when this returns, so the next tick runs normally once the call ends.
       if (await isCallActiveFromFile()) return;
-      const r = await runOneTick({ ...tickConfig, lastPonderAt: _lastPonderAt });
-      if (r.acted) _lastPonderAt = r.at;
+      if (retry.waiting()) return;
+      const r = await runOneTick({
+        ...tickConfig, lastPonderAt: _lastPonderAt,
+        ...(reflectionRetry.waiting() ? { shouldReflect: null } : {}),
+      });
+      if (r.acted) {
+        _lastPonderAt = r.at;
+        retry.worked();
+        if (r.mode === 'reflection') reflectionRetry.worked();
+      }
       try { onTick(r); } catch (err) { onError(err); }
-    } catch (err) {
+    } catch (thrown) {
+      const err = thrown instanceof Error ? thrown : new Error(String(thrown));
+      err.retryInMs = (err.mode === 'reflection' ? reflectionRetry : retry).failed();
       try { onError(err); } catch { /* swallow */ }
     }
   });

@@ -13265,20 +13265,25 @@ async function teLoadReflectionStatus() {
   const el = $('te-reflection-status');
   if (!el) return;
   try {
-    const r = await fetch('/api/reflection-events?limit=1');
+    const r = await fetch('/api/reflection-events?limit=100');
     const events = await r.json();
     if (!Array.isArray(events) || !events.length) {
       el.textContent = 'Reflection: no runs recorded yet. It runs when enough surface outcomes have accrued since the last one — this stays empty until then.';
       return;
     }
-    const e = events[0];
+    // Newest first. Tries that didn't finish since the last good run come after it.
+    const good = events.findIndex(x => !x.failed);
+    const failed = good < 0 ? events.length : good;
+    const trouble = !failed ? '' : ` ${failed === 1 ? 'One try' : `${failed} tries`} since then didn't finish, the last ${relTimeShort(events[0].loggedAt)}. It tries again by itself.`;
+    if (good < 0) { el.textContent = `Reflection: no finished run recorded yet.${trouble.replace(' since then', '')}`; return; }
+    const e = events[good];
     const when = e.loggedAt ? relTimeShort(e.loggedAt) : 'unknown';
     const bits = [];
     bits.push(`graded ${e.edgesGraded ?? 0} forecast${(e.edgesGraded ?? 0) === 1 ? '' : 's'}`);
     if (e.promotions) bits.push(`promoted ${e.promotions} noticing${e.promotions === 1 ? '' : 's'}`);
     if (e.wroteIdentity) bits.push('wrote to what-lapses-cost');
     if (e.routineReview) bits.push('carried the weekly routine review');
-    el.textContent = `Reflection: last ran ${when} — ${bits.join(', ')}.`;
+    el.textContent = `Reflection: last ran ${when} — ${bits.join(', ')}.${trouble}`;
   } catch {
     el.textContent = 'Reflection: status unavailable right now.';
   }
