@@ -95,7 +95,6 @@ import {
   shouldReflectNow,
   getNewOutcomesSinceLastReflection,
   markReflected,
-  tagRaisedOutcomes,
   migrateStraySurfaceEvents,
 } from './src/pondering/surface-events.js';
 import { getRecentPonderings, deletePondering, markIntentActedOn, getUnactedIntents, moveTellsToIntentions } from './src/memory/recent-ponderings.js';
@@ -250,7 +249,7 @@ import { loadAvatarClients, registerClient, unregisterClient, listClients, touch
 import { feedSnapshot, subscribeFeed, PING_MS as AVATAR_PING_MS } from './src/avatar/avatar-feed.js';
 import { quietConfigFromSettings, isQuietNow } from './src/schedule/active-hours.js';
 import { unbackedClaims, claimCheckNote } from './src/util/claimed-actions.js';
-import { answeredWhileFiling, emptyEnding, toolsRan, turnWords, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
+import { answeredWhileFiling, emptyEnding, toolsRan, turnWords, allWordsOf, SAY_WHAT_CAME_OF_IT_NOTE } from './src/util/turn-end.js';
 import { listKnocks, dismissKnock, listLocationKnocks, dismissLocationKnock, listServers, dismissServer } from './src/village/knocks.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -642,16 +641,17 @@ async function chatTurn(req, res, rec, priorTurn) {
   // timed intention behind it (src/schedule/promise-catch.js). Called at each
   // place a live reply finishes; cheap code decides whether there's anything to
   // read. Fire-and-forget, never touches the reply.
-  const catchPromises = (replyText, toolCallNames = []) => {
-    if (enrichMode !== 'full' || audienceTag !== 'ward-private' || !replyText) return;
-    catchPromisesAfterTurn({
+  const afterReply = (replyText, toolCallNames = [], rounds = []) => {
+    if (enrichMode !== 'full' || audienceTag !== 'ward-private') return;
+    if (replyText) catchPromisesAfterTurn({
       reply: replyText, heard: userText ?? '', toolsUsed: toolCallNames,
       partner: otherSpeaker || 'my human', surface: voiceMode ? 'voice' : 'web',
       sessionId: sessionInfo?.sessionId ?? null,
     }).catch(() => {});
-    // …and what I'd set aside to say is done once this reply said it.
+    // …and what I'd set aside to say is done once I said it, in the reply or
+    // along the way. The same look scores what I had in view from my human's list.
     settleSaidAfterTurn({
-      reply: replyText, shown: enriched?.nextContactShown,
+      reply: allWordsOf(rounds, replyText), shown: enriched?.nextContactShown, offered: enriched?.surfacedTasks,
       surface: voiceMode ? 'voice' : 'web', sessionId: sessionInfo?.sessionId ?? null,
     });
   };
@@ -1431,16 +1431,10 @@ async function chatTurn(req, res, rec, priorTurn) {
           const responseText = data.choices?.[0]?.message?.content ?? '';
           const ranToolNames = (toolRounds ?? []).flatMap(r => toolsRan(r.toolCalls));
           tickSurfacing(ranToolNames);
-          catchPromises(emptyEnd === 'done' ? turnWords(toolRounds) : responseText, ranToolNames);
+          afterReply(emptyEnd === 'done' ? turnWords(toolRounds) : responseText, ranToolNames, emptyEnd === 'done' ? [] : toolRounds);
           if (enriched.surfacedBookmarks?.length > 0) {
             reportSurfacingOutcomes({ responseText, bookmarks: enriched.surfacedBookmarks })
               .catch(err => console.error('[server] reportSurfacingOutcomes failed:', err?.message ?? err));
-          }
-          // Surface-candidate raised/not-raised tagging — same pure-code
-          // response-scan pattern; feeds the differentiated dedup window.
-          if (enriched.surfacedTasks?.length > 0 && responseText) {
-            tagRaisedOutcomes({ responseText, tasks: enriched.surfacedTasks })
-              .catch(err => console.error('[server] tagRaisedOutcomes failed:', err?.message ?? err));
           }
         }
         // The stored turn, for a caller that keeps the conversation itself (voice,
@@ -1818,16 +1812,12 @@ async function chatTurn(req, res, rec, priorTurn) {
       res.end();
       if (!recorded) await rec?.finish(stripLlmTimestamps(finalText ?? ''));
     }
-    catchPromises(emptyEnd === 'done' ? turnWords(streamRounds) : finalText, streamToolNames);
+    afterReply(emptyEnd === 'done' ? turnWords(streamRounds) : finalText, streamToolNames, emptyEnd === 'done' ? [] : streamRounds);
     // M8 idle-mode outcome reporting (streaming path). Fire-and-forget.
     const streamBookmarksLoop = enriched.surfacedBookmarks ?? [];
     if (streamBookmarksLoop.length > 0 && finalText) {
       reportSurfacingOutcomes({ responseText: finalText, bookmarks: streamBookmarksLoop })
         .catch(err => console.error('[server] reportSurfacingOutcomes (streaming) failed:', err?.message ?? err));
-    }
-    if (enriched.surfacedTasks?.length > 0 && finalText) {
-      tagRaisedOutcomes({ responseText: finalText, tasks: enriched.surfacedTasks })
-        .catch(err => console.error('[server] tagRaisedOutcomes (streaming) failed:', err?.message ?? err));
     }
     return;
   }
@@ -1933,14 +1923,10 @@ async function chatTurn(req, res, rec, priorTurn) {
       parsed._thalamus = thalamusEnvelope;
       // M8 idle-mode outcome reporting: fire-and-forget after response sent.
       const responseText = parsed.choices?.[0]?.message?.content ?? '';
-      catchPromises(responseText);
+      afterReply(responseText);
       if (enriched.surfacedBookmarks?.length > 0) {
         reportSurfacingOutcomes({ responseText, bookmarks: enriched.surfacedBookmarks })
           .catch(err => console.error('[server] reportSurfacingOutcomes failed:', err?.message ?? err));
-      }
-      if (enriched.surfacedTasks?.length > 0 && responseText) {
-        tagRaisedOutcomes({ responseText, tasks: enriched.surfacedTasks })
-          .catch(err => console.error('[server] tagRaisedOutcomes failed:', err?.message ?? err));
       }
       return res.send(JSON.stringify(parsed));
     }
@@ -1983,10 +1969,8 @@ async function chatTurn(req, res, rec, priorTurn) {
 
   // M8 idle-mode outcome reporting (streaming path): accumulate the full
   // response text in memory as SSE chunks arrive, then report outcomes
-  // after the stream closes. Only active when bookmarks or surface
-  // candidates were offered this turn.
+  // after the stream closes.
   const streamBookmarks = enriched.surfacedBookmarks ?? [];
-  const streamTasks     = enriched.surfacedTasks ?? [];
   // The turn record needs the reply too (and what had arrived, if it's cut off).
   const wantsReplyText  = (enrichMode === 'full' && audienceTag === 'ward-private') || !!rec;
   let accumulatedText = '';
@@ -2011,15 +1995,11 @@ async function chatTurn(req, res, rec, priorTurn) {
         flushHeld();
         res.end();
         await rec?.finish(stripLlmTimestamps(accumulatedText));
-        catchPromises(accumulatedText);
+        afterReply(accumulatedText);
         // Report outcomes with whatever text was accumulated. Fire-and-forget.
         if (streamBookmarks.length > 0 && accumulatedText) {
           reportSurfacingOutcomes({ responseText: accumulatedText, bookmarks: streamBookmarks })
             .catch(err => console.error('[server] reportSurfacingOutcomes (streaming) failed:', err?.message ?? err));
-        }
-        if (streamTasks.length > 0 && accumulatedText) {
-          tagRaisedOutcomes({ responseText: accumulatedText, tasks: streamTasks })
-            .catch(err => console.error('[server] tagRaisedOutcomes (streaming) failed:', err?.message ?? err));
         }
         break;
       }
@@ -7203,11 +7183,12 @@ function startAutonomousPondering() {
       // additions from blowing up token cost.
       const projected = outcomes.map(e => ({
         task_label:     e.task_label,
+        type:           e.task_type,
         stakes_tier:    e.stakes_tier,
         confidence:     e.confidence,
         offered_at:     e.offered_at,
-        // Whether I actually raised this with my human (post-turn scan).
-        // Lets reflection tell "they didn't engage" from "I never spoke".
+        // Whether I raised this with my human that turn (said-check.js); null
+        // when the app doesn't know. "They didn't engage" vs "I never spoke".
         raised:         e.raised,
         outcome:        e.outcome,
         outcome_at:     e.outcome_at,

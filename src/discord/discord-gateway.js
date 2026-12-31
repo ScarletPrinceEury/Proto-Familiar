@@ -54,7 +54,7 @@ import { readSettingsSync, primaryConnectionFrom, composeDiscordTools, runToolCa
 import { selectModules, stickyModulesFor, tickSticky, shouldSurface, toolCeiling, enforceToolCeiling, TOOL_MODULES } from '../../tool-surfacing.js';
 import { planTurnTools, useToolContext, toolsWithRequested } from '../tools/tools-at-depth.js';
 import { effectiveName } from '../util/effective-call.js';
-import { toolsRan, turnWords } from '../util/turn-end.js';
+import { toolsRan, turnWords, allWordsOf } from '../util/turn-end.js';
 import { replaceFile, readFileSteady } from '../util/busy-file.js';
 import { logTurn, toolNames, turnLogEnabled } from '../diagnostics/turn-log.js';
 import { catchPromisesAfterTurn } from '../schedule/promise-catch.js';
@@ -3515,6 +3515,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
   let turnUnbackedClaim = null;   // a claim no tool backed, after the retry (claimed-actions.js)
   let turnEmptyEnd = null;        // my last message was empty after words had gone out (turn-end.js)
   let alreadySaid = '';           // …and those words were my whole answer
+  let roundsThisTurn = [];        // what I wrote beside my tool calls, for the check after the reply
   if (discordTools.length) {
     // The result gate rides in toolCtx: a non-ward turn is wardPrivate:false and
     // carries the room's visible-audience set, so audience-scoped reads (recall)
@@ -3673,6 +3674,7 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       turnEmptyEnd = emptyEnd ?? null;
       // My whole answer went out beside the calls, with nothing to add (turn-end.js).
       if (turnEmptyEnd === 'done') alreadySaid = turnWords(turnRounds);
+      roundsThisTurn = turnRounds;
     } catch (err) {
       closingErr = err;
       if (isTimeoutError(err)) {
@@ -3860,9 +3862,16 @@ async function answerTurn(gw, msg, decision, turn, recHolder) {
       toolsUsed: ranToolNames,
       surface: 'discord', sessionId: session?.sessionId ?? null,
     }).catch(() => {});
-    // …and what I'd set aside to say is done once this reply said it.
-    settleSaidAfterTurn({ reply: saidThisTurn, shown: enriched?.nextContactShown, surface: 'discord', sessionId: session?.sessionId ?? null });
   }
+  // …and what I'd set aside to say is done once I said it, in the reply or
+  // along the way. The same look scores what I had in view from my human's
+  // list. Both lists are empty unless it's my human talking in a room that's
+  // only ours, which can be a server channel as well as the DM.
+  settleSaidAfterTurn({
+    reply: alreadySaid || allWordsOf(roundsThisTurn, rawReply),
+    shown: enriched?.nextContactShown, offered: enriched?.surfacedTasks,
+    surface: 'discord', sessionId: session?.sessionId ?? null,
+  });
   settleHeldThoughts({ reply: saidThisTurn, shown: heldThoughts, name: decision.villager?.name, sessionId: session?.sessionId ?? null, drop: dropVillagerTell });
 }
 

@@ -264,7 +264,9 @@ ${outcomesJson}
 What each means — and one distinction matters most:
 - engaged_and_completed / cancelled / deferred / fired: the task closed; the resolution says how.
 - unresponded: I actually raised it with {{user}} and nothing came of it. That's real evidence about my human.
-- not_raised: I had it as a candidate and never brought it up. {{user}} can't respond to what they never saw, so this is evidence about ME, not them (raised=false or null means it never reached them).
+- brought_up: I mentioned it, and it's a date or a reminder, so nobody ticks it off. Nothing to read into there.
+- not_raised: I had it in view that one time and left it out. {{user}} can't respond to what they never saw, so that's about me, not them.
+- couldnt_tell: the app never found out if I'd mentioned it. That says nothing about either of us, so I leave it out of the count.
 
 So before I read anything as disengagement I check: did I raise it? A run of not_raised means I went quiet, not that they're pulling away — and the honest note is about my own surfacing.
 

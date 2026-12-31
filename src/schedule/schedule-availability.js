@@ -15,6 +15,7 @@
  * no timezone math here.
  */
 import { relativeTime } from '../../relative-time.js';
+import { allDayWhen } from './all-day.js';
 import { nodesInSpan } from './schedule-span.js';
 
 // Day-parts. Outside 06:00–22:00 is "night" — not offered for coordination.
@@ -145,7 +146,7 @@ export function buildAvailabilityBlock(nodes = [], { grant, nowMs = Date.now(), 
       .filter(n => n && !n.resolution && (n.type === 'event' || n.type === 'hold') && startOf(n))
       .sort((a, b) => (startOf(a) < startOf(b) ? -1 : 1))
       .slice(0, 12)
-      .map(n => `  - ${relativeTime(startOf(n), nowMs) || startOf(n)} — ${n.label ?? '(untitled)'}`);
+      .map(n => `  - ${allDayWhen(n, nowMs)?.text ?? (relativeTime(startOf(n), nowMs) || startOf(n))} — ${n.label ?? '(untitled)'}`);
     if (upcoming.length) parts.push(`They have full access, so I can also name what's on:`, upcoming.join('\n'));
   }
   return parts.join('\n');

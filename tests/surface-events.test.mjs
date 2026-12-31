@@ -4,6 +4,9 @@
 // its own temp tomesDir via mkdtempSync (mirrors the pondering.js test
 // pattern). This guarantees the production .surface-events.json is
 // never touched, even if someone runs tests against a working install.
+//
+// How a day-old open one is read (raised, not raised, can't tell) is in
+// tests/brought-up.test.mjs, with the check that fills it in.
 
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +19,6 @@ import {
   getRecentOfferInfo,
   loadSurfaceEvents,
   tagOutcomes,
-  tagRaisedOutcomes,
   getNewOutcomesSinceLastReflection,
   shouldReflectNow,
   markReflected,
@@ -67,74 +69,6 @@ test('getRecentOfferInfo returns most-recent offer per task', async () => {
   assert.equal(info.t1.at, T0 + 4000);
 });
 
-// ── Raised tagging ──────────────────────────────────────────────────
-
-test('tagRaisedOutcomes: label in response → raised, absent → not raised', async () => {
-  await recordSurfaceOffers(
-    [
-      { id: 't1', label: 'eat lunch',   type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' },
-      { id: 't2', label: 'submit form', type: 'task', stakesTier: 'external_obligation', confidence: 'high' },
-    ],
-    {}, T0, DIR,
-  );
-  const result = await tagRaisedOutcomes({
-    responseText: 'By the way — did you manage to EAT LUNCH yet? It matters today.',
-    tasks: [{ id: 't1', label: 'eat lunch' }, { id: 't2', label: 'submit form' }],
-    now: T0 + 1000,
-    tomesDir: DIR,
-  });
-  assert.equal(result.raised, 1);
-  assert.equal(result.notRaised, 1);
-  const info = await getRecentOfferInfo(DIR);
-  assert.equal(info.t1.raised, true, 'case-insensitive label match counts as raised');
-  assert.equal(info.t2.raised, false);
-});
-
-test('tagRaisedOutcomes: only the most recent untagged offer is touched', async () => {
-  await recordSurfaceOffers(
-    [{ id: 't1', label: 'eat lunch', type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' }],
-    {}, T0, DIR,
-  );
-  await tagRaisedOutcomes({
-    responseText: 'no mention here',
-    tasks: [{ id: 't1', label: 'eat lunch' }],
-    now: T0 + 1000, tomesDir: DIR,
-  });
-  // Re-offer later; new tag pass must hit the NEW event, not re-tag the old.
-  await recordSurfaceOffers(
-    [{ id: 't1', label: 'eat lunch', type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' }],
-    {}, T0 + 5000, DIR,
-  );
-  await tagRaisedOutcomes({
-    responseText: 'so, about eat lunch…',
-    tasks: [{ id: 't1', label: 'eat lunch' }],
-    now: T0 + 6000, tomesDir: DIR,
-  });
-  const store = await loadSurfaceEvents(DIR);
-  const sorted = store.events.filter(e => e.task_id === 't1').sort((a, b) => a.offered_at - b.offered_at);
-  assert.equal(sorted[0].raised, false, 'first offer keeps its original tag');
-  assert.equal(sorted[1].raised, true, 'second offer tagged by the second pass');
-  const info = await getRecentOfferInfo(DIR);
-  assert.equal(info.t1.raised, true, 'lookup reflects the most recent offer');
-});
-
-test('tagRaisedOutcomes: empty response / unknown task → no-op', async () => {
-  await recordSurfaceOffers(
-    [{ id: 't1', label: 'eat lunch', type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' }],
-    {}, T0, DIR,
-  );
-  assert.deepEqual(
-    await tagRaisedOutcomes({ responseText: '', tasks: [{ id: 't1', label: 'eat lunch' }], tomesDir: DIR }),
-    { raised: 0, notRaised: 0 },
-  );
-  assert.deepEqual(
-    await tagRaisedOutcomes({ responseText: 'hello', tasks: [{ id: 'ghost', label: 'nope' }], tomesDir: DIR }),
-    { raised: 0, notRaised: 0 },
-  );
-  const info = await getRecentOfferInfo(DIR);
-  assert.equal(info.t1.raised, null, 'offer left untagged');
-});
-
 // ── Outcome tagging ─────────────────────────────────────────────────
 
 test('tagOutcomes: done resolution → engaged_and_completed', async () => {
@@ -176,65 +110,6 @@ test('tagOutcomes: maps cancelled / carried_forward / fired', async () => {
   assert.equal(byId.t1, OUTCOMES.CANCELLED);
   assert.equal(byId.t2, OUTCOMES.DEFERRED);
   assert.equal(byId.t3, OUTCOMES.FIRED);
-});
-
-test('tagOutcomes: unresolved + >24h + I RAISED it → unresponded', async () => {
-  await recordSurfaceOffers(
-    [{ id: 't1', label: 'walk the dog', type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' }],
-    {}, T0, DIR,
-  );
-  // Post-turn scan confirms I actually brought it up.
-  await tagRaisedOutcomes({
-    responseText: 'hey, did you walk the dog yet?',
-    tasks: [{ id: 't1', label: 'walk the dog' }],
-    now: T0 + 1000, tomesDir: DIR,
-  });
-  const result = await tagOutcomes({
-    windowItems: [{ id: 't1', resolution: null }],
-    now: T0 + 25 * 3600 * 1000,
-    tomesDir: DIR,
-  });
-  assert.equal(result.tagged, 1);
-  const store = await loadSurfaceEvents(DIR);
-  assert.equal(store.events[0].outcome, OUTCOMES.UNRESPONDED);
-});
-
-test('tagOutcomes: unresolved + >24h + I NEVER raised it (raised=false) → not_raised', async () => {
-  await recordSurfaceOffers(
-    [{ id: 't1', label: 'walk the dog', type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' }],
-    {}, T0, DIR,
-  );
-  // Post-turn scan: my reply never mentioned it → raised=false.
-  await tagRaisedOutcomes({
-    responseText: 'totally unrelated reply',
-    tasks: [{ id: 't1', label: 'walk the dog' }],
-    now: T0 + 1000, tomesDir: DIR,
-  });
-  const result = await tagOutcomes({
-    windowItems: [{ id: 't1', resolution: null }],
-    now: T0 + 25 * 3600 * 1000,
-    tomesDir: DIR,
-  });
-  assert.equal(result.tagged, 1);
-  const store = await loadSurfaceEvents(DIR);
-  assert.equal(store.events[0].outcome, OUTCOMES.NOT_RAISED,
-    'never-raised offers must not be read as the human ignoring me');
-});
-
-test('tagOutcomes: unresolved + >24h + untagged raise (null) → not_raised (conservative)', async () => {
-  await recordSurfaceOffers(
-    [{ id: 't1', label: 'a', type: 'task', stakesTier: 'personal_wellbeing', confidence: 'low' }],
-    {}, T0, DIR,
-  );
-  const result = await tagOutcomes({
-    windowItems: [{ id: 't1', resolution: null }],
-    now: T0 + 25 * 3600 * 1000,
-    tomesDir: DIR,
-  });
-  assert.equal(result.tagged, 1);
-  const store = await loadSurfaceEvents(DIR);
-  assert.equal(store.events[0].outcome, OUTCOMES.NOT_RAISED,
-    'unconfirmed raise is treated as not-raised, never as unresponded');
 });
 
 test('tagOutcomes: a real resolution still wins regardless of raised state', async () => {

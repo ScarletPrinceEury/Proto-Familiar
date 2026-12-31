@@ -244,6 +244,19 @@ def test_projection_candidates_flagged_in_horizon(conn):
     cands = gcal.projection_candidates(conn, now=NOW)
     assert [c["id"] for c in cands] == [nid]
     assert cands[0]["label"] == "Dentist"
+    assert cands[0]["all_day"] is False
+
+
+def test_projection_candidates_say_when_one_is_all_day(conn):
+    r = _ingest(conn, _cal(_vevent("fair@g", SOON, "Fair")))
+    conn.execute(
+        "UPDATE nodes SET when_ts = '2026-06-28T00:00:00', end_ts = '2026-06-29T00:00:00',"
+        " payload_json = json_set(payload_json, '$.all_day', json('true')) WHERE id = ?",
+        (r["new"][0],),
+    )
+    (cand,) = gcal.projection_candidates(conn, now=NOW)
+    assert cand["all_day"] is True
+    assert (cand["when"], cand["end"]) == ("2026-06-28T00:00:00", "2026-06-29T00:00:00")
 
 
 def test_projection_candidate_drops_after_consequence_edge(conn):

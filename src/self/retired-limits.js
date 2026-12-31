@@ -30,6 +30,9 @@ import { REPO_ROOT } from '../../repo-root.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 
 export const RETIRED_LIMITS = Object.freeze([
+  { id: 'brought-up-counted', version: '0.14.187', text: "The app keeps count of what I bring up from my human's list, and that count was broken: it looked for the exact title in my reply, and never looked at Discord at all. So the not_raised marks I've been learning from were mostly wrong. Now it goes by what I said, in whatever words, on Discord too. If I wrote notes about myself going quiet on things, they may be built on the broken count." },
+  { id: 'all-day-over', version: '0.14.187', text: 'An all-day thing in my schedule says "today, all day" on its day now, and "over now" once it\'s done. It used to say "at midnight", so it looked over before the day had even started.' },
+  { id: 'ringing-reminders-off-list', version: '0.14.187', text: "Reminders that ring by themselves aren't on my list of things to bring up any more. They're still in my schedule, under Reminders set to fire." },
   { id: 'schedule-by-day', version: '0.14.186', text: "schedule_find takes days now (from and to) and shows everything on them, repeating things on each of their dates. With include_resolved I can see which days a repeating reminder went off. Only when it's just my human and me. My butler can use it too." },
   { id: 'log-times-local', version: '0.14.186', text: "When I open one of our chat logs with read_file, the times are on my human's clock now, and the top line says so. No more adding an hour or two in my head. Files I open raw (.jsonl, .outbox.json) are still in UTC." },
   { id: 'schedule-provenance', version: '0.14.84', text: 'Calendar-synced items show 📅, and the app won\'t let me delete one (the next sync would only bring it back).' },

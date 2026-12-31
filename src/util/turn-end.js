@@ -54,6 +54,11 @@ export function turnWords(toolRounds = []) {
   return toolRounds.map(wordsOf).filter(Boolean).join('\n\n');
 }
 
+/** Everything I said this turn: along the way, and at the end. */
+export function allWordsOf(toolRounds, last) {
+  return [turnWords(toolRounds ?? []), String(last ?? '').trim()].filter(Boolean).join('\n\n');
+}
+
 /** Every tool this round's calls ran, with the ones my butler put things away with. */
 export function toolsRan(toolCalls) {
   return (toolCalls ?? []).flatMap((tc) => {

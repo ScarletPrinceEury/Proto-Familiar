@@ -171,6 +171,7 @@ ponderings injection, care-check framing) and as background loops
 ├── src/diagnostics/model-signal.js  Which model answers this turn, and whether it changed since my last turn in this conversation (0.14.85): the `selfLine` in buildTimeAnchorBlock's [Now] block ("I'm running on X." + "That changed since my last turn here, which ran on Y." / "This is the first turn of a new conversation."). Code-built, never model-typed; last model per conversation in tomes/.last-model.json keyed by session id alone (a shared web/Discord conversation is one). Wired on web/voice (/api/chat) and Discord (handleTurn). Never throws — a state problem only drops the "changed" part
 ├── recurrence.js            Recurrence-rule expansion — turns one "weekly cleaning" anchor into occurrences within the temporal window
 ├── temporal-format.js       Pure renderer for the Unruh temporal_context payload
+├── all-day.js               src/schedule/ — an all-day entry in words (0.14.187): `allDayWhen` → on / coming / over + the day, by calendar day and not by its stored midnight. Used by the briefing, the bring-up list, the projection cue and a permitted villager's schedule view
 ├── media.js                 Media store (vision build spec §2, Pass 1–2) — content-addressed image persistence in media/ (sha256 bytes + `.json` meta + `.slugs.json` index). saveAsset (dedup free — same bytes = one asset), getAsset/getAssetMeta, setAssetDescription (also upgrades a generic `img-xxxx` slug to a meaning-bearing alias once described), listAssets/deleteAsset, resolveAssetId (slug/sha → sha, index + meta-scan heal). **Pass 2 picture→node linking (§6.5):** addAssetLink/removeAssetLink (links[] on meta, deduped by nodeId — bytes stay local, the link is an embodiment-local annotation), assetsForNode ("show me what Milkyway looks like"), and buildStandin names linked nodes ("— of Milkyway —"). drainPendingImages (§10 — view_image's stash → a user image message for the next tool round; lives here so both tool loops call it without a cerebellum↔vision cycle). Caps at save (MEDIA_MAX_BYTES 6MB, image mime allow-list). Pure-code readImageSize (JPEG/PNG/GIF/WebP headers, no native lib). buildStandin + contentWithStandins (§6/§7). Never throws into a caller. Off via PROTO_FAMILIAR_VISION_DISABLED=1 — inert until an image arrives
 ├── describe-input.js        The copy a describer is handed (0.14.123, docs/vision-describe-build-spec.md). prepareDescribeInput: a JPG/PNG ≤1 MB as it is, anything else (WebP, GIF, a big PNG) → JPEG at the 1568 edge, q85, alpha on white, via lazily loaded `sharp` (missing/broken → the stored bytes as before). zaiRefusal says up front when z.ai's Vision MCP would turn a copy away (JPG/PNG only, ≤5 MB). The stored picture is never changed
 ├── image-raster.js          Measuring a picture's shape as text (measure_image, 0.14.134). Code does every number: the shape is what isn't see-through, else what isn't the border colour (Otsu cut-off), or on request the dark/light parts or one picked colour. Returns size, edges, middle, main colours, a square-cell grid with numbered rows/columns and, optionally, filled stretches per row; a crop keeps whole-picture coordinates. Decodes with sharp via describe-input's loadSharp (absent sharp = a plain error). Not tied to seeing, so a blind connection can still measure. The tool reads a path through own-files.js readOwnFileBytes (read_file's fence, ward-private only) or an image id (view_image's audience gate). Media surfacing module.
@@ -1393,7 +1394,8 @@ is hidden, and the safety-audit surface (overdue-event noticing) still
 reads raw timestamps. Recurring anchors and need-windows are excluded
 (their pasts are per-occurrence). Display consumers in
 `temporal-format.js`: a stamped event renders under "Past events with
-no word on how they went" instead of "Coming days", and the hindsight
+no word on how they went" instead of "Coming days" (all-day entries
+get their day in words from `all-day.js`), and the hindsight
 question line tags it `[never marked done]`. Idempotent Unruh-side;
 hard off-switch `PROTO_FAMILIAR_ELAPSED_STAMP_DISABLED=1`.
 
@@ -3372,6 +3374,7 @@ Surfaces using `relativeTime()` / `relativeDay()`:
 | RAG memories | thalamus.js enrich() | "(from daily/2026-06-03, **yesterday**, 87% relevant)" |
 | Ponderings block | recent-ponderings.js | "— **this morning at 9am** · 'On honesty'" |
 | Schedule items | temporal-format.js | "**tomorrow at 10am** — [event] dentist appointment" |
+| All-day entries (0.14.187) | src/schedule/all-day.js, everywhere an event's time is worded | "**today, all day** — [event] fair", then "yesterday, all day, over now" |
 | Handoff | temporal-format.js | "Last session (**ended last Tuesday at 9pm**):" |
 | Chat-turn messages | public/app.js buildApiMessages | "[14:30] hi" (every user + assistant message in history) |
 
@@ -3441,7 +3444,8 @@ decide whether *this* moment is the moment to raise one, and how. The
 surface pipeline rides existing LLM calls rather than spinning up a
 new request per task (see CLAUDE.md "Ride existing requests; gate in
 code"). All three triggers — opportunistic, triggered, care-driven —
-plus the reflection loop net zero new LLM requests.
+plus the reflection loop make no requests of their own. The one small
+question after a reply (did I bring it up?) rides the said check's.
 
 ```
 temporalPayload.schedule.window   ←  open tasks/events/reminders
@@ -3450,9 +3454,10 @@ temporalPayload.schedule.window   ←  open tasks/events/reminders
    ── HARD GATES (pure code, no LLM) ──
    threat tier (severe → none; high → external_obligation only)
    routine phase (quiet_routine pattern → external_obligation only)
-   dedup window (6h if the last offer was actually RAISED in the
-   response; 90min if not — staying quiet never buys long
-   suppression. Bypassed by external_obligation.)
+   dedup window (90min since the last offer, raised or not.
+   Bypassed by external_obligation.)
+   Before all this: a reminder that will ring by itself is left out
+   (ringsByItself); the app says that one.
                 │
                 ▼
    ── CONTEXT ASSEMBLY (per candidate) ──
@@ -3476,17 +3481,14 @@ temporalPayload.schedule.window   ←  open tasks/events/reminders
    outcome=null). Two taggers fill the record in later:
                 │
                 ▼
-   ── RAISED TAG (post-turn, pure code) ──
-   tagRaisedOutcomes scans the final response text for each offered
-   task's label (same accepted-imprecision pattern as the M8 bookmark
-   outcome scan; four call sites in server.js — both tool-loop paths
-   and both plain paths) and tags the offer raised=true/false. The
-   dedup gate reads it via getRecentOfferInfo: only a raised offer
-   earns the 6h window. The outcome tagger separately fills in
-   `outcome` when the schedule resolves.
+   ── RAISED TAG (after the reply, src/schedule/said-check.js) ──
+   Did I bring it up, in whatever words? Rides the said check's one
+   small question; tagRaised keeps true/false/null (couldn't tell).
+   The outcome tagger separately fills in `outcome` when the
+   schedule resolves.
 ```
 
-**Triggers** (all rides, zero new LLM calls):
+**Triggers** (all rides, no request of their own; the only one is the short question after a reply, see "`raised` tagging"):
 
 | Trigger | When | Riding | Carrier |
 |---|---|---|---|
@@ -3560,15 +3562,32 @@ LLM returns:
 | `resolution === 'cancelled'` | `cancelled` |
 | `resolution === 'carried_forward'` | `deferred` |
 | `resolution === 'fired'` (reminder) | `fired` |
-| unresolved + offered > 24h ago + `raised === true` | `unresponded` |
-| unresolved + offered > 24h ago + `raised !== true` | `not_raised` |
+| unresolved + offered > 24h ago + `raised === true`, a task | `unresponded` |
+| the same, an event or a reminder (nobody ticks those off) | `brought_up` |
+| unresolved + offered > 24h ago + `raised === false` | `not_raised` |
+| unresolved + offered > 24h ago + `raised === null` | `couldnt_tell` |
 | unresolved + < 24h | left null, re-checked next turn |
 
 The `unresponded` / `not_raised` split is load-bearing: `unresponded` means the Familiar *actually raised* the task with the ward and nothing came of it (evidence about the ward), while `not_raised` means it was offered to the Familiar as a candidate but never reached the ward at all (evidence about the Familiar's own surfacing — the ward can't respond to what they never saw). Conflating them — the pre-0.6.25 behaviour — let a quiet stretch where the Familiar simply didn't speak get misread as the ward withdrawing. A confirmed resolution always wins over both regardless of `raised`.
 
 Once tagged, an event's `outcome` is immutable — the LLM later reasons about a stable record, not a moving target.
 
-**`raised` tagging** is a separate, earlier tag on the same event: did the Familiar actually *say* something about the task in the turn it was offered? Tagged post-turn by `tagRaisedOutcomes` (pure-code response-text scan, zero LLM calls). It drives the differentiated dedup window (raised → 6h rest; un-raised → back in 90min), decides the aged-out outcome split above, and flows into reflection (the projection carries `raised`, and the reflection prompt is taught that `not_raised` outcomes are about the Familiar's surfacing, never the ward's engagement).
+**`raised` tagging (rebuilt in 0.14.187)** is a separate, earlier tag on the same event: did the Familiar *say* something about it in the turn it was offered? Until 0.14.187 this looked for the exact title in the reply, on the web only. Titles are hardly ever said word for word, and Discord was never looked at, so nearly everything read as "never brought up" and reflections learned from that. Now:
+- `enrich()` mints an id per offer and returns `surfacedTasks` (`{id, label, type, offerId}`), only on a turn my human is talking on (`liveTurn && wardSpeaking`). A chat with a listed speaker or Claude Code still shows the block, records nothing and uses up no rest.
+- After the reply, `settleSaidAfterTurn` (said-check.js) takes them as `offered`, with everything said that turn (`allWordsOf`: words beside tool calls count). A title said whole is a yes; a reply with next to nothing in it is a no; everything else goes into the **one** small question the said check may already be asking. No answer → `null`, which becomes `couldnt_tell`, never "I kept quiet". Neither side can fail the other. Log: `brought_up` / `not_brought_up` / `unclear` in `logs/said-events.jsonl`.
+- `tagRaised` keeps the answer on that very offer; the first answer stands.
+- Older rows filed as `not_raised` with nothing behind them read back as `couldnt_tell` (`getNewOutcomesSinceLastReflection`).
+
+| Surface | Scored |
+|---|---|
+| Web: tool loop (whole, streamed), plain (whole, streamed) | yes, `afterReply` in `/api/chat` |
+| Voice (posts to `/api/chat`) | yes, the same |
+| Discord, my human in the DM or a room that's only ours | yes, end of `handleTurn` |
+| Discord villager / ambient / revisit turns | N/A (no block there) |
+| Listed web speakers, Claude Code bridge | no: shown, not counted |
+| Noticing, triage, reach-out | N/A (no offers recorded) |
+
+**Reminders that ring by themselves aren't offered** (`ringsByItself`, 0.14.187): a timed one still to come, while the reminders loop is on. They stay in the briefing under "Reminders set to fire". Silence triage picks its own candidates with the same rest times, so when one *would* have been on the list, `noteStillInView` keeps that moment in `in_view` (same file, pruned after a day) and `getRecentOfferInfo` merges it: triage sees what it always saw.
 
 **Prompt stance:** the `[Surface candidates]` header is written for a ward with executive dysfunction — there is no "right moment" that arrives on its own, so the header tunes toward action. It names explicit GREEN LIGHT states the Familiar surfaces in and explicit RED LIGHT states it holds in (vagueness is *not* a reason to stay quiet — the servile-default model needs the inclusion/exclusion conditions spelled out or it collapses to silence), names the cost of silence (the task waits forever; a missed task outweighs a refusable check-in), and offers concrete access ramps (timebox, single next action, planning-only slot, body-double). It deliberately contains no bias-toward-quiet language — see CLAUDE.md's proactivity section; a regression test in `tests/surface-context.test.mjs` guards against its return.
 
@@ -4569,7 +4588,8 @@ to keep how far it got; habits sat in the to-do list; and text was cut at 400 ch
   live reply (web, voice, ward Discord DM, beside the promise catch) `settleSaidAfterTurn` closes the
   "say" ones the reply said. Clear cases are settled by shared words; the rest get one small question
   (`src/util/small-model.js`, memorization connection). No answer → the doubtful ones rest until the
-  next conversation, so nothing is asked twice in a row. Log: `logs/said-events.jsonl`.
+  next conversation, so nothing is asked twice in a row. Log: `logs/said-events.jsonl`. Since 0.14.187
+  the same question also covers which things from my human's list I brought up (see "`raised` tagging").
 - **One or two at a time.** `NEXT_CONTACT_CAP` = 2, dated asks first (`namesADay`), then the ones
   that have come up in the fewest conversations. Unruh counts showings (`shown_in_contact`,
   `contacts_shown`); one comes up on 3 turns of a conversation at most, then rests.

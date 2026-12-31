@@ -72,6 +72,19 @@ describe('findClaimedActions', () => {
   });
 });
 
+describe('edits that "landed" (0.14.187)', () => {
+  it('sees an edit reported as done', () => {
+    for (const t of ['The line is off the list. Both edits landed.', 'Both edits are in, and I read them back.', 'All three changes are in now.', 'My edits have landed.', 'Both of my edits are saved.', 'The list was a clause in its text. Edited in place.', 'Rewritten in place.']) {
+      assert.ok(findClaimedActions(t).length > 0, t);
+    }
+  });
+  it('leaves talk about changes alone', () => {
+    for (const t of ['Glad the fix is in.', "That's the whole change in one line.", 'Hold it till the fix landed.', 'The fix is done, go to sleep.', 'A place that changes through use is still yours.', 'Say one line and I read it back.', 'All changes in the plan are yours to make.', 'Did both edits land?', 'You said "both edits landed".', 'Not all edits are saved by the app.', 'When all changes are in, tell me.', 'Once both edits are in, I rest.', 'If both edits are done, good.']) {
+      assert.deepEqual(findClaimedActions(t), [], t);
+    }
+  });
+});
+
 describe('unbackedClaims (the gate)', () => {
   const offered = [{ type: 'function', function: { name: 'save_to_tome' } }];
   it('fires only with tools on offer, nothing run, not closing, not retried', () => {

@@ -1851,9 +1851,11 @@ import { buildCareCheckBlock } from './src/safety/care-check.js';
 import {
   selectSurfaceCandidates,
   formatSurfaceCandidatesBlock,
+  ringsByItself,
 } from './src/pondering/surface-context.js';
 import {
   recordSurfaceOffers,
+  noteStillInView,
   getRecentOfferInfo,
   tagOutcomes,
 } from './src/pondering/surface-events.js';
@@ -2761,20 +2763,22 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
             .catch(err => console.error('[thalamus] tagOutcomes failed:', err?.message ?? err));
         }
 
-        const openItems = windowItems.filter(item =>
+        const allOpen = windowItems.filter(item =>
           item
           && (item.type === 'task' || item.type === 'event' || item.type === 'reminder')
           && !item.resolution
         );
-        if (openItems.length > 0) {
+        // The app says the ones that ring by themselves; the rest are mine.
+        const openItems = allOpen.filter(item => !ringsByItself(item));
+        if (allOpen.length > 0) {
           const routinePhaseLabel = temporalPayload?.schedule?.phase?.label || '';
           const lapsesFile = (id.custom ?? []).find(f => f.filename === 'what_lapses_cost.md');
           const personModel = lapsesFile?.content?.trim() ?? '';
           const surfacingHistory = await getRecentOfferInfo();
           const nowMs = Date.now();
 
-          const candidates = await selectSurfaceCandidates({
-            openTasks: openItems,
+          const pick = (openTasks) => selectSurfaceCandidates({
+            openTasks,
             threat,
             routinePhaseLabel,
             personModel,
@@ -2790,20 +2794,31 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
               ...(Array.isArray(temporalPayload?.schedule?.linked) ? temporalPayload.schedule.linked : []),
             ],
           });
+          const candidates = await pick(openItems);
+          // Only a turn with my human counts: a preview, a handoff note or a
+          // chat with somebody else (Claude Code on the bridge) shows me the
+          // list, but uses up no rest time and is never scored (0.14.187).
+          const counts = liveTurn && wardSpeaking;
+          if (counts && openItems.length < allOpen.length) {
+            const ringing = (await pick(allOpen)).filter(c => ringsByItself(c)).map(c => c.id);
+            noteStillInView(ringing, nowMs)
+              .catch(err => console.error('[thalamus] noteStillInView failed:', err?.message ?? err));
+          }
 
           if (candidates.length > 0) {
             surfaceCandidatesBlock = formatSurfaceCandidatesBlock(candidates);
-            surfacedTasks = candidates.map(c => ({ id: c.id, label: c.label }));
             // Record the offers (full event records: state snapshot,
-            // stakes, confidence) so reflection can correlate.
-            // Live-turn only — debug-prompt previews and handoff
-            // summaries mustn't burn the dedup budget.
-            if (liveTurn) {
+            // stakes, confidence) so reflection can correlate. Each gets its
+            // id here, and the turn paths hand them to the check after my
+            // reply: did I bring it up? (said-check.js)
+            if (counts) {
+              const offers = candidates.map(c => ({ ...c, offerId: randomUUID() }));
+              surfacedTasks = offers.map(({ id, label, type, offerId }) => ({ id, label, type, offerId }));
               const stateSnapshot = {
                 threat_tier:   threat?.tier ?? 'calm',
                 routine_phase: routinePhaseLabel,
               };
-              recordSurfaceOffers(candidates, stateSnapshot, nowMs)
+              recordSurfaceOffers(offers, stateSnapshot, nowMs)
                 .catch(err => console.error('[thalamus] recordSurfaceOffers failed:', err?.message ?? err));
             }
             console.log(`[thalamus] surface candidates: ${candidates.map(c => `${c.label}(${c.stakesTier},${c.confidence})`).join(', ')}`);
