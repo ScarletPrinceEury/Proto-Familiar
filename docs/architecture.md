@@ -246,6 +246,7 @@ ponderings injection, care-check framing) and as background loops
 │   ├── src/phylactery/backup.py      Pillar H — passphrase-encrypted single-file export/restore
 │   ├── src/phylactery/remember.py    Pillar I — ward remember-consent map (true/false/ask) + time-boxed standing consent
 │   ├── src/phylactery/snapshot.py + audience.py + embed.py + db.py
+│   ├── src/phylactery/stdin_pipe.py  the server reads its requests from a handle of its own (0.14.192). On Windows numpy asks about stdin while it loads and waits as long as somebody is reading it, so the first call after a start hung until the next one came in
 │   ├── data/                SQLite database + snapshots + backups + remember_map.json + remember_standing.json (auto-created, git-ignored)
 │   └── tests/               pytest contract tests (test_graduation.py + test_retrieval_decay.py)
 │

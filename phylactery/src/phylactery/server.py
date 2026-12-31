@@ -87,6 +87,7 @@ import phylactery.scheduler as scheduler
 import phylactery.backup as backup
 import phylactery.remember as remember
 import phylactery.village_registry as village_registry
+from phylactery.stdin_pipe import move_stdin_out_of_the_way
 
 mcp = FastMCP("phylactery")
 
@@ -1263,6 +1264,7 @@ def remember_standing_set(category: str, until: Any = None, window: str = "") ->
 
 
 def main() -> None:
+    move_stdin_out_of_the_way()  # before anything reads it, or the first call hangs on Windows
     scheduler.start()
     # KeyboardInterrupt + BrokenPipeError are normal shutdown paths for an stdio
     # MCP child: a terminal Ctrl+C delivers SIGINT to the whole process group
