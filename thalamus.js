@@ -970,11 +970,12 @@ export async function setIntention({ what, why, refs, trigger, condition, source
   } catch (err) { return { ok: false, error: err?.message ?? String(err) }; }
 }
 
-export async function listIntentions({ include_done = false, include_dropped = false, phase, limit = 100 } = {}) {
+export async function listIntentions({ include_done = false, include_dropped = false, phase, ids, limit = 100 } = {}) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected', intentions: [] };
   const args = { include_done, include_dropped, limit };
   if (phase !== undefined) args.phase = phase;
+  if (Array.isArray(ids)) args.ids = ids;   // exactly these, whatever their status
   try {
     const r = await unruhClient.callTool({ name: 'intention_list', arguments: args });
     return parseToolText(r, { ok: false, intentions: [] });

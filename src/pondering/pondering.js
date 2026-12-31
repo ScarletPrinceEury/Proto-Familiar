@@ -21,7 +21,7 @@ import { alsoCalled } from '../village/names.js';
 import { SLUG_ALPHABET } from '../../slug-ids.js';
 import { fileURLToPath } from 'url';
 import { callProviderChat, familiarDeliberationMessages } from '../../llm-call.js';
-import { providerRequiresKey } from '../../providers.js';
+import { providerRequiresKey, resolveReasoningEffort } from '../../providers.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -339,7 +339,10 @@ The heading must be a single markdown heading line starting with "## ". In edge_
 // model spends tokens on chain-of-thought first, so the cap is generous (a cap
 // is free for non-thinking models — they stop when done). Shared helper owns
 // the reasoning-model handling + empty-content diagnostics.
-export async function defaultCallLLM({ provider, apiKey, model, baseUrl, prompt, identity = '' }) {
+// The same room memory work gets. At 4000 a thinking model regularly spent all of
+// it on a reflection before writing a word (0.14.190).
+const PONDER_MAX_TOKENS = 8000;
+export async function defaultCallLLM({ provider, apiKey, model, baseUrl, prompt, identity = '', reasoningEffort = null }) {
   // The pondering prompt is the Familiar's own first-person thinking, so it
   // rides as a system message with a bare user cue (see familiarDeliberationMessages),
   // not as a `user` turn framing the thought as spoken TO them.
@@ -349,8 +352,14 @@ export async function defaultCallLLM({ provider, apiKey, model, baseUrl, prompt,
   return callProviderChat({
     provider, apiKey, model, baseUrl,
     messages: familiarDeliberationMessages({ identity, body: prompt, cue: '(a quiet moment to think)' }),
-    temperature: 0.7, maxTokens: 4000, where: 'pondering',
+    temperature: 0.7, maxTokens: PONDER_MAX_TOKENS, reasoningEffort, where: 'pondering',
   });
+}
+
+/** The call for one saved connection, at the thinking level my human set on it. */
+export function ponderCaller(conn) {
+  const reasoningEffort = resolveReasoningEffort(conn);
+  return (args) => defaultCallLLM({ ...args, reasoningEffort });
 }
 
 // ── Parsing ──────────────────────────────────────────────────────

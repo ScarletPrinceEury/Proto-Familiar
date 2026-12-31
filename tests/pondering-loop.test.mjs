@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runOneTick } from '../src/pondering/pondering-loop.js';
+import { runOneTick, startPonderingLoop, stopPonderingLoop } from '../src/pondering/pondering-loop.js';
 
 // Sequence-aware stubs: return queued results in order, fail loudly
 // on unexpected extra calls.
@@ -399,4 +399,93 @@ test('threadChance may be a dial: a function is awaited, and out-of-range values
   });
   assert.equal(r.threadFrom, null);
   assert.deepEqual(calls, ['tea']);
+});
+
+// ── A failed try waits before the next one (0.14.190) ────────────
+// The real loop, on a clock the test moves: a try that fails costs a whole
+// answer, and it used to be repeated on every tick.
+
+const MIN = 60_000;
+const ticks = () => new Promise(r => setTimeout(r, 40));   // several ticks at tickMs 2: long enough for one too many to show
+// For something that must happen: as long as a busy machine needs, then the ticks after it.
+async function until(happened) {
+  for (const end = Date.now() + 10_000; !happened() && Date.now() < end;) await new Promise(r => setTimeout(r, 2));
+  await ticks();
+}
+
+async function withLoop(config, body) {
+  const clock = { at: 10 * 3600_000 };
+  const errors = [];
+  startPonderingLoop({
+    tickMs: 2, now: () => clock.at, getInterests: async () => [{ id: 'tea', label: 'Tea', weight: 3 }],
+    computeInterval: () => 0, onError: e => errors.push(e), ...config,
+  });
+  try { await body({ clock, errors }); } finally { await stopPonderingLoop(); }
+}
+
+test('a ponder that fails is tried again after 5, 15, 30 and then every 60 minutes, not every tick', async () => {
+  let calls = 0;
+  await withLoop({ runPonder: async () => { calls++; throw new Error('no room left'); } }, async ({ clock, errors }) => {
+    await until(() => errors.length === 1);
+    assert.equal(calls, 1);
+    for (const [i, wait] of [5, 15, 30, 60, 60].entries()) {
+      clock.at += wait * MIN - 1; await ticks();
+      assert.equal(calls, i + 1, `still waiting out ${wait} min`);
+      clock.at += 1; await until(() => errors.length === i + 2);
+      assert.equal(calls, i + 2, `tried again after ${wait} min`);
+    }
+    assert.equal(errors[0].retryInMs, 5 * MIN);
+    assert.equal(errors[0].mode, undefined);
+  });
+});
+
+test('one that works again starts the waits over', async () => {
+  let fail = true, calls = 0;
+  await withLoop({ computeInterval: () => MIN, runPonder: async () => { calls++; if (fail) throw new Error('down'); return {}; } }, async ({ clock, errors }) => {
+    await until(() => errors.length === 1);
+    clock.at += 5 * MIN; await until(() => errors.length === 2);
+    assert.deepEqual(errors.map(e => e.retryInMs / MIN), [5, 15]);
+    fail = false; clock.at += 15 * MIN; await until(() => calls === 3);
+    assert.equal(calls, 3);
+    fail = true; clock.at += MIN; await until(() => errors.length === 3);
+    assert.deepEqual(errors.map(e => e.retryInMs / MIN), [5, 15, 5]);
+  });
+});
+
+test('a reflection that fails waits on its own, and I go on pondering meanwhile', async () => {
+  const seen = [];
+  let fail = true;
+  await withLoop({
+    computeInterval: () => 2 * MIN,
+    shouldReflect: async () => fail || seen.at(-1) !== 'reflection',
+    getReflectionInput: async () => ({ mode: 'reflection', outcomes: [] }),
+    runPonder: async (topic) => {
+      const kind = topic?.mode === 'reflection' ? 'reflection' : 'ponder';
+      seen.push(kind);
+      if (kind === 'reflection' && fail) throw new Error('ran out');
+      return {};
+    },
+  }, async ({ clock, errors }) => {
+    await until(() => seen.length === 2);
+    assert.deepEqual(seen, ['reflection', 'ponder']);
+    assert.equal(errors[0].mode, 'reflection');
+    assert.equal(errors[0].retryInMs, 5 * MIN);
+    clock.at += 2 * MIN; await until(() => seen.length === 3);
+    assert.deepEqual(seen, ['reflection', 'ponder', 'ponder']);
+    fail = false; clock.at += 3 * MIN; await until(() => seen.length === 4);
+    assert.equal(seen.at(-1), 'reflection', 'its wait is over, so it gets its turn');
+    assert.equal(errors.length, 1);
+  });
+});
+
+test('gathering what a reflection needs can fail too, and counts the same', async () => {
+  let gathered = 0, pondered = 0;
+  await withLoop({
+    computeInterval: () => MIN, shouldReflect: async () => true,
+    getReflectionInput: async () => { gathered++; throw new Error('schedule is down'); }, runPonder: async () => { pondered++; return {}; },
+  }, async ({ clock, errors }) => {
+    await until(() => pondered === 1); clock.at += 2 * MIN; await until(() => pondered === 2);
+    assert.equal(gathered, 1);
+    assert.equal(errors[0].mode, 'reflection');
+  });
 });

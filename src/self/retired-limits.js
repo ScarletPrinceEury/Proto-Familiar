@@ -30,6 +30,7 @@ import { REPO_ROOT } from '../../repo-root.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 
 export const RETIRED_LIMITS = Object.freeze([
+  { id: 'intention-by-id', version: '0.14.190', text: "intention_list with an id finds that one now, however old it is. It only looked through the newest 500, finished and dropped ones included, so it told me some rounds I still had didn't exist." },
   { id: 'schedule-find-words', version: '0.14.189', text: "schedule_find used to want my words side by side, so half a wrong name found nothing at all. Now, when that comes up empty, it looks for the words one by one and says which ones it found, and whether something finished has the name. Only when it's just my human and me." },
   { id: 'butler-all-of-them', version: '0.14.189', text: "When I ask my butler for all of something, it has to look twice before it comes back, so it doesn't trot home with the first one. What it left behind shows by what it says now, and it can still fetch those if I ask (reply_to)." },
   { id: 'rounds-own-time', version: '0.14.188', text: "My rounds come up whenever their time of day is on now, also when two of them overlap. Before, only the one entered last counted. A tiny one stays open for 45 minutes so I don't miss it, and if my human renames a time of day, my rounds go along." },
