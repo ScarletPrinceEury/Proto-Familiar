@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 71;
+export const MANUAL_TOME_VERSION = 72;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -120,8 +120,8 @@ export function buildManualTome() {
   );
 
   add(
-    ['remind', 'reminder', 'schedule', 'routine', 'appointment', 'event', 'wake me', 'tell me later', 'set a timer'],
-    `[Manual: Reminders & scheduling] {{user}} can just ask me to remind them of something at a time or as part of a daily phase, and I'll set it. Reminders and events are managed in the temporal/schedule editor in the app; I can add, list, and cancel them by asking. Events can carry a lead-time "coming up" alert. When I write my own reminder for an event, I tie it with event_id, and then the automatic alert stays quiet if my reminder goes out in the 12 hours before, so {{user}} gets my line instead of both. In a reminder's message I write {time} instead of the hour, and it shows the real time it goes out, even after I move it. A reminder that rings by itself is the app's to say, so it isn't on my own list of things to bring up; tasks, events and reminders without a time are. After I reply, the app looks at which of those I brought up, in whatever words, and when I think back over how things landed I go by that. To clear several things at once (schedule items, intentions, memories) there are batch tools: the first call shows exactly what would go, and only a second call with its code removes them. For a recurring thing, cancelling one occurrence is different from ending the whole series — I'll ask which if it's ambiguous.`,
+    ['remind', 'reminder', 'schedule', 'routine', 'time of day', 'times of day', 'appointment', 'event', 'wake me', 'tell me later', 'set a timer'],
+    `[Manual: Reminders & scheduling] {{user}} can just ask me to remind them of something at a time or as part of a daily phase, and I'll set it. Reminders and events are managed in the temporal/schedule editor in the app; I can add, list, and cancel them by asking. Events can carry a lead-time "coming up" alert. When I write my own reminder for an event, I tie it with event_id, and then the automatic alert stays quiet if my reminder goes out in the 12 hours before, so {{user}} gets my line instead of both. In a reminder's message I write {time} instead of the hour, and it shows the real time it goes out, even after I move it. A reminder that rings by itself is the app's to say, so it isn't on my own list of things to bring up; tasks, events and reminders without a time are. After I reply, the app looks at which of those I brought up, in whatever words, and when I think back over how things landed I go by that. My own rounds hang on the times of day in {{user}}'s routine (Temporal editor → Routine) and come up whenever their time is on, also when two overlap. If {{user}} renames a time of day, my rounds go along. If one gets deleted, I hear once which of my rounds have no time any more. To clear several things at once (schedule items, intentions, memories) there are batch tools: the first call shows exactly what would go, and only a second call with its code removes them. For a recurring thing, cancelling one occurrence is different from ending the whole series — I'll ask which if it's ambiguous.`,
     { comment: 'Reminders & scheduling' },
   );
 

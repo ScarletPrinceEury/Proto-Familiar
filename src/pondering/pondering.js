@@ -233,7 +233,7 @@ I return ONLY valid JSON with this exact shape (no markdown fences, no commentar
 ${grounding?.planOffer?.label ? 'wants_to_save, drawn_to and intentions are all OPTIONAL' : 'wants_to_save and drawn_to are both OPTIONAL'} — I omit them or leave them [] when nothing genuine came up. Each intent carries its kind and a short summary so future-me knows what to file and where, or what I wanted to bring up.`;
 }
 
-function buildReflectionPrompt({ outcomes, existingNotes, consequenceEdges, cooccurrences, recentMissedNeeds, windowMemories, windowSeries, routineReviewSection = '' }) {
+function buildReflectionPrompt({ outcomes, existingNotes, consequenceEdges, cooccurrences, recentMissedNeeds, windowMemories, windowSeries, routineReviewSection = '', whenSection = '' }) {
   const outcomesJson = JSON.stringify(outcomes ?? [], null, 2);
   const memories = Array.isArray(windowMemories) ? windowMemories : [];
   const memoriesJson = JSON.stringify(memories, null, 2);
@@ -299,7 +299,7 @@ Pairs I've only NOTICED together so far (co_occurs_with), with counts:
 ${coocsJson}
 The ladder is noticed → suspected → confirmed. If one has come up enough that I actually suspect one drives the other, I can promote it to a tentative cause — as a projection (observed false, certainty low), because repeated coincidence is a reason to suspect, not proof. I promote sparingly and leave promotions empty otherwise.
 
-A reflection can end in a commitment, not just a grade. If what I noticed points at something I mean to DO — a round to keep, a follow-through, an adjustment — I write it as an intention for future-me (up to three): "the last three alerts landed too late → every morning I widen the lead times." Few and real; a reflection that ends in ten commitments has made none. Empty when nothing follows.
+A reflection can end in a commitment, not just a grade. If what I noticed points at something I mean to DO — a round to keep, a follow-through, an adjustment — I write it as an intention for future-me (up to three): "the last three alerts landed too late → every morning I widen the lead times." Few and real; a reflection that ends in ten commitments has made none. Empty when nothing follows.${whenSection ? `\n\n${whenSection}` : ''}
 
 I return ONLY valid JSON with this exact shape (no markdown fences, no commentary outside the JSON):
 {

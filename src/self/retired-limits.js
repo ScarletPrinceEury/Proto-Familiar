@@ -30,6 +30,9 @@ import { REPO_ROOT } from '../../repo-root.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 
 export const RETIRED_LIMITS = Object.freeze([
+  { id: 'rounds-own-time', version: '0.14.188', text: "My rounds come up whenever their time of day is on now, also when two of them overlap. Before, only the one entered last counted. A tiny one stays open for 45 minutes so I don't miss it, and if my human renames a time of day, my rounds go along." },
+  { id: 'reflection-knows-times', version: '0.14.188', text: "When I'm reflecting I can see what day it is, which times of day we've got and what already comes round. I used to have to guess the names. If a date I write can't be read, I hear about it." },
+  { id: 'marked-after-midnight', version: '0.14.188', text: "An evening round I mark after midnight counts for the evening before, so the next evening's still comes up." },
   { id: 'brought-up-counted', version: '0.14.187', text: "The app keeps count of what I bring up from my human's list, and that count was broken: it looked for the exact title in my reply, and never looked at Discord at all. So the not_raised marks I've been learning from were mostly wrong. Now it goes by what I said, in whatever words, on Discord too. If I wrote notes about myself going quiet on things, they may be built on the broken count." },
   { id: 'all-day-over', version: '0.14.187', text: 'An all-day thing in my schedule says "today, all day" on its day now, and "over now" once it\'s done. It used to say "at midnight", so it looked over before the day had even started.' },
   { id: 'ringing-reminders-off-list', version: '0.14.187', text: "Reminders that ring by themselves aren't on my list of things to bring up any more. They're still in my schedule, under Reminders set to fire." },

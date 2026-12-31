@@ -59,7 +59,7 @@ describe('where they show', () => {
     assert.doesNotMatch(out, /midnight/);
   });
   test('no empty headings when there is nothing all-day, and timed ones read as before', () => {
-    const soon = new Date(Date.now() + 26 * 3600e3).toISOString();
+    const soon = `${day(1)}T12:00:00`;
     const out = formatTemporalContext({ schedule: { window: [{ id: 'x', type: 'event', label: 'Dentist', when: soon }] } });
     assert.doesNotMatch(out, /All day today|Over already/);
     assert.match(out, /tomorrow at .* — \[event\] Dentist/);

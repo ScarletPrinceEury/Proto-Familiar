@@ -2429,7 +2429,7 @@ export const BUILTIN_TOOLS = [
           what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time". Needed for a new one.' },
           why:  { type: 'string', description: 'Why it matters — my own reasoning, which I read back when it returns so I remember what I was reaching for. Optional but valuable: an intention without its why often comes back as a chore I don\'t understand.' },
           refs: { type: 'array', items: { type: 'string' }, description: 'Optional slug ids of the schedule nodes or memories this is about (from a legend or recall result I already hold). I keep the IDS, not a copy — so when the intention returns I read the CURRENT state of the thing, never a stale snapshot.' },
-          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"free_time"} for a project of my own (I get sittings to work on it); {"kind":"practice"} for a habit I\'m working on ("next time I feel the pull to…, I catch it"): it never comes due, I mark each time I catch it with intention_mark_fired; {"kind":"wish"} for something I\'d like and can\'t do from here; {"kind":"none"} for something with no set time. Default is none.' },
+          trigger: { type: 'object', description: 'When it should return to me. One of: {"kind":"at","at":"YYYY-MM-DDTHH:MM:SS"} (my local time, no offset; just the day means 8 in the morning); {"kind":"phase","phase":"morning","recurring":true} for a round tied to one of {{user}}\'s routine phases (recurring:true = every day that phase runs); {"kind":"on_next_contact"} for the next time we talk (it comes back on its own when my human is back after a quiet stretch; set during a conversation, it waits for the next one); {"kind":"free_time"} for a project of my own (I get sittings to work on it); {"kind":"practice"} for a habit I\'m working on ("next time I feel the pull to…, I catch it"): it never comes due, I mark each time I catch it with intention_mark_fired; {"kind":"wish"} for something I\'d like and can\'t do from here; {"kind":"none"} for something with no set time. Default is none.' },
           condition: { type: 'object', description: 'Optional extra gate before I act, any of: {"minContactGapMs": <ms>} (only if we haven\'t talked in at least this long), {"needsStatus":"missed"} (only if a referenced need was missed), {"unresolvedRefs": true} (only while a referenced item is still open). A round can carry both a phase trigger AND a condition — "every noon, but only if we haven\'t talked in an hour".' },
           source: { type: 'string', description: 'Where this came from: "chat", "pondering", "reflection", or "noticing". I usually set "chat" here.' },
           visibility: { type: 'string', enum: ['shared', 'private'], description: 'Optional. "private" keeps THIS round\'s contents to myself; otherwise it inherits my default. My human always knows a private round exists — only what it is stays mine.' },
@@ -4958,7 +4958,7 @@ export const TOOL_EXECUTORS = {
         const data = await updateIntention({ id: id.trim(), what, why, trigger, closes });
         if (data?.ok === false) return `That one wasn't changed: ${data.error ?? 'unknown error'}`;
         if (!data?.updated) return `I hold no open intention with id ${id.trim()}, so nothing was changed.`;
-        return okResult(`Changed (id: ${id.trim()})${trigger ? ` — ${describeIntentionTrigger(trigger)}` : ''}.${data.warning ? ` ⚠ ${data.warning}` : ''}`, { id: id.trim() });
+        return okResult(`Changed (id: ${id.trim()})${trigger ? ` — ${describeIntentionTrigger(data.trigger ?? trigger)}` : ''}.${data.warning ? ` ⚠ ${data.warning}` : ''}`, { id: id.trim() });
       } catch (err) { return `That one wasn't changed: ${err.message}`; }
     }
     if (!what || typeof what !== 'string' || !what.trim()) return 'Failed to set intention: what (string) is required.';
@@ -4989,11 +4989,11 @@ export const TOOL_EXECUTORS = {
       }
       const data = await setIntention({ what: what.trim(), why, refs, trigger: trig, condition, source: source || 'chat', visibility, ...(closes !== undefined ? { closes } : {}) });
       if (data?.ok === false) return `Failed to set intention: ${data.error ?? 'unknown error'}`;
-      const when = describeIntentionTrigger(trig);
+      const when = describeIntentionTrigger(data?.trigger ?? trig);
       // A phase round whose phase matches no routine phase can never fire —
       // Unruh returns a warning so I don't silently keep dead care.
       const warn = data?.warning ? ` ⚠ ${data.warning}` : '';
-      return okResult(`Intention kept (id: ${data.id})${when ? ` — ${when}` : ''}. It comes back to me when it's due.${warn}`, { id: data.id });
+      return okResult(`Intention kept (id: ${data.id})${when ? ` — ${when}` : ''}.${data?.unreadable ? '' : ' It comes back to me when it\'s due.'}${warn}`, { id: data.id });
     } catch (err) { return `Failed to set intention: ${err.message}`; }
   },
 

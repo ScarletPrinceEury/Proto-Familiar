@@ -171,6 +171,8 @@ ponderings injection, care-check framing) and as background loops
 ├── src/diagnostics/model-signal.js  Which model answers this turn, and whether it changed since my last turn in this conversation (0.14.85): the `selfLine` in buildTimeAnchorBlock's [Now] block ("I'm running on X." + "That changed since my last turn here, which ran on Y." / "This is the first turn of a new conversation."). Code-built, never model-typed; last model per conversation in tomes/.last-model.json keyed by session id alone (a shared web/Discord conversation is one). Wired on web/voice (/api/chat) and Discord (handleTurn). Never throws — a state problem only drops the "changed" part
 ├── recurrence.js            Recurrence-rule expansion — turns one "weekly cleaning" anchor into occurrences within the temporal window
 ├── temporal-format.js       Pure renderer for the Unruh temporal_context payload
+├── rounds-without-time.js   src/schedule/ — what has nothing to bring it back (0.14.188): tied to a time of day the routine doesn't have, or a reflection's date that couldn't be read. Said once, on my next live turn with my human
+├── reflection-when.js       src/pondering/ — today, the times of day and my rounds, for a reflection that ends in something to do (0.14.188). Pure
 ├── all-day.js               src/schedule/ — an all-day entry in words (0.14.187): `allDayWhen` → on / coming / over + the day, by calendar day and not by its stored midnight. Used by the briefing, the bring-up list, the projection cue and a permitted villager's schedule view
 ├── media.js                 Media store (vision build spec §2, Pass 1–2) — content-addressed image persistence in media/ (sha256 bytes + `.json` meta + `.slugs.json` index). saveAsset (dedup free — same bytes = one asset), getAsset/getAssetMeta, setAssetDescription (also upgrades a generic `img-xxxx` slug to a meaning-bearing alias once described), listAssets/deleteAsset, resolveAssetId (slug/sha → sha, index + meta-scan heal). **Pass 2 picture→node linking (§6.5):** addAssetLink/removeAssetLink (links[] on meta, deduped by nodeId — bytes stay local, the link is an embodiment-local annotation), assetsForNode ("show me what Milkyway looks like"), and buildStandin names linked nodes ("— of Milkyway —"). drainPendingImages (§10 — view_image's stash → a user image message for the next tool round; lives here so both tool loops call it without a cerebellum↔vision cycle). Caps at save (MEDIA_MAX_BYTES 6MB, image mime allow-list). Pure-code readImageSize (JPEG/PNG/GIF/WebP headers, no native lib). buildStandin + contentWithStandins (§6/§7). Never throws into a caller. Off via PROTO_FAMILIAR_VISION_DISABLED=1 — inert until an image arrives
 ├── describe-input.js        The copy a describer is handed (0.14.123, docs/vision-describe-build-spec.md). prepareDescribeInput: a JPG/PNG ≤1 MB as it is, anything else (WebP, GIF, a big PNG) → JPEG at the 1568 edge, q85, alpha on white, via lazily loaded `sharp` (missing/broken → the stored bytes as before). zaiRefusal says up front when z.ai's Vision MCP would turn a copy away (JPG/PNG only, ≤5 MB). The stored picture is never changed
@@ -1520,6 +1522,27 @@ the typed word to a real phase label at set time (`resolve_phase`, fed the
 ward's `list_phases` labels by the MCP wrapper) and, when nothing matches,
 returns a `warning` the Familiar surfaces — so a round that can never fire is
 visible, not silent dead care.
+**When a round is on (0.14.188, ward-signed, `unruh/phases.py`):** a round comes up
+whenever its own phase is on. It used to ask `schedule.current_phase`, which names
+ONE phase (the one entered last), so a phase another one overlapped never brought its
+rounds up. `current_phase` still does the "I am here" mark and the quiet-phase gate;
+rounds go through `open_run` instead. Don't route them back.
+  - A phase shorter than 45 minutes stays open that long (`MIN_OPEN_MINUTES`): the
+    noticing loop looks every 20 minutes and can miss one look.
+  - A run belongs to the day it started on, so a night phase is one run.
+    `last_fired_date` holds that day (`marked_run`): a mark while it's on counts for
+    that run, otherwise for today's coming one or the last one, whichever is closer.
+    An evening round marked at 00:05 counts for the evening before.
+  - Names match without punctuation too ("slow-evening" ~ "Slow Evening"). A word
+    that fits several phases comes up in the first one of the day and isn't warned about.
+  - Renaming a phase (`schedule_update_node`) takes its rounds along
+    (`follow_rename`), unless another phase still has the old name.
+  - An `at` that is only a day means 08:00 that day. One that can't be read is kept
+    without a time and said (`unreadable` in the result); on a change, nothing changes.
+  - `temporal_context.rounds_without_time` lists what's tied to a phase that isn't
+    there (null when the routine couldn't be read). `rounds-without-time.js` says each
+    one once, after an hour, on a live turn in my human's own room, together with a
+    reflection's dates that couldn't be read (`tomes/.rounds-without-time.json`).
 Chat-path tools (`cerebellum.js`, first-person, ward-only, `intentions`
 surfacing module): `intention_set/list/drop/done/mark_fired` +
 `intention_visibility` (rounds shared/private — renamed from
@@ -1571,7 +1594,10 @@ intentions used to have no way back. Now:
   - Filing intents, session follow-ups and villager tells keep their own
     stores.
 Reflection can also END in commitments: the pondering output schema gains
-`intentions[]` (≤3/tick, `source:'reflection'`, routed via `setIntention`).
+`intentions[]` (≤3/tick, `source:'reflection'`, routed via `setIntention`). Its
+prompt says what day it is, which times of day exist and which rounds already come
+up, whole (`src/pondering/reflection-when.js`, 0.14.188): without them a reflection
+guessed at names, and a round tied to a guess never came up.
 **The Familiar's rounds** is a ward-facing read-only view (`GET /api/rounds`, routine
 tab) honouring the Familiar's own visibility choice — a private round is counted
 (`hidden_count`) but its contents withheld: existence is never hidden, only what

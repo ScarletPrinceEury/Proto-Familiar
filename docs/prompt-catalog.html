@@ -464,6 +464,19 @@ the ladder is noticed → suspected → confirmed. if one has come up enough tha
 
 a reflection can end in a commitment, not just a grade. if what i noticed points at something i mean to do — a round to keep, a follow-through, an adjustment — i write it as an intention for future-me (up to three): &quot;the last three alerts landed too late → every morning i widen the lead times.&quot; few and real; a reflection that ends in ten commitments has made none. empty when nothing follows.
 
+if it needs a time: it's thursday 2027-01-07, 18:40.
+
+the times of day we've got:
+- early rounds (08:00–09:00)
+- slow evening (20:00–22:00)
+
+what already comes round:
+- slow evening: i ask how the day went
+
+to hang it on one of those, i copy the name just like it's written up there: { &quot;kind&quot;: &quot;phase&quot;, &quot;phase&quot;: &quot;early rounds&quot;, &quot;recurring&quot;: true }. that's every day. with false it's only the next one.
+if it's for one day, i write down the day and the time. tomorrow at nine looks like this: { &quot;kind&quot;: &quot;at&quot;, &quot;at&quot;: &quot;2027-01-08t09:00:00&quot; }.
+and if it doesn't need a time, that's fine too: { &quot;kind&quot;: &quot;none&quot; }.
+
 i return only valid json with this exact shape (no markdown fences, no commentary outside the json):
 {
   &quot;title&quot;:   &quot;short label (max 60 chars) for this reflection&quot;,
@@ -545,6 +558,19 @@ ${coocsJson}
 The ladder is noticed → suspected → confirmed. If one has come up enough that I actually suspect one drives the other, I can promote it to a tentative cause — as a projection (observed false, certainty low), because repeated coincidence is a reason to suspect, not proof. I promote sparingly and leave promotions empty otherwise.
 
 A reflection can end in a commitment, not just a grade. If what I noticed points at something I mean to DO — a round to keep, a follow-through, an adjustment — I write it as an intention for future-me (up to three): &quot;the last three alerts landed too late → every morning I widen the lead times.&quot; Few and real; a reflection that ends in ten commitments has made none. Empty when nothing follows.
+
+If it needs a time: it's Thursday 2027-01-07, 18:40.
+
+The times of day we've got:
+- Early Rounds (08:00–09:00)
+- Slow Evening (20:00–22:00)
+
+What already comes round:
+- Slow Evening: I ask how the day went
+
+To hang it on one of those, I copy the name just like it's written up there: { &quot;kind&quot;: &quot;phase&quot;, &quot;phase&quot;: &quot;Early Rounds&quot;, &quot;recurring&quot;: true }. That's every day. With false it's only the next one.
+If it's for one day, I write down the day and the time. Tomorrow at nine looks like this: { &quot;kind&quot;: &quot;at&quot;, &quot;at&quot;: &quot;2027-01-08T09:00:00&quot; }.
+And if it doesn't need a time, that's fine too: { &quot;kind&quot;: &quot;none&quot; }.
 
 I return ONLY valid JSON with this exact shape (no markdown fences, no commentary outside the JSON):
 {
