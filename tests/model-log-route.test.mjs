@@ -69,6 +69,10 @@ for (const stream of [false, true]) {
     const turn = await waitForValue(async () => (await srv.get('/api/turn-diagnostics')).find((e) => e.sessionId === id));
     assert.equal(turn.tokens?.prompt_tokens, 2000, 'the turn log has both rounds');
     assert.equal(turn.tokens?.cached_tokens, 1800);
+    const rates = await srv.get('/api/cache-rates');
+    const [p] = rates.providers;
+    assert.deepEqual([p.provider, p.share, rates.days.length], ['custom', 90, 1], JSON.stringify(rates));
+    assert.ok(p.requests >= 2 && p.kept > 0, 'the second request could have come from the cache');
     if (stream) assert.ok(!sseEvents(r.text).some((e) => Array.isArray(e.choices) && e.choices.length === 0), 'the counts stay off the page');
   });
 }

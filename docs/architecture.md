@@ -463,6 +463,7 @@ multi-calendar panel.
 - `GET /api/turn-diagnostics?limit=N` — per-turn tool-loop diagnostics (each entry carries `tokens`, the turn's whole token cost summed over every round by `addUsage`, 0.14.96) (`src/diagnostics/turn-log.js` → `logs/turn-tools.jsonl`, rotated past 2 MB, 0.14.74): per live turn (web, voice, Discord) the tools offered and surfaced/requested modules, per round the finish reason, the calls the model sent, whether they ran or were **dropped** (calls on a round that didn't end with `finish_reason: 'tool_calls'`), and whether the web client was retrying after tools had already run (`clientAttempt` in the `/api/chat` body). Newest first. Diagnostics only; off-switch `PROTO_FAMILIAR_TURN_LOG_DISABLED=1`.
 - `GET /api/butler-orders?limit=N` — one line per order the Familiar gave its butler (`src/butler/butler.js` → `logs/butler-orders.jsonl`, 0.14.180), newest first; the page shows it under Loops & logs → Butler. See "The butler" below.
 - `GET /api/model-calls?limit=N` — one line per request to a model (`src/diagnostics/model-log.js` → `logs/model-calls.jsonl`, rotated past 4 MB, 0.14.177), newest first; the page shows it under Loops & logs → Model requests. See "Request log" below.
+- `GET /api/cache-rates?days=N` — that log added up per provider and per ward-local day (`src/diagnostics/cache-rates.js`, 0.14.193, default 7 days, at most 60); shown above the request list. See "Request log" below.
 - `GET /api/voice/call-events?limit=N` — one line per finished piece of a call (`src/voice/call-events.js` → `logs/voice-call-events.jsonl`, 0.14.167): outcome, engine, clip/speech seconds, captions removed; no words.
 - `GET /api/discord-writes` — the villager-write audit trail (`discord-write-log.js` → `logs/discord-writes.jsonl`): every state-mutating tool a villager triggered through the Familiar on Discord, with who caused it. Newest first.
 
@@ -4907,6 +4908,11 @@ traced to its cause. The turn log only has totals per turn. Each line has:
   differs. Counted in 2,048-character chunks;
 - `sinceLast`: seconds since that last request ended;
 - `between`: what else used the same provider since then. `alongside`: what ran at the same time.
+
+**Cache rates (0.14.193, `src/diagnostics/cache-rates.js`).** `share` is how much of everything sent came
+from the cache; it also drops when the request itself was new. `kept` only counts what the provider could
+have had: the part identical to the last request from the same place, at most five minutes before. Compare
+providers by `kept`. Both the current and the rotated file are read.
 
 A miss with a high `sameStart` and a short `sinceLast` didn't come from our side. Sizes and hashes are
 kept in memory for the comparison; no message text is written. It never changes a request and never

@@ -21,7 +21,7 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { REPO_ROOT } from '../../repo-root.js';
-import { appendJsonl, readJsonlTail } from '../util/jsonl-log.js';
+import { appendJsonl, readJsonlTail, rotatedPath } from '../util/jsonl-log.js';
 
 const LOG_FILE = path.join(REPO_ROOT, 'logs', 'model-calls.jsonl');
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -141,7 +141,9 @@ export function startModelCall({ where = 'background', sessionId = null, provide
   }
 }
 
-/** Most recent requests first. Never throws. */
+/** Most recent requests first, from the rotated file too when the new one has too few. Never throws. */
 export async function readModelCalls({ limit = 200, file = LOG_FILE } = {}) {
-  return readJsonlTail(file, { limit });
+  const rows = await readJsonlTail(file, { limit });
+  if (rows.length >= limit) return rows;
+  return rows.concat(await readJsonlTail(rotatedPath(file), { limit: limit - rows.length }));
 }

@@ -14720,7 +14720,42 @@ async function loadLoopsStatus() {
   }
 }
 
+// How well each provider's cache works (cache-rates.js), as two small tables.
+// `nameOf` turns a provider's id into the name my human picks it by.
+function cacheRatesHtml(rates, nameOf = (p) => p) {
+  if (!rates?.providers?.length) return '';
+  const size = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : `${Math.round(n / 1000)} K`);
+  const share = (n) => (n == null ? '–' : `${n}%`);
+  const cells = (r) => (r.requests
+    ? `<td>${size(r.input)}</td><td>${share(r.share)}</td><td>${share(r.kept)}</td>`
+    : '<td colspan="3">doesn’t say</td>');
+  const heads = '<th scope="col">Provider</th><th scope="col">Tokens sent</th><th scope="col">From cache</th><th scope="col">Of what could be</th>';
+  const name = (r) => `<th scope="row">${teEscapeHtml(nameOf(r.provider))}</th>`;
+  return `
+    <div class="cache-rates-scroll"><table class="cache-rates-table"><caption>Cache, last 7 days</caption>
+      <thead><tr>${heads}</tr></thead>
+      <tbody>${rates.providers.map(r => `<tr>${name(r)}${cells(r)}</tr>`).join('')}</tbody></table></div>
+    <p class="field-hint hint-keep">“Of what could be” only counts text the provider had just seen, up to five minutes before. Compare providers by that one.</p>
+    <details><summary>Day by day</summary>
+      <div class="cache-rates-scroll"><table class="cache-rates-table">
+        <thead><tr><th scope="col">Day</th>${heads}</tr></thead>
+        <tbody>${rates.days.map(r => `<tr><td>${teEscapeHtml(r.day)}</td>${name(r)}${cells(r)}</tr>`).join('')}</tbody></table></div>
+    </details>`;
+}
+
+async function loadCacheRates() {
+  const el = $('cache-rates');
+  if (!el) return;
+  try {
+    const r = await fetch('/api/cache-rates');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const names = Object.fromEntries([...document.querySelectorAll('#provider-select option')].map(o => [o.value, o.textContent.trim()]));
+    el.innerHTML = cacheRatesHtml(await r.json(), (p) => names[p] || p);
+  } catch { el.innerHTML = ''; }   // the request list below still shows
+}
+
 async function loadLoopsLog(kind) {
+  if (kind === 'calls') loadCacheRates();
   const list = $(`loops-list-${kind}`);
   if (list) list.innerHTML = '<p class="logs-empty">Loading…</p>';
   try {
