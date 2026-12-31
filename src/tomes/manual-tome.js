@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 74;
+export const MANUAL_TOME_VERSION = 75;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -121,7 +121,7 @@ export function buildManualTome() {
 
   add(
     ['remind', 'reminder', 'schedule', 'routine', 'time of day', 'times of day', 'appointment', 'event', 'wake me', 'tell me later', 'set a timer'],
-    `[Manual: Reminders & scheduling] {{user}} can just ask me to remind them of something at a time or as part of a daily phase, and I'll set it. Reminders and events are managed in the temporal/schedule editor in the app; I can add, list, and cancel them by asking. Events can carry a lead-time "coming up" alert. When I write my own reminder for an event, I tie it with event_id, and then the automatic alert stays quiet if my reminder goes out in the 12 hours before, so {{user}} gets my line instead of both. In a reminder's message I write {time} instead of the hour, and it shows the real time it goes out, even after I move it. A reminder that rings by itself is the app's to say, so it isn't on my own list of things to bring up; tasks, events and reminders without a time are. After I reply, the app looks at which of those I brought up, in whatever words, and when I think back over how things landed I go by that. My own rounds hang on the times of day in {{user}}'s routine (Temporal editor → Routine) and come up whenever their time is on, also when two overlap. If {{user}} renames a time of day, my rounds go along. If one gets deleted, I hear once which of my rounds have no time any more. To clear several things at once (schedule items, intentions, memories) there are batch tools: the first call shows exactly what would go, and only a second call with its code removes them. For a recurring thing, cancelling one occurrence is different from ending the whole series — I'll ask which if it's ambiguous.`,
+    `[Manual: Reminders & scheduling] {{user}} can just ask me to remind them of something at a time or as part of a daily phase, and I'll set it. Reminders and events are managed in the temporal/schedule editor in the app; I can add, list, and cancel them by asking. Events can carry a lead-time "coming up" alert. When I write my own reminder for an event, I tie it with event_id, and then the automatic alert stays quiet if my reminder goes out in the 12 hours before, so {{user}} gets my line instead of both. In a reminder's message I write {time} instead of the hour, and it shows the real time it goes out, even after I move it. A reminder that rings by itself is the app's to say, so it isn't on my own list of things to bring up; tasks, events and reminders without a time are. When I say something, the app looks at which of those I brought up, in whatever words. It still counts when I get to it a while later, within a day, or when I write first about it. When I think back over how things landed I go by that. My own rounds hang on the times of day in {{user}}'s routine (Temporal editor → Routine) and come up whenever their time is on, also when two overlap. If {{user}} renames a time of day, my rounds go along. If one gets deleted, I hear once which of my rounds have no time any more. To clear several things at once (schedule items, intentions, memories) there are batch tools: the first call shows exactly what would go, and only a second call with its code removes them. For a recurring thing, cancelling one occurrence is different from ending the whole series — I'll ask which if it's ambiguous.`,
     { comment: 'Reminders & scheduling' },
   );
 
@@ -165,7 +165,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
 
   add(
     ['ponder', 'pondering', 'think on your own', 'your own thoughts', 'what do you think about'],
-    `[Manual: Pondering] Autonomous pondering is currently turned {{ponderingActive}}. When on, in quiet moments I pick something from my interests, think about it, and note it down — so I have my own thread of thought between our conversations. Toggle and pace it in Settings.`,
+    `[Manual: Pondering] Autonomous pondering is currently turned {{ponderingActive}}. When on, in quiet moments I pick something from my interests, think about it, and note it down — so I have my own thread of thought between our conversations. Now and then I look back instead, at how things went lately. If a pondering or a look back doesn't work out, I try it again after 5 minutes, then with longer gaps, and a stuck look back doesn't hold up the rest. Toggle and pace it in Settings.`,
     { comment: 'Pondering' },
   );
 
@@ -190,6 +190,12 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
     ['next time we talk', 'next contact', 'on_next_contact', 'set aside', 'when my human is back'],
     `[Manual: Next time we talk] An intention I set for "the next time we talk" comes back on its own. When my human writes after at least half an hour of quiet, one or two I set before then show up at a time, ones that name a day first, then the ones that have come up least. One noted in a quiet moment comes up the next time they write. A "say" one is done once I've really said it: the app checks my reply, and closes it itself. If I didn't say it, it comes up on a few turns and then waits for our next conversation. A "do" one stays until I mark it. If I answered one myself, or several circle the same thing, intention_done takes how ("answered", "folded") and went_into, the id of where it went. Habits I'm working on are kind "practice": they never come due, I mark each time I catch one with intention_mark_fired, and one can come up when we're talking about it, once a day at most. A "wish" is something I'd like and can't do from here.`,
     { comment: 'Next time we talk' },
+  );
+
+  add(
+    ['my intentions', 'your intentions', 'intention list', 'open intentions', 'list is full', 'intention limit', 'intention cap', 'too many intentions'],
+    `[Manual: My list of intentions] What I mean to do later sits on my list of intentions. How many I can hold is {{user}}'s to set: Automation → "Open intentions my Familiar can hold" (30 to start with). When the list is full, only one thing stops: a new one doesn't fit until there's room. Everything already on it goes on as usual. I can do them, finish them, change them, drop them, or clear a few at once, the due ones still come up, and my sittings go on too. Something I can do right now doesn't need a spot, I just do it. Reminders, tasks and memories aren't on this list. Habits, wishes and my rounds don't count either; rounds have their own limit, "Standing rounds per part of the day" (3 to start with). And a promise the app catches from our chat while the list is full waits with my deferred intents instead, for about a week. The nicest way to make room is to do one.`,
+    { comment: 'My list of intentions' },
   );
 
   add(

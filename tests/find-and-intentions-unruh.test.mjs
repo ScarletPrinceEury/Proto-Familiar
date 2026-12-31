@@ -79,3 +79,26 @@ test('pipeline: an old round is still found by its id once more than 500 newer o
   // Closing one into another looks both up by id as well.
   assert.match(await executeToolCall('intention_done', JSON.stringify({ id: old.id, how: 'folded', went_into: wentInto.id }), { wardPrivate: true }), /Done: .*kept in the intention/);
 });
+
+test('pipeline: schedule_find words an all-day entry as a day, not as its stored midnight', async (t) => {
+  if (!await unruhUp(t)) return;
+  const p2 = (n) => String(n).padStart(2, '0');
+  const day = (offset) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; };
+  const add = (label, from, payload) => thalamus.addScheduleNode({ type: 'event', label, when: `${day(from)}T00:00:00`, end: `${day(from + 1)}T00:00:00`, payload });
+  for (const [label, from, payload] of [
+    ['Fairday today', 0, { all_day: true }], ['Fairday next', 1, { all_day: true }], ['Fairday gone', -1, { all_day: true }],
+    ['Fairday weekly', -1, { all_day: true, recurrence: { freq: 'weekly' } }], ['Fairday unmarked', 1, {}],
+  ]) {
+    const r = await add(label, from, payload);
+    assert.notEqual(r?.ok, false, JSON.stringify(r));
+  }
+  for (const ctx of [{ wardPrivate: true }, { wardPrivate: false }]) {
+    const out = await executeToolCall('schedule_find', JSON.stringify({ query: 'Fairday' }), ctx);
+    const line = (label) => out.split('\n').find((l) => l.includes(label)) ?? '';
+    assert.match(line('Fairday today'), /— today, all day \(id/, out);
+    assert.match(line('Fairday next'), /— tomorrow, all day \(id/);
+    assert.match(line('Fairday gone'), /— yesterday, all day, over now \(id/);
+    assert.match(line('Fairday weekly'), /— yesterday, all day \(id/, 'a series isn\'t over');
+    assert.match(line('Fairday unmarked'), /midnight/, 'could really be midnight');
+  }
+});
