@@ -1,4 +1,5 @@
 import { relativeTime } from '../../relative-time.js';
+import { allDayWhen } from './all-day.js';
 
 /**
  * Pure renderer for Unruh's temporal_context payload.
@@ -301,7 +302,7 @@ export function formatTemporalContext(payload) {
         && d.getMonth() === nowDate.getMonth() && d.getDate() === nowDate.getDate();
     };
     const renderTimed = (item) => {
-      const when = renderWhen(item.when ?? item.fires_at ?? '');
+      const when = allDayWhen(item, nowMs)?.text ?? renderWhen(item.when ?? item.fires_at ?? '');
       const whenText = when ? `${when} — ` : '';
       const type = item.type ? `[${item.type}] ` : '';
       // 📅 marks an item the Google-Calendar sync manages (§5) — the Familiar
@@ -309,8 +310,19 @@ export function formatTemporalContext(payload) {
       // names whose it is.
       return `  ${whenText}${type}${item.label ?? item.id ?? ''}${gcalMarkerFor(item)}${obstacleSuffix(item)}`;
     };
-    const laterToday = upcoming.filter(it => isToday(it.when ?? it.fires_at ?? ''));
-    const comingDays = upcoming.filter(it => !isToday(it.when ?? it.fires_at ?? ''));
+    // An all-day entry is a day, not a moment: on all of today, or over, or
+    // coming (all-day.js). By its stored midnight it read as already past on its
+    // own day, and as "coming" the morning after.
+    const allDay = (state) => upcoming.filter(it => allDayWhen(it, nowMs)?.state === state);
+    const allDayNow = allDay('on');
+    const allDayOver = allDay('over');
+    const timed = upcoming.filter(it => !allDayNow.includes(it) && !allDayOver.includes(it));
+    const laterToday = timed.filter(it => isToday(it.when ?? it.fires_at ?? ''));
+    const comingDays = timed.filter(it => !isToday(it.when ?? it.fires_at ?? ''));
+    if (allDayNow.length) {
+      schedLines.push('All day today:');
+      for (const item of allDayNow) schedLines.push(renderTimed(item));
+    }
     if (laterToday.length) {
       schedLines.push('Still to come today:');
       for (const item of laterToday) schedLines.push(renderTimed(item));
@@ -318,6 +330,10 @@ export function formatTemporalContext(payload) {
     if (comingDays.length) {
       schedLines.push('Coming days:');
       for (const item of comingDays) schedLines.push(renderTimed(item));
+    }
+    if (allDayOver.length) {
+      schedLines.push('Over already:');
+      for (const item of allDayOver) schedLines.push(renderTimed(item));
     }
     if (reminders.length) {
       schedLines.push('Reminders set to fire:');
@@ -348,7 +364,7 @@ export function formatTemporalContext(payload) {
     if (elapsed.length) {
       schedLines.push("Past events with no word on how they went — still open, not forgotten:");
       for (const item of elapsed) {
-        const when = renderWhen(item.when ?? item.fires_at ?? '');
+        const when = allDayWhen(item, nowMs)?.day ?? renderWhen(item.when ?? item.fires_at ?? '');
         const whenText = when ? `${when} — ` : '';
         schedLines.push(`  ${whenText}${item.label ?? item.id ?? ''}${gcalMarkerFor(item)}`);
       }
@@ -356,7 +372,7 @@ export function formatTemporalContext(payload) {
     if (resolved.length) {
       schedLines.push('Just wrapped up (recent):');
       for (const item of resolved) {
-        const when = renderWhen(item.when ?? item.fires_at ?? '');
+        const when = allDayWhen(item, nowMs)?.day ?? renderWhen(item.when ?? item.fires_at ?? '');
         const whenText = when ? `${when} — ` : '';
         schedLines.push(`  ${whenText}${item.label ?? item.id ?? ''} [${item.resolution}]`);
       }
@@ -428,7 +444,9 @@ export function formatTemporalContext(payload) {
   for (const n of scheduleNodes) {
     if (!n?.id) continue;
     const ms = n.when ? Date.parse(n.when) : NaN;
-    if (n.resolution || (Number.isFinite(ms) && ms < nowForLinks - STALE_PAST_MS)) settled.add(n.id);
+    // An all-day entry that runs for days is live until its last one is over.
+    const onOrComing = ['on', 'coming'].includes(allDayWhen(n, nowForLinks)?.state);
+    if (n.resolution || (!onOrComing && Number.isFinite(ms) && ms < nowForLinks - STALE_PAST_MS)) settled.add(n.id);
   }
   let grew = true;
   while (grew) {
@@ -488,9 +506,12 @@ export function formatTemporalContext(payload) {
     seenHindsight.add(n.id);
     const t = Date.parse(n.when ?? n.end ?? '');
     if (!Number.isFinite(t) || t > nowForLinks || nowForLinks - t > HINDSIGHT_MS) continue;
+    // "Did that follow?" waits until an all-day entry's day is over.
+    const whole = allDayWhen(n, nowForLinks);
+    if (whole && whole.state !== 'over') continue;
     const nodeEdges = hindsightEdges.get(n.id);
     if (!nodeEdges?.length) continue;
-    const rel = relativeTime(n.when ?? n.end, nowForLinks) || formatLocalTime(n.when ?? n.end);
+    const rel = whole?.day ?? (relativeTime(n.when ?? n.end, nowForLinks) || formatLocalTime(n.when ?? n.end));
     for (const e of nodeEdges) {
       if (hindsightLines.length >= 3) break;
       const a = nodeLabel.get(e.src) ?? e.src;

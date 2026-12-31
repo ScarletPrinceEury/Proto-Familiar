@@ -13,6 +13,13 @@
  * call (CLAUDE.md prompt lesson 5: I asked the same question three times in one
  * chat because of that). When the question can't be answered, the ones in doubt
  * rest until our next conversation: asking twice in a row is the worse mistake.
+ *
+ * The same moment settles which of the things on my human's list I brought up
+ * (0.14.187, the [Surface candidates] I had in view that turn). That's what my
+ * reflections learn from, and it used to be a search for the exact title. It
+ * rides the same question, so a turn never costs two. Here not knowing is fine:
+ * the app keeps "couldn't tell", never "I kept quiet". Either side can fail
+ * without the other noticing.
  */
 import path from 'node:path';
 import { REPO_ROOT } from '../../repo-root.js';
@@ -21,6 +28,7 @@ import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { substituteMacros } from '../../macros.js';
 import { appendJsonl } from '../util/jsonl-log.js';
 import { contentWords } from '../pondering/interest-plans.js';
+import { tagRaised } from '../pondering/surface-events.js';
 
 // Words every ask is made of, on top of the shared filler list.
 const ASKING = new Set(['ask', 'asking', 'tell', 'telling', 'human', 'once', 'lightly', 'gently', 'whether', 'them', 'they', 'her', 'his', 'him', 'she', 'you', 'your', 'have', 'has', 'does', 'did', 'share', 'bring', 'something', 'when', 'want']);
@@ -38,41 +46,90 @@ export function saidByWords(what, reply) {
   return 'maybe';
 }
 
-export function buildSaidPrompt(items, reply, to = 'my human') {
+/**
+ * Did I bring up something with this title? 'yes' | 'no' | 'maybe'. Words can't
+ * say much here: titles are short, half of them everyday words, and often in
+ * another language than the chat. So "yes" takes the whole title, and "no" only
+ * goes for a reply with next to nothing in it. Pure.
+ */
+export function broughtUpByWords(label, reply) {
+  const title = contentWords(label);
+  const spoken = contentWords(reply);
+  const shared = [...title].filter((w) => spoken.has(w)).length;
+  if (title.size >= 2 && shared === title.size) return 'yes';
+  if (title.size && !shared && spoken.size < 4) return 'no';
+  return 'maybe';
+}
+
+export function buildSaidPrompt(items, reply, to = 'my human', offered = []) {
+  if (offered.length) {
+    const lists = [
+      ...(items.length ? [`Things I had set aside to say or ask:\n${items.map((i) => `- (${i.id}) ${i.what}`).join('\n')}\n\n"said": the ones I actually said or asked just now, in whatever words. Touching the same subject isn't saying it.`] : []),
+      `Things on my human's list:\n${offered.map((o) => `- (${o.id}) ${o.label}`).join('\n')}\n\n"brought_up": the ones I mentioned or asked about just now, in whatever words or language. A word that's in both by chance doesn't count.`,
+    ];
+    return `Here's what I just said to ${to}:\n"""\n${reply}\n"""\n\n${lists.join('\n\n')}\n\nI answer with only this JSON: {${items.length ? '"said": ["ids"], ' : ''}"brought_up": ["ids"]}. An empty list when it's none of them.`;
+  }
   return `Here's what I just said to ${to}:\n"""\n${reply}\n"""\n\nThings I had set aside to say or ask:\n${items.map((i) => `- (${i.id}) ${i.what}`).join('\n')}\n\nWhich of them did I actually say or ask just now, in whatever words? Touching the same subject isn't saying it.\n\nI answer with only this JSON: {"said": ["the ids I said"]}`;
 }
 
 /** The ids it names, of the ones asked about. null when there's no answer to read. Pure. */
-export function parseSaid(text, asked) {
+export function parseSaid(text, asked, key = 'said') {
   const m = String(text ?? '').match(/\{[\s\S]*\}/);
   if (!m) return null;
   try {
-    const got = JSON.parse(m[0])?.said;
+    const got = JSON.parse(m[0])?.[key];
     if (!Array.isArray(got)) return null;
     const known = new Set(asked);
     return got.map(String).filter((id) => known.has(id));
   } catch { return null; }
 }
 
+/** Keep which of the offered ones I brought up. Never throws. For the log: ids by answer. */
+async function keepBroughtUp(offered, verdict, d) {
+  const ids = (v) => offered.filter((o) => verdict.get(o.offerId) === v).map((o) => o.id);
+  try {
+    await d.tagRaised(offered.map((o) => ({ offerId: o.offerId, raised: { yes: true, no: false }[verdict.get(o.offerId)] ?? null })));
+  } catch (err) { console.warn("[said-check] couldn't keep what I brought up:", err?.message ?? err); }
+  return { brought_up: ids('yes'), not_brought_up: ids('no'), unclear: ids('maybe') };
+}
+
 /**
- * After a live turn: close the "say" ones this reply said. `shown` is what the
- * turn had in front of me. Fire-and-forget from the turn paths; never throws.
+ * After a live turn: close the "say" ones this reply said, and score the ones
+ * from my human's list I had in view. `reply` is all I said this turn, `shown`
+ * and `offered` ({ id, label, offerId }) what the turn had in front of me.
+ * Fire-and-forget from the turn paths; never throws.
  */
-export async function settleSaidAfterTurn({ reply, shown, to = 'my human', surface = 'web', sessionId = null, deps = {} } = {}) {
+export async function settleSaidAfterTurn({ reply, shown, offered = [], to = 'my human', surface = 'web', sessionId = null, deps = {} } = {}) {
   try {
     const items = (Array.isArray(shown) ? shown : []).filter((i) => i?.id && i.closes === 'said');
+    const inView = (Array.isArray(offered) ? offered : []).filter((o) => o?.id && o.offerId);
     const text = stripLlmTimestamps(String(reply ?? '')).trim();
-    if (!items.length || !text) return { said: [], left: [], resting: [] };
+    if ((!items.length && !inView.length) || !text) return { said: [], left: [], resting: [] };
     const d = { ...(await defaults()), ...deps };
     const verdict = new Map(items.map((i) => [i.id, saidByWords(i.what, text)]));
     const unsure = items.filter((i) => verdict.get(i.id) === 'maybe');
-    let resting = [];
-    if (unsure.length) {
-      let named = null;
+    const raised = new Map(inView.map((o) => [o.offerId, broughtUpByWords(o.label, text)]));
+    const unsureOffers = inView.filter((o) => raised.get(o.offerId) === 'maybe');
+    let answer = null;
+    if (unsure.length || unsureOffers.length) {
       try {
         const settings = d.readSettings() || {};
-        named = parseSaid(await d.askModel(substituteMacros(buildSaidPrompt(unsure, text, to), settings), settings), unsure.map((i) => i.id));
+        answer = await d.askModel(substituteMacros(buildSaidPrompt(unsure, text, to, unsureOffers), settings), settings);
       } catch (err) { console.warn('[said-check] could not ask:', err?.message ?? err); }
+    }
+    let scored = {};
+    if (inView.length) {
+      const named = parseSaid(answer, unsureOffers.map((o) => o.id), 'brought_up');
+      if (named) unsureOffers.forEach((o) => raised.set(o.offerId, named.includes(o.id) ? 'yes' : 'no'));
+      scored = await keepBroughtUp(inView, raised, d);
+      if (!items.length) {
+        await d.log({ surface, sessionId, ...scored, asked: unsureOffers.length });
+        return { said: [], left: [], resting: [] };
+      }
+    }
+    let resting = [];
+    if (unsure.length) {
+      const named = parseSaid(answer, unsure.map((i) => i.id));
       if (named) unsure.forEach((i) => verdict.set(i.id, named.includes(i.id) ? 'yes' : 'no'));
       else resting = unsure.map((i) => i.id);
     }
@@ -86,7 +143,7 @@ export async function settleSaidAfterTurn({ reply, shown, to = 'my human', surfa
     }
     if (resting.length) await d.markSurfaced({ ids: resting, rest: true });
     const left = items.map((i) => i.id).filter((id) => verdict.get(id) === 'no');
-    await d.log({ surface, sessionId, said, left, resting, asked: unsure.length });
+    await d.log({ surface, sessionId, said, left, resting, ...scored, asked: unsure.length + unsureOffers.length });
     return { said, left, resting };
   } catch (err) {
     console.warn('[said-check] failed (nothing closed):', err?.message ?? err);
@@ -104,6 +161,7 @@ async function defaults() {
     askModel: (prompt, settings) => askSmallModel(prompt, settings, { where: 'said check', cue: '(checking what I just said)' }),
     complete: completeIntention,
     markSurfaced: markIntentionsSurfaced,
+    tagRaised,
     log: (entry) => appendJsonl(path.join(REPO_ROOT, 'logs', 'said-events.jsonl'), entry),
   };
 }

@@ -97,8 +97,8 @@ test('passesHardGates: quiet routine phase blocks non-external', () => {
   );
 });
 
-test('passesHardGates: dedup window blocks recently-RAISED same-id, external bypasses', () => {
-  const recent = { at: NOW - 60 * 60 * 1000, raised: true }; // raised 1h ago, inside 6h window
+test('passesHardGates: dedup window blocks a recently offered same-id, external bypasses', () => {
+  const recent = { at: NOW - 60 * 60 * 1000, raised: true }; // an hour ago, inside the 90 minutes
   assert.equal(
     passesHardGates(
       { id: 't1' },
@@ -114,29 +114,18 @@ test('passesHardGates: dedup window blocks recently-RAISED same-id, external byp
     true,
     'external bypasses dedup',
   );
-  // Raised offer beyond the 6h window — re-eligible
-  const old = { at: NOW - 12 * 60 * 60 * 1000, raised: true };
-  assert.equal(
-    passesHardGates(
-      { id: 't1' },
-      { threat: calm, routinePhaseLabel: '', surfacingHistory: { t1: old }, now: NOW, stakesTier: 'personal_wellbeing' },
-    ),
-    true,
-  );
 });
 
-test('passesHardGates: un-raised offers get the SHORT window — silence never buys 6h', () => {
-  // Offered 2h ago but never actually mentioned → past the 90min
-  // unraised window → eligible again. Under the old single 6h window
-  // this would have been suppressed.
-  for (const raised of [false, null, undefined]) {
+test('passesHardGates: the rest is 90 minutes, whether I brought it up or not (0.14.187)', () => {
+  // Being counted as raised must not hide a task for longer than it ever was.
+  for (const raised of [true, false, null, undefined]) {
     assert.equal(
       passesHardGates(
         { id: 't1' },
         { threat: calm, routinePhaseLabel: '', surfacingHistory: { t1: { at: NOW - 2 * 60 * 60 * 1000, raised } }, now: NOW, stakesTier: 'personal_wellbeing' },
       ),
       true,
-      `un-raised (raised=${raised}) past 90min must be re-eligible`,
+      `raised=${raised} past 90min must be re-eligible`,
     );
   }
   // Offered 30min ago, not raised → still inside the short window.
@@ -146,17 +135,16 @@ test('passesHardGates: un-raised offers get the SHORT window — silence never b
       { threat: calm, routinePhaseLabel: '', surfacingHistory: { t1: { at: NOW - 30 * 60 * 1000, raised: false } }, now: NOW, stakesTier: 'personal_wellbeing' },
     ),
     false,
-    'inside the 90min unraised window stays suppressed',
+    'inside the 90 minutes it rests',
   );
-  // Legacy plain-number history entry (pre-raised-tag events) → treated
-  // as un-raised → short window.
+  // Legacy plain-number history entry.
   assert.equal(
     passesHardGates(
       { id: 't1' },
       { threat: calm, routinePhaseLabel: '', surfacingHistory: { t1: NOW - 2 * 60 * 60 * 1000 }, now: NOW, stakesTier: 'personal_wellbeing' },
     ),
     true,
-    'legacy numeric entry gets the short window',
+    'a bare number rests the same',
   );
 });
 

@@ -66,6 +66,10 @@ const PATTERNS = [
   new RegExp(`\\bI(?:'ve| have| just|'ve just| have just)? (?:${DONE}) ${OBJ}\\b`, 'i'),
   // "fixed and re-filed" mid-sentence
   /\b(?:fixed|done|updated) and (?:re-?filed|filed|saved)\b/i,
+  // "Both edits landed." / "All three changes are in" (0.14.187): an edit I only
+  // said I made. Not "when both edits are in", and not the bare "it's done".
+  /(?<!\b(?:when|once|if|until|till|after|unless|not|before) )\b(?:both|all|my) (?:of (?:my|the) )?(?:(?:two|three|four|five|six|seven) )?(?:edits|changes|rewrites) (?:have |are |just )?(?:landed|in|done|made|saved)\b(?=\s*(?:[.!,;:—–-]|and\b|now\b|$))/i,
+  /\b(?:edited|rewritten) in place\b/i,
   // "Real save this time"
   /\b(?:real|actual) (?:save|filing)\b/i,
 ];

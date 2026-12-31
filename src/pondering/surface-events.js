@@ -54,6 +54,10 @@ const EVENT_HARD_CAP     = 500;
 // person who was just asleep.
 const UNRESPONDED_THRESHOLD_MS = 24 * 3600 * 1000;
 
+// How long a note about a reminder in view is worth keeping (noteStillInView):
+// well past the rest it's read for.
+const IN_VIEW_KEEP_MS = 24 * 3600 * 1000;
+
 // Outcome class constants — keep these exported so the reflection
 // prompt can list them and tests can assert against the same set.
 export const OUTCOMES = Object.freeze({
@@ -61,15 +65,19 @@ export const OUTCOMES = Object.freeze({
   CANCELLED:             'cancelled',
   DEFERRED:              'deferred',
   FIRED:                 'fired',
-  // I offered this to myself as a candidate, it aged out unresolved, AND
-  // I actually raised it with my human (the post-turn scan saw it in my
-  // reply) — yet nothing came of it. This says something about my human.
+  // A task I raised with my human (the check after my reply said so), and a day
+  // later it's still open. This says something about my human.
   UNRESPONDED:           'unresponded',
-  // I offered this to myself, it aged out unresolved, but I never actually
-  // brought it up (raised !== true). My human can't respond to something
-  // they never saw. This says something about MY surfacing, not about them
-  // — reflection must not read it as disengagement.
+  // I raised it, and it's a date or a reminder: nobody ticks those off, so
+  // "nothing came of it" would mean nothing (0.14.187).
+  BROUGHT_UP:            'brought_up',
+  // I had it in view that turn and my reply left it out. My human can't
+  // respond to something they never saw, so this is about MY surfacing, never
+  // their disengagement.
   NOT_RAISED:            'not_raised',
+  // The app never found out whether I'd raised it (no model answered, or the
+  // turn was never scored). About neither of us (0.14.187).
+  COULDNT_TELL:          'couldnt_tell',
 });
 
 // ── Locks ────────────────────────────────────────────────────────
@@ -99,6 +107,7 @@ export async function loadSurfaceEvents(tomesDir = DEFAULT_TOMES_DIR) {
         version: parsed.version ?? 2,
         last_reflection_at: parsed.last_reflection_at ?? null,
         events: parsed.events,
+        ...(parsed.in_view && typeof parsed.in_view === 'object' ? { in_view: parsed.in_view } : {}),
       };
     }
   } catch { /* missing or malformed → empty store */ }
@@ -162,7 +171,8 @@ export async function recordSurfaceOffers(
     for (const c of candidates) {
       if (!c?.id) continue;
       store.events.push({
-        id:             randomUUID(),
+        // The caller mints it when it means to score this very offer later.
+        id:             c.offerId ?? randomUUID(),
         task_id:        c.id,
         task_label:     c.label,
         task_type:      c.type,
@@ -170,10 +180,9 @@ export async function recordSurfaceOffers(
         confidence:     c.confidence,
         offered_at:     nowMs,
         state_snapshot: { ...stateSnapshot },
-        // Did I actually say something about this task in the turn it
-        // was offered? Tagged post-turn by tagRaisedOutcomes (pure-code
-        // response scan). null = not yet tagged. Distinct from
-        // `outcome`, which tracks how the TASK eventually closed.
+        // Did I say something about this in the turn it was offered? Answered
+        // after the reply (said-check.js → tagRaised). null = the app doesn't
+        // know. Distinct from `outcome`, how the TASK eventually closed.
         raised:         null,
         raised_at:      null,
         outcome:        null,
@@ -188,11 +197,9 @@ export async function recordSurfaceOffers(
 
 /**
  * Return { taskId → { at, raised } } for the most-recent offer of each
- * task. `raised` is true only when the post-turn scan found I actually
- * mentioned the task (true | false | null = untagged). The dedup gate
- * uses it to give a raised task the long suppression window and an
- * un-raised one a short window — staying quiet never buys long
- * suppression. Read-only — no lock needed.
+ * task. `raised`: did I mention it then (true | false | null = the app
+ * doesn't know). The dedup gate reads only `at`. Reminders left off the list
+ * (noteStillInView) rest the same way. Read-only — no lock needed.
  */
 export async function getRecentOfferInfo(tomesDir = DEFAULT_TOMES_DIR) {
   const store = await loadSurfaceEvents(tomesDir);
@@ -205,49 +212,54 @@ export async function getRecentOfferInfo(tomesDir = DEFAULT_TOMES_DIR) {
       map[e.task_id] = { at: t, raised: e.raised ?? null };
     }
   }
+  for (const [id, t] of Object.entries(store.in_view ?? {})) {
+    if (typeof t === 'number' && !(map[id]?.at >= t)) map[id] = { at: t, raised: null };
+  }
   return map;
+}
+
+/**
+ * Reminders that ring by themselves aren't on my bring-up list any more
+ * (0.14.187), so they're no offers. Silence triage reads the same rest times to
+ * pick what it shows me, and it should see what it always saw: so when one would
+ * have been on the list, that moment is kept here, apart from the offers.
+ */
+export async function noteStillInView(ids, nowMs = Date.now(), tomesDir = DEFAULT_TOMES_DIR) {
+  if (!ids?.length) return;
+  return withLock(tomesDir, async () => {
+    const store = await loadSurfaceEvents(tomesDir);
+    const kept = Object.entries(store.in_view ?? {}).filter(([, t]) => nowMs - t < IN_VIEW_KEEP_MS);
+    store.in_view = { ...Object.fromEntries(kept), ...Object.fromEntries(ids.map((id) => [id, nowMs])) };
+    await saveSurfaceEvents(store, tomesDir);
+  });
 }
 
 // ── Raised tagger ────────────────────────────────────────────────
 
 /**
- * After a chat turn completes, scan my response text for the tasks
- * that were offered this turn and tag each offer raised / not raised.
- * Pure code, zero LLM calls — the same accepted-imprecision pattern as
- * the M8 bookmark outcome scan: a paraphrase I didn't catch counts as
- * not-raised, which only means the task comes back to me sooner. The
- * safe direction.
+ * Keep what the check after my reply found (said-check.js): did I bring this
+ * one up? `verdicts` is [{ offerId, raised: true | false | null }], null for
+ * "couldn't tell", which leaves the offer as it was. Each offer belongs to one
+ * turn and keeps its first answer.
  *
- * `tasks` is the surfacedTasks array from enrich(): [{ id, label }].
- * Only the most recent untagged offer per task is touched, so a
- * re-offer in a later turn gets its own fresh tag.
+ * Until 0.14.187 this looked for a task's exact title in my reply, on the web
+ * only. I hardly ever say a title word for word, so everything read as "never
+ * brought up", and reflections drew conclusions from it.
  */
-export async function tagRaisedOutcomes({ responseText, tasks, now = Date.now(), tomesDir = DEFAULT_TOMES_DIR } = {}) {
-  if (!responseText || !Array.isArray(tasks) || tasks.length === 0) {
-    return { raised: 0, notRaised: 0 };
-  }
-  const lower = String(responseText).toLowerCase();
+export async function tagRaised(verdicts, { now = Date.now(), tomesDir = DEFAULT_TOMES_DIR } = {}) {
+  const known = new Map((verdicts ?? []).filter((v) => v?.offerId && typeof v.raised === 'boolean').map((v) => [v.offerId, v.raised]));
+  if (!known.size) return { tagged: 0 };
   return withLock(tomesDir, async () => {
     const store = await loadSurfaceEvents(tomesDir);
-    if (!store.events?.length) return { raised: 0, notRaised: 0 };
-
-    let raised = 0, notRaised = 0, mutated = false;
-    for (const task of tasks) {
-      if (!task?.id) continue;
-      let latest = null;
-      for (const e of store.events) {
-        if (e.task_id !== task.id || e.raised != null) continue;
-        if (!latest || e.offered_at > latest.offered_at) latest = e;
-      }
-      if (!latest) continue; // offer write hadn't landed — harmless no-op
-      const wasRaised = !!task.label && lower.includes(String(task.label).toLowerCase());
-      latest.raised    = wasRaised;
-      latest.raised_at = now;
-      mutated = true;
-      if (wasRaised) raised += 1; else notRaised += 1;
+    let tagged = 0;
+    for (const e of store.events) {
+      if (e.raised != null || !known.has(e.id)) continue;
+      e.raised = known.get(e.id);
+      e.raised_at = now;
+      tagged += 1;
     }
-    if (mutated) await saveSurfaceEvents(store, tomesDir);
-    return { raised, notRaised };
+    if (tagged) await saveSurfaceEvents(store, tomesDir);
+    return { tagged };
   });
 }
 
@@ -265,6 +277,17 @@ function resolutionToOutcome(resolution) {
     case 'fired':           return OUTCOMES.FIRED;
     default:                return null;
   }
+}
+
+/**
+ * A day on and still open: whose silence is it? A task I raised that went
+ * nowhere is about my human. One I left out is about ME; mixing those up is how
+ * a stretch where I didn't speak gets misread as my human withdrawing. An event
+ * or a reminder never gets ticked off, and not knowing is neither.
+ */
+function unresolvedOutcome({ raised, task_type: type }) {
+  if (raised === true) return type === 'event' || type === 'reminder' ? OUTCOMES.BROUGHT_UP : OUTCOMES.UNRESPONDED;
+  return raised === false ? OUTCOMES.NOT_RAISED : OUTCOMES.COULDNT_TELL;
 }
 
 /**
@@ -303,14 +326,8 @@ export async function tagOutcomes({ windowItems, now = Date.now(), tomesDir = DE
         const wf = Number(item.payload?.window_fraction);
         if (Number.isFinite(wf)) ev.window_fraction = wf;
       } else if (now - ev.offered_at >= UNRESPONDED_THRESHOLD_MS) {
-        // Old enough to give up waiting, no resolution we can see. Split
-        // on whether I actually raised it: only a confirmed raise
-        // (raised === true) that went nowhere is UNRESPONDED — evidence
-        // about my human. If I never brought it up (raised false, or
-        // untagged/null = unconfirmed), it's NOT_RAISED — evidence about
-        // ME. Conflating the two is how a quiet stretch where I simply
-        // didn't speak gets misread as my human withdrawing.
-        outcome = ev.raised === true ? OUTCOMES.UNRESPONDED : OUTCOMES.NOT_RAISED;
+        // Old enough to give up waiting, no resolution we can see.
+        outcome = unresolvedOutcome(ev);
       } else {
         skipped += 1;
         continue;
@@ -335,7 +352,8 @@ export async function tagOutcomes({ windowItems, now = Date.now(), tomesDir = DE
 
 /**
  * Return tagged outcomes whose outcome_at is after last_reflection_at.
- * Read-only — no lock needed.
+ * Read-only — no lock needed. Before 0.14.187 an offer nobody had scored was
+ * filed as "not raised"; read back, it says what it is.
  */
 export async function getNewOutcomesSinceLastReflection(tomesDir = DEFAULT_TOMES_DIR) {
   const store = await loadSurfaceEvents(tomesDir);
@@ -344,6 +362,7 @@ export async function getNewOutcomesSinceLastReflection(tomesDir = DEFAULT_TOMES
     : 0;
   return (store.events ?? [])
     .filter(e => e.outcome && typeof e.outcome_at === 'number' && e.outcome_at > since)
+    .map(e => (e.outcome === OUTCOMES.NOT_RAISED && e.raised !== false ? { ...e, outcome: OUTCOMES.COULDNT_TELL } : e))
     .sort((a, b) => a.outcome_at - b.outcome_at);
 }
 
@@ -383,6 +402,9 @@ export async function rekeySurfaceEventIds(mapping = {}, tomesDir = DEFAULT_TOME
   let moved = 0;
   for (const e of store.events) {
     if (e?.task_id && mapping[e.task_id]) { e.task_id = mapping[e.task_id]; moved++; }
+  }
+  for (const id of Object.keys(store.in_view ?? {})) {
+    if (mapping[id]) { store.in_view[mapping[id]] = store.in_view[id]; delete store.in_view[id]; moved++; }
   }
   if (moved) await saveSurfaceEvents(store, tomesDir);
   return { moved };

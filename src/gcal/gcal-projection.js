@@ -24,6 +24,7 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { relativeTime } from '../../relative-time.js';
+import { allDayWhen } from '../schedule/all-day.js';
 import { readJsonState, writeJsonState } from '../util/json-state.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
@@ -45,6 +46,9 @@ export const MIN_LEAD_MS = 6 * 60 * 60_000;
 // An aged-out item gets ONE more look when the event is nearly here.
 export const LAST_CHANCE_MS = 48 * 60 * 60_000;
 
+// What allDayWhen reads, for an all-day entry; nothing for the rest.
+const wholeDays = (end, allDay) => (allDay ? { end, payload: { all_day: true } } : {});
+
 /**
  * Gather projection candidates from the briefing window (causal-chain fix,
  * piece 1): ANY unresolved event with no consequence edges touching it and
@@ -60,7 +64,7 @@ export function gatherProjectionCandidates({ window = [], edges = [], gcalFlagge
   }
   const out = new Map();
   for (const c of (Array.isArray(gcalFlagged) ? gcalFlagged : [])) {
-    if (c?.id) out.set(c.id, { id: c.id, label: c.label, when: c.when });
+    if (c?.id) out.set(c.id, { id: c.id, label: c.label, when: c.when, ...wholeDays(c.end, c.all_day) });
   }
   for (const n of (Array.isArray(window) ? window : [])) {
     if (!n?.id || out.has(n.id)) continue;
@@ -69,7 +73,7 @@ export function gatherProjectionCandidates({ window = [], edges = [], gcalFlagge
     const when = n.when ?? n.when_ts;
     const t = when ? Date.parse(when) : NaN;
     if (!Number.isFinite(t) || t - now < MIN_LEAD_MS) continue;
-    out.set(n.id, { id: n.id, label: n.label, when });
+    out.set(n.id, { id: n.id, label: n.label, when, ...wholeDays(n.end, n.payload?.all_day) });
   }
   return [...out.values()];
 }
@@ -134,7 +138,7 @@ export function selectCueItems({ candidates, state = {}, now = Date.now() }) {
 export function buildCueBlock(items, { now = Date.now(), weatherOn = false } = {}) {
   if (!Array.isArray(items) || !items.length) return '';
   const lines = items.map(it => {
-    const when = it.when ? (relativeTime(it.when, now) || it.when) : '';
+    const when = allDayWhen(it, now)?.text ?? (it.when ? (relativeTime(it.when, now) || it.when) : '');
     const whenText = when ? `, ${when}` : '';
     return `  — ${it.label ?? it.id}${whenText}  [id: ${it.id}]`;
   });

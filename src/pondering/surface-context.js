@@ -14,6 +14,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { relativeTime } from '../../relative-time.js';
+import { allDayWhen } from '../schedule/all-day.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,13 +27,11 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // obligation tasks bypass this — a tax deadline doesn't care about
 // my dedup window.
 //
-// Two windows, keyed on whether I actually SAID something about the
-// task last time it was offered (the post-turn raised tag). A raised
-// task has earned the long rest; an un-raised one comes back to me
-// soon — staying quiet must never buy long suppression, or tasks I
-// hesitated on would loop through suppression and quietly die.
-const DEDUP_WINDOW_RAISED_MS   = 6 * 60 * 60 * 1000;
-const DEDUP_WINDOW_UNRAISED_MS = 90 * 60 * 1000;
+// The same rest whether I brought it up or not. There used to be a 6-hour
+// one for tasks I'd raised, but the scoring behind it hardly ever worked,
+// so it hardly ever applied; scored properly (0.14.187) it would have started
+// hiding things for longer, and nobody asked for that.
+const DEDUP_WINDOW_MS = 90 * 60 * 1000;
 
 // Cap on candidates surfaced per turn. The dynamic block is already
 // dense; offering more than this stops feeling like awareness and
@@ -121,13 +121,19 @@ function matchPriorsForTask(allPriors, label) {
 
 // ── Hard gates (cheap code, upstream of any judgement) ────────────
 
-// A surfacing-history entry is { at, raised }. Older persisted entries were
-// a bare timestamp number (no raised flag). Normalize both shapes here so the
-// dedup gate reads one consistent shape instead of branching inline.
-function normalizeOfferEntry(entry) {
-  if (typeof entry === 'number') return { at: entry, raised: false };
-  if (entry && typeof entry === 'object') return { at: entry.at, raised: entry.raised === true };
-  return { at: null, raised: false };
+// When a task was last offered. A surfacing-history entry is { at, raised };
+// older ones were a bare timestamp.
+const lastOfferedAt = (entry) => (typeof entry === 'number' ? entry : entry?.at);
+
+/**
+ * A reminder that will ring by itself: the app says that one, on time, whatever
+ * I do. So it isn't on my list of things to bring up (0.14.187); it stays in my
+ * schedule under "Reminders set to fire". One without a time, one whose time has
+ * gone by, and all of them while reminders are switched off, are mine to mention.
+ */
+export function ringsByItself(item, nowMs = Date.now(), env = process.env) {
+  if (item?.type !== 'reminder' || env.PROTO_FAMILIAR_REMINDERS_DISABLED === '1') return false;
+  return Date.parse(item.when ?? '') > nowMs;
 }
 
 export function passesHardGates(task, ctx) {
@@ -165,15 +171,9 @@ export function passesHardGates(task, ctx) {
 
   // Dedup window. External obligations bypass — if it surfaced 2h
   // ago and the deadline is in 1h, the second surfacing is correct.
-  // History entries are { at, raised }; only an offer I actually
-  // raised gets the long window. raised false/null (I stayed quiet,
-  // or the tag hasn't landed) gets the short one.
   if (stakesTier !== 'external_obligation') {
-    const { at, raised } = normalizeOfferEntry(surfacingHistory?.[task.id]);
-    if (typeof at === 'number') {
-      const windowMs = raised ? DEDUP_WINDOW_RAISED_MS : DEDUP_WINDOW_UNRAISED_MS;
-      if (now - at < windowMs) return false;
-    }
+    const at = lastOfferedAt(surfacingHistory?.[task.id]);
+    if (typeof at === 'number' && now - at < DEDUP_WINDOW_MS) return false;
   }
 
   return true;
@@ -282,6 +282,7 @@ export async function selectSurfaceCandidates({
       label: task.label,
       type: task.type,
       when: task.when,
+      whenText: allDayWhen(task, now)?.text ?? (task.when ? relativeTime(task.when, now) || task.when : null),
       end: task.end,
       floating,
       stakesTier,
@@ -394,7 +395,7 @@ export function formatSurfaceCandidatesBlock(candidates) {
       parts.push(c.floating ? `  Floating for: ${c.ageDays}d — still no time assigned` : `  Age: ${c.ageDays}d`);
     }
     if (c.when) {
-      parts.push(`  When: ${c.when}`);
+      parts.push(`  When: ${c.whenText ?? c.when}`);
     }
 
     if (Array.isArray(c.consequenceReasons) && c.consequenceReasons.length) {

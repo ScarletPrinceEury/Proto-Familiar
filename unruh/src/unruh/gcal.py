@@ -182,7 +182,7 @@ def projection_candidates(
     drops out by pure derivation, no bookkeeping call. Updated/unchanged/
     removed items never carry the flag, so they never appear here.
 
-    Returns [{id, label, when}], soonest first — the JS cue layer applies
+    Returns [{id, label, when, end, all_day}], soonest first — the JS cue layer applies
     the per-turn cap and the turn/time aging on top.
     """
     now_local = now or now_iso()
@@ -194,7 +194,8 @@ def projection_candidates(
         # when_ts values use.
         horizon = (datetime.fromisoformat(now_iso()) + timedelta(days=horizon_days)).isoformat(timespec="seconds")
     rows = conn.execute(
-        """SELECT id, label, when_ts FROM nodes
+        """SELECT id, label, when_ts, end_ts,
+                  json_extract(payload_json, '$.all_day') AS all_day FROM nodes
             WHERE layer = 'schedule'
               AND json_extract(payload_json, '$.source') = 'gcal'
               AND json_extract(payload_json, '$.needs_projection') = 1
@@ -208,7 +209,14 @@ def projection_candidates(
             LIMIT ?""",
         (now_local, horizon, limit),
     ).fetchall()
-    return [{"id": r["id"], "label": r["label"], "when": r["when_ts"]} for r in rows]
+    return [
+        {
+            "id": r["id"], "label": r["label"], "when": r["when_ts"],
+            # So the cue can say "tomorrow, all day" and not "at midnight".
+            "end": r["end_ts"], "all_day": bool(r["all_day"]),
+        }
+        for r in rows
+    ]
 
 
 def _adopt_hand_added_twin(conn: sqlite3.Connection, ev: dict[str, Any]) -> str | None:
