@@ -397,6 +397,12 @@ textarea:focus-visible {
 .loops-status-word { color: var(--text-dim); font-size: 0.76rem; }
 
 .loops-log-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.cache-rates-scroll { overflow-x: auto; }
+.cache-rates-table { border-collapse: collapse; font-size: 0.85rem; margin: 4px 0 8px; }
+.cache-rates-table caption { text-align: left; font-weight: 600; padding: 4px 0; }
+.cache-rates-table th, .cache-rates-table td { text-align: left; vertical-align: bottom; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--border-light); }
+.cache-rates-table td { white-space: nowrap; }
+.cache-rates-table :is(th, td):last-child { padding-right: 0; }
 
 /* Active-connection chip — always-visible, atop the chat; opens Connections. */
 .conn-chip {

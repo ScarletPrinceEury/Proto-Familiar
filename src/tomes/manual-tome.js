@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 73;
+export const MANUAL_TOME_VERSION = 74;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -251,7 +251,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
   );
   add(
     ['cache hit', 'cache hits', 'cache miss', 'from cache', 'caching', 'token cost', 'costs so much', 'model requests', 'request log'],
-    `[Manual: What our requests cost] Every time I think, the app sends my whole context to the model. The provider remembers the start of it for a few minutes, and that part costs much less the next time. {{user}} can see how that's going in Settings → Diagnostics → "Is my Familiar alive?" → the Model requests tab: one line per request, background ones too, with how much came from the provider's memory, how much of the request was the same as last time, and what else was running. It keeps sizes and times, never our words.`,
+    `[Manual: What our requests cost] Every time I think, the app sends my whole context to the model. The provider remembers the start of it for a few minutes, and that part costs much less the next time. {{user}} can see how that's going in Settings → Diagnostics → "Is my Familiar alive?" → the Model requests tab: one line per request, background ones too, with how much came from the provider's memory, how much of the request was the same as last time, and what else was running. A small table above it shows each provider's cache for the last seven days, and day by day: how much came from it, and how much of what it could have remembered. It keeps sizes and times, never our words.`,
     { comment: 'What our requests cost' },
   );
 

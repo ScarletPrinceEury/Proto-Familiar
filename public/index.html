@@ -1137,6 +1137,7 @@
         <div class="ke-pane" id="loops-pane-calls">
           <input type="search" id="loops-search-calls" class="vl-search" placeholder="Filter requests (try: nothing from cache)…" aria-label="Filter model requests log" autocomplete="off">
           <p class="field-hint">Every single request the app sends to a model, background ones included. Providers remember the start of a request for a few minutes, and the part they remember costs much less. Each line says how much came from that memory, how much of the request was the same as last time, and what else was running.</p>
+          <div id="cache-rates"></div>
           <div id="loops-list-calls" class="loops-log-list"></div>
         </div>
         <div class="ke-pane" id="loops-pane-vision">

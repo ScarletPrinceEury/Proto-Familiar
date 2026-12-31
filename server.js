@@ -175,6 +175,7 @@ import { expandWindow } from './src/schedule/recurrence.js';
 import { selectModules, explainSelection, stickyModulesFor, tickSticky, TOOL_MODULES, shouldSurface, toolCeiling, enforceToolCeiling, anchorWithToolRoster } from './tool-surfacing.js';
 import { logTurn, readTurns, describeRound, toolNames, turnLogEnabled } from './src/diagnostics/turn-log.js';
 import { startModelCall, readModelCalls } from './src/diagnostics/model-log.js';
+import { readCacheRates } from './src/diagnostics/cache-rates.js';
 import { streamUsageField, isUsageOnlyEvent } from './src/util/stream-usage.js';
 import { readCallEvents } from './src/voice/call-events.js';
 import { catchPromisesAfterTurn } from './src/schedule/promise-catch.js';
@@ -3646,6 +3647,12 @@ app.post('/api/unreachable/reply-failed', (req, res) => {
 app.get('/api/model-calls', async (req, res) => {
   const limit = Math.max(1, Math.min(2000, parseInt(req.query?.limit, 10) || 200));
   res.json(await readModelCalls({ limit }));
+});
+
+// How well each provider's cache works, from that log: per provider and per day.
+app.get('/api/cache-rates', async (req, res) => {
+  const days = Math.max(1, Math.min(60, parseInt(req.query?.days, 10) || 7));
+  res.json(await readCacheRates({ days, timeZone: readSettingsSync()?.wardTimeZone }));
 });
 
 // What my butler was sent to find (src/butler/butler.js): the order, where it
