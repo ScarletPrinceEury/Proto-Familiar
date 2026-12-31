@@ -23,6 +23,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { REPO_ROOT } from '../../repo-root.js';
+import { readFileSteady, replaceFile } from '../util/busy-file.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -100,7 +101,7 @@ const EMPTY_STORE = { version: 2, last_reflection_at: null, events: [] };
  */
 export async function loadSurfaceEvents(tomesDir = DEFAULT_TOMES_DIR) {
   try {
-    const raw = await fs.readFile(eventsPathFor(tomesDir), 'utf8');
+    const raw = await readFileSteady(eventsPathFor(tomesDir));
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && Array.isArray(parsed.events)) {
       return {
@@ -127,7 +128,9 @@ async function saveSurfaceEvents(store, tomesDir = DEFAULT_TOMES_DIR) {
     const eventsPath = eventsPathFor(tomesDir);
     const tmp = eventsPath + '.tmp';
     await fs.writeFile(tmp, JSON.stringify(pruned, null, 2), 'utf8');
-    await fs.rename(tmp, eventsPath);
+    // Waits out a reader: on Windows the swap fails while the old file is open,
+    // and 3 to 6 saves in 100 were lost that way next to a busy one (0.14.189).
+    await replaceFile(tmp, eventsPath);
   } catch (err) {
     console.error('[surface-events] save failed:', err?.message ?? err);
   }

@@ -89,6 +89,21 @@ test('a mark on the start of something brings all of it', async () => {
   }
 });
 
+test('a search says when it was cut short', async () => {
+  const cut = await look('recall', { query: 'kiln', limit: 2 });
+  assert.match(cut.text, /\n\(The 2 closest\. A higher limit, up to 20, or other words can turn up more\.\)/);
+  assert.doesNotMatch(cut.plain, /closest/, 'only my butler needs that, I know my own limit');
+  assert.doesNotMatch((await look('recall', { query: 'kiln' })).text, /closest/, 'two came, five were asked for');
+});
+
+test('a memory by its id says which one it is, and still comes as one text', async () => {
+  const { text, items } = await look('read_memory_by_id', { id: CUT.id });
+  assert.deepEqual(items, [{ of: `memory:${CUT.id}` }]);
+  const r = createResults();
+  r.add({ name: 'read_memory_by_id', args: { id: CUT.id }, text, items });
+  assert.ok((await r.originals(r.pick('r1').picked)).text.includes(KILN));
+});
+
 test('a web search: one item per hit', async () => {
   const html = ['a', 'b'].map((x) => `<div class="result results_links_deep">
     <div class="links_main">

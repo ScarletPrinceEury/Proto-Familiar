@@ -21,7 +21,8 @@ const PIECE_CHARS = 1_200;
 export const VIEW_ITEM_CHARS = 4_000;
 /** A short answer that brought no items ("nothing found", an error) goes into the trace as it is. */
 const SAID_MAX = 300;
-const HEADS_SHOWN = 6;
+/** As many as a search usually brings, so nothing it found goes unmentioned. */
+const HEADS_SHOWN = 10;
 /**
  * Lookups that name an item for everything they find. Without one, their text is
  * "nothing found" or an error: the butler reads it, but there's nothing to bring.
@@ -68,7 +69,7 @@ export function placeItems(text, items) {
     const start = text.indexOf(t, from);
     if (start < 0) continue;
     from = start + t.length;
-    out.push({ start, end: from, key: item.key ?? null, more: item.more ?? null });
+    out.push({ start, end: from, key: item.key ?? null, more: item.more ?? null, head: item.head ?? null });
   }
   return out;
 }
@@ -98,6 +99,16 @@ export function parseMarks(bring) {
   return out;
 }
 
+/** Marks as short text: r1-r3, r5. */
+export function marksText(marks) {
+  const runs = [];
+  for (const { n } of marks) {
+    if (runs.at(-1)?.[1] === n - 1) runs.at(-1)[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs.map(([a, z]) => (a === z ? `r${a}` : `r${a}-r${z}`)).join(', ');
+}
+
 /** The results of one order: marks on the way in, originals on the way out. */
 export function createResults() {
   const calls = [];
@@ -111,7 +122,9 @@ export function createResults() {
     const empty = !listed && LISTS.has(name);
     const pieces = !listed && !empty && full.length > ONE_PIECE_MAX;
     if (!listed && !empty) placed = pieces ? piecesOf(full) : full.trim() ? [{ start: 0, end: full.length }] : [];
-    const call = { name, args, text: full, listed, marks: [] };
+    // What the whole text is, when a search can have found the same thing (`of`).
+    const of = (Array.isArray(items) ? items : []).find((it) => it?.of)?.of ?? null;
+    const call = { name, args, text: full, listed, of, marks: [] };
     calls.push(call);
     let view = '', at = 0;
     for (const p of placed) {
@@ -150,7 +163,7 @@ export function createResults() {
     for (const m of picked) {
       const own = m.call.text.slice(m.start, m.end);
       const id = m.key ?? own;
-      if (seen.has(id)) continue;
+      if (seen.has(id) || (m.call.of && m.call.marks.length === 1 && seen.has(m.call.of))) continue;
       seen.add(id);
       count++;
       let text = own;
@@ -181,21 +194,30 @@ export function createResults() {
     });
   }
 
-  /** How the items that weren't brought start, so a wrong pick can be spotted. */
-  function leftBehind(picked = [], from = 0) {
-    const took = new Set(picked.map((m) => m.key ?? m.call.text.slice(m.start, m.end)));
-    const heads = [];
+  /** The marks a search brought up that weren't picked, each thing once. */
+  function notPicked(picked = [], from = 0) {
+    const took = new Set(picked.flatMap((m) => [m.key ?? m.call.text.slice(m.start, m.end), m.call.of]));
+    const left = [];
     for (const c of calls.slice(from)) {
       if (!c.listed) continue;
       for (const m of c.marks) {
-        const own = c.text.slice(m.start, m.end), id = m.key ?? own;
+        const id = m.key ?? c.text.slice(m.start, m.end);
         if (took.has(id)) continue;
         took.add(id);
-        heads.push(clip(oneLine(own), 100));
+        left.push(m);
       }
     }
-    return { heads: heads.slice(0, HEADS_SHOWN), more: Math.max(0, heads.length - HEADS_SHOWN) };
+    return left;
   }
 
-  return { add, pick, originals, trace, leftBehind, calls, marks };
+  /** How the items that weren't brought start, so a wrong pick can be spotted. */
+  function leftBehind(picked = [], from = 0) {
+    const left = notPicked(picked, from);
+    return {
+      heads: left.slice(0, HEADS_SHOWN).map((m) => clip(oneLine(m.head ?? m.call.text.slice(m.start, m.end)).replace(/^- /, ''), 100)),
+      more: Math.max(0, left.length - HEADS_SHOWN),
+    };
+  }
+
+  return { add, pick, originals, trace, notPicked, leftBehind, calls, marks };
 }

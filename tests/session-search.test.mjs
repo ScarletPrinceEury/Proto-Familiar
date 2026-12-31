@@ -95,6 +95,22 @@ test('sinceMs excludes anything older than the window', async () => {
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
 });
 
+test('a list cut by its limit says how many more fit as well', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ssearch-'));
+  try {
+    const messages = [...Array(5)].map((_, i) => ({ role: 'user', content: `tea number ${i}`, timestamp: new Date(T0 - i * 60_000).toISOString() }));
+    messages.push({ role: 'user', content: 'tea with green cups', timestamp: new Date(T0).toISOString() });
+    await fs.writeFile(path.join(dir, 's-1.json'), JSON.stringify({ sessionId: 's-1', messages }));
+    const left = [];
+    const search = (o) => searchSessionLogs({ logsDir: dir, now: () => T0, onLeft: (n) => left.push(n), ...o });
+    assert.equal((await search({ query: 'tea', limit: 4 })).length, 4);
+    await search({ query: 'tea', limit: 20 });
+    await search({ query: 'green tea', limit: 1 });   // the others have only one of the words
+    await search({ query: 'zebra' });
+    assert.deepEqual(left, [2, 0, 0, 0]);
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
 test('more query-terms present ranks higher', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ssearch-'));
   try {

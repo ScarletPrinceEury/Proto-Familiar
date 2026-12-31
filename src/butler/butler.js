@@ -147,7 +147,7 @@ async function report({ order, task, run, from, complete }) {
     note ? `In its own words, not checked: ${quoted(note)}` : '',
     `Where it looked:${looked.length ? `\n${looked.map((l) => `- ${l}`).join('\n')}` : ' nowhere yet.'}`,
     originals ? `\n${originals}` : '',
-    behind.heads.length ? `\nAlso came up, not brought along:\n${behind.heads.map((h) => `- ${h}`).join('\n')}${behind.more ? `\n(and ${behind.more} more)` : ''}` : '',
+    behind.heads.length ? `\nAlso came up, not brought along (a new order with reply_to "${order.id}" can still get them):\n${behind.heads.map((h) => `- ${h}`).join('\n')}${behind.more ? `\n(and ${behind.more} more)` : ''}` : '',
   ].filter(Boolean).join('\n');
 }
 

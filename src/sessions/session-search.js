@@ -80,11 +80,13 @@ export function isWardReadableLog(log) {
  *                                 14-day default and 60-day ceiling were never signed off, and
  *                                 hid everything older from me).
  * @param {number}  limit          max matches (default 8, clamped 1–20).
+ * @param {Function} onLeft        gets how many messages the limit cut off that fit as well as
+ *                                 the last one shown, so a short list can say it's short.
  * @param {boolean} includeVillagerDms also read villager 1:1 DMs (default false — held back).
  */
 export async function searchSessionLogs({
   logsDir, query = '', sinceMs = null, days = null, limit = 8,
-  now = Date.now, includeVillagerDms = false,
+  now = Date.now, includeVillagerDms = false, onLeft = null,
 } = {}) {
   if (!logsDir) return [];
   const q = String(query ?? '').trim().toLowerCase();
@@ -127,5 +129,7 @@ export async function searchSessionLogs({
     }
   }
   out.sort((a, b) => (b.score - a.score) || (b.when - a.when));
-  return out.slice(0, Math.min(20, Math.max(1, Number(limit) || 8)));
+  const shown = out.slice(0, Math.min(20, Math.max(1, Number(limit) || 8)));
+  onLeft?.(out.slice(shown.length).filter((m) => m.score === shown.at(-1)?.score).length);
+  return shown;
 }

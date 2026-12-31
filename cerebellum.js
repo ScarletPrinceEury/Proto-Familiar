@@ -47,6 +47,7 @@ import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from
 import { computeAvailability, formatAvailabilityLines, availabilityNodes } from './src/schedule/schedule-availability.js';
 import { localNaiveIso } from './src/schedule/recurrence.js';
 import { LIST_MAX, dateOf, itemsBetween, readSpan } from './src/schedule/schedule-dates.js';
+import { hasNote, insteadOfNothing, nearLead, rankByWords, wordsOf } from './src/schedule/schedule-words.js';
 import { isSensitiveNode } from './src/safety/spine-states.js';
 import {
   enrich, getScheduleWindow, listRecurring,
@@ -2973,7 +2974,7 @@ export const BUILTIN_TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          query: { type: 'string', description: 'Part of the item\'s name, case-insensitive (e.g. "dentist").' },
+          query: { type: 'string', description: 'Part of the item\'s name, or a few words from it (e.g. "dentist"). If nothing has them in one piece, I get what has the words.' },
           include_resolved: { type: 'boolean', description: 'true to also see done/cancelled items. Default false.' },
           limit: { type: 'number', description: 'Max matches (default 20).' },
           from: { type: 'string', description: 'First day, YYYY-MM-DD. I get everything on those days, with dates and times, and repeating things on each of their days. A query on top keeps only what\'s called that. Only when it\'s just {{user}} and me.' },
@@ -3774,7 +3775,7 @@ export function recallMoreTag(r) {
 // is the call that brings all of it, when the line only has the start.
 function memoryItem(text, r) {
   const id = r?.id != null ? String(r.id) : null;
-  return { text, key: id && `memory:${id}`, more: id && r.truncated ? { name: 'read_memory_by_id', args: { id }, starts: 'Memory ' } : null };
+  return { text, key: id && `memory:${id}`, head: id && `${id}: ${r.excerpt ?? r.content ?? ''}`, more: id && r.truncated ? { name: 'read_memory_by_id', args: { id }, starts: 'Memory ' } : null };
 }
 
 // Render a tracker_read payload as a plain, neutral line (code only, no LLM).
@@ -4287,7 +4288,7 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `Failed to read memory: ${err.message}`; }
   },
 
-  read_memory_by_id: async ({ id } = {}) => {
+  read_memory_by_id: async ({ id } = {}, ctx = {}) => {
     const mid = String(id ?? '').trim();
     if (!mid) return 'I need the memory id to read — I get it from a recall or list_memories result.';
     try {
@@ -4296,6 +4297,7 @@ export const TOOL_EXECUTORS = {
       const addr = [data.granularity, data.date].filter(Boolean).join('/');
       const content = String(data.content ?? '').trim();
       if (!content) return `Memory ${mid} (${addr}) is empty.`;
+      ctx?._items?.([{ of: `memory:${mid}` }]);
       return `Memory ${mid} (${addr}):\n${content}`;
     } catch (err) { return `Failed to read memory by id: ${err.message}`; }
   },
@@ -4491,7 +4493,10 @@ export const TOOL_EXECUTORS = {
         return `${i + 1}. (${addr || 'memory'}${idTag}, ${score}% match)${srcTag} ${(r.excerpt ?? r.content ?? '').trim()}${refTag}${recallMoreTag(r)}`;
       });
       ctx?._items?.(lines.map((text, i) => memoryItem(text, items[i])));
-      return `What I remember about "${q}":\n${lines.join('\n')}\n\n(If one of these already covers it, I update or supersede that entry rather than saving a duplicate.)`;
+      // Only for my butler: it's the one that gets asked for every match.
+      const cut = ctx?._items && items.length >= n
+        ? `\n(The ${items.length} closest. ${n < 20 ? 'A higher limit, up to 20, or other' : 'Other'} words can turn up more.)` : '';
+      return `What I remember about "${q}":\n${lines.join('\n')}${cut}\n\n(If one of these already covers it, I update or supersede that entry rather than saving a duplicate.)`;
     } catch (err) {
       return `I couldn't reach my memory to recall just now (${err.message}).`;
     }
@@ -4538,8 +4543,8 @@ export const TOOL_EXECUTORS = {
     if (!q && sinceMs == null) {
       return 'I need either something to search for, or a stretch of time to look back over (since_hours).';
     }
-    let matches = [];
-    try { matches = await searchSessionLogs({ logsDir: LOGS_DIR, query: q, sinceMs, days, limit, now: Date.now }); }
+    let matches = [], left = 0;
+    try { matches = await searchSessionLogs({ logsDir: LOGS_DIR, query: q, sinceMs, days, limit, now: Date.now, onLeft: (n) => { left = n; } }); }
     catch (err) { return `I couldn't read back through our history just now (${err?.message ?? err}).`; }
     if (!matches.length) {
       return q ? `I looked back through what we've said and found nothing about "${q}".`
@@ -4557,7 +4562,8 @@ export const TOOL_EXECUTORS = {
       return `- [${who} · ${when}] ${ctx?._items ? m.text : m.text.slice(0, 240)}${where}`;
     });
     ctx?._items?.(lines.map((text, i) => ({ text, key: `said:${matches[i].file}:${matches[i].msg}` })));
-    return `Looking back through what we've said:\n${lines.join('\n')}`;
+    const more = left ? `\n(${left} more fit just as well. A higher limit (up to 20), other words or fewer days show them.)` : '';
+    return `Looking back through what we've said:\n${lines.join('\n')}${more}`;
   },
 
   // Villager → ward handoff. On a Discord DM with one of {{user}}'s people I have
@@ -5485,8 +5491,7 @@ export const TOOL_EXECUTORS = {
       // find the ward's hard stretches through it. Structural, not model
       // discretion; mirrors the enrich() gated-context strip.
       if (ctx?.wardPrivate !== true) matches = matches.filter(m => !isSensitiveNode(m));
-      if (!matches.length) return `Nothing on the schedule matches "${q}"${include_resolved ? '' : ' (unresolved items only — pass include_resolved to search finished ones too)'}.`;
-      const lines = matches.map(m => {
+      const lineOf = (m, note = '') => {
         const when = m.when ? (relativeTime(m.when, Date.now()) || m.when) : 'no time set';
         const res = m.resolution ? ` [${m.resolution}]` : '';
         // 📅 = the calendar sync owns it (0.14.84): where an item came from is in
@@ -5497,9 +5502,19 @@ export const TOOL_EXECUTORS = {
         const said = ctx?.wardPrivate === true && m.type === 'reminder' && m.payload?.message
           ? `\n    message: "${String(m.payload.message).replace(/\s+/g, ' ').slice(0, 200)}"`
           : '';
-        return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res}${found} (id: ${m.id})${said}`;
-      });
-      ctx?._items?.(lines.map((text, i) => ({ text, key: `plan:${matches[i].id}:${matches[i].when ?? ''}` })));
+        return `- ${m.label}${gcalMarkerFor(m)} [${m.type}] — ${when}${res}${found} (id: ${m.id})${note}${said}`;
+      };
+      const asItems = (lines, nodes) => ctx?._items?.(lines.map((text, i) => ({ text, key: `plan:${nodes[i].id}:${nodes[i].when ?? ''}` })));
+      if (!matches.length) {
+        // Elsewhere the search stays as narrow as it was: what's only nearly it
+        // would tell a room more than the name it asked about.
+        if (ctx?.wardPrivate !== true) return `Nothing on the schedule matches "${q}"${include_resolved ? '' : ' (unresolved items only — pass include_resolved to search finished ones too)'}.`;
+        const near = await insteadOfNothing({ query: q, includeResolved: include_resolved === true, find: findScheduleNodes, lineOf });
+        asItems(near.lines, near.nodes);
+        return near.text;
+      }
+      const lines = matches.map(m => lineOf(m));
+      asItems(lines, matches);
       // A list cut at the limit says so: soonest upcoming come first and past
       // ones last, so a busy series can push still-open past items off the end.
       // Only in my human's own room: Unruh's total counts the sensitive items a
@@ -6867,14 +6882,19 @@ async function scheduleBetween({ from, to, q, includeResolved, limit }, ctx) {
   if (span.error) return span.error;
   const r = await itemsBetween({ ...span, includeResolved, getWindow: getScheduleWindow, listRecurring });
   if (!r.ok) return `I couldn't read the schedule: ${r.error}.`;
-  const found = q ? r.items.filter((n) => String(n.label ?? '').toLowerCase().includes(q.toLowerCase())) : r.items;
+  let found = q ? r.items.filter((n) => String(n.label ?? '').toLowerCase().includes(q.toLowerCase())) : r.items;
   const days = [...new Set([span.from, span.to].map((ms) => localNaiveIso(ms).slice(0, 10)))].join(' to ');
   const gap = r.partial.length ? `\n(Not complete: ${r.partial.join(', ')}.)` : '';
-  if (!found.length) return `Nothing${q ? ` called "${q}"` : ''} on the schedule for ${days}${includeResolved ? '' : ' (open items only; include_resolved shows finished ones)'}.${gap}`;
+  const nothing = `Nothing${q ? ` called "${q}"` : ''} on the schedule for ${days}${includeResolved ? '' : ' (open items only; include_resolved shows finished ones)'}.`;
+  // No name on those days has it as typed: what has its words.
+  const near = q && !found.length ? rankByWords(r.items, wordsOf(q)) : null;
+  if (near) found = near.hits.map((h) => h.item);
+  if (!found.length) return `${nothing}${gap}`;
   const max = Number(limit) > 0 ? Math.min(Number(limit), LIST_MAX) : LIST_MAX;
   const shown = found.slice(0, max);
-  const lines = shown.map((n) => `- ${dateOf(n)} · ${n.label}${gcalMarkerFor(n)} [${n.type}]${n.repeats ? (n.seriesEnded ? ` (repeated ${n.repeats}, series ended since)` : ` (repeats ${n.repeats})`) : ''}${n.resolution ? ` [${n.resolution}]` : ''} (id: ${n.id})`);
+  const lines = shown.map((n, i) => `- ${dateOf(n)} · ${n.label}${gcalMarkerFor(n)} [${n.type}]${n.repeats ? (n.seriesEnded ? ` (repeated ${n.repeats}, series ended since)` : ` (repeats ${n.repeats})`) : ''}${n.resolution ? ` [${n.resolution}]` : ''} (id: ${n.id})${near ? hasNote(near.hits[i], near.all) : ''}`);
   ctx?._items?.(lines.map((text, i) => ({ text, key: `plan:${shown[i].id}:${shown[i].when ?? shown[i].when_ts}` })));
+  if (near) return `${nothing} ${nearLead(near)}\n${lines.join('\n')}${gap}`;
   return `${days}, ${found.length} on the schedule:\n${lines.join('\n')}${found.length > max ? `\n(${found.length - max} more after these. Fewer days at once shows them.)` : ''}${gap}`;
 }
 
