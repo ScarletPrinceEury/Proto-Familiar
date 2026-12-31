@@ -116,6 +116,24 @@ sources:
   - id: schedule-words-js
     type: file
     path: src/schedule/schedule-words.js
+  - id: phases-py
+    type: file
+    path: unruh/src/unruh/phases.py
+  - id: said-check-js
+    type: file
+    path: src/schedule/said-check.js
+  - id: surface-events-js
+    type: file
+    path: src/pondering/surface-events.js
+  - id: surface-context-js
+    type: file
+    path: src/pondering/surface-context.js
+  - id: reflection-when-js
+    type: file
+    path: src/pondering/reflection-when.js
+  - id: rounds-without-time-js
+    type: file
+    path: src/schedule/rounds-without-time.js
 ---
 
 # Unruh
@@ -278,6 +296,109 @@ immediately rather than silently dead [@intention-py] [@server-py]. The lesson g
 this one field: a free-text label typed against a canonical value needs forgiveness at read time
 *and* canonicalization at write time — either alone leaves a way for a legacy or hand-typed round
 to go silently unfulfillable.
+
+## Three kinds that are never a to-do: projects, habits, and wishes (0.14.170)
+
+`TRIGGER_KINDS` adds `free_time`, `practice`, and `wish` alongside `at`, `phase`,
+`on_next_contact`, and `none` [@intention-py]. All three are deliberately excluded from
+`intentions_due()`'s due-check, under one rule the module's own docstring states plainly: a
+`free_time` project is picked up by the pondering loop as a topic for its own free time, at most
+once a day, never surfaced as something overdue; `practice`/`wish` are marked each time the
+Familiar catches itself doing or wanting the thing, never counted as open or late [@intention-py].
+This matters because the open-intention cap and noticing's aging-intention wake condition both
+read "active" intentions — before this split, a standing habit or a wished-for capability sat in
+the same bucket as a genuine commitment, counting against the cap and eventually aging into a
+false "this is overdue" surface. See [Sittings: working a project with tools](pondering)'s
+section for what a `free_time` project becomes once pondering alone cannot finish it.
+
+## Closing a "say" intention by what was actually said (0.14.170–0.14.191)
+
+An intention whose `closes` field is `'said'` (rather than the default `'done'`) used to close
+the moment a turn's prompt merely showed it to the Familiar — being shown and actually saying the
+thing were treated as the same event, so most "say" intentions closed without ever being voiced
+[@intention-py] [@said-check-js]. `said-check.js`'s `settleSaidAfterTurn()` runs after every live
+reply (web, voice, Discord, and the Familiar's own unprompted messages) and judges closure by the
+reply's own words, not by what the turn merely displayed [@said-check-js]:
+
+- `saidByWords(what, reply)` scores word overlap between the intention's text and the reply as
+  `'yes'`, `'no'`, or `'maybe'`. A clear `'yes'` or `'no'` closes or leaves the intention on the
+  spot; a `'maybe'` is the only case that costs an extra LLM call — one small question asking
+  which of the ambiguous ones were actually said, batched across every ambiguous intention in the
+  turn so a reply never pays for more than one such check [@said-check-js].
+- An intention stamped `'said'` that still fails to close (the store write itself errors) is
+  logged and left to rest rather than retried on the very next reply — before this fix, nothing
+  noticed the failed close, so the same already-said thing surfaced and was said again
+  [@said-check-js].
+
+The same pass was widened (0.14.187) to score something distinct but related: which items from
+the ward's own agenda — events, reminders, tasks offered that turn as `[Surface candidates]` by
+the separate selection pipeline in `surface-context.js` — the Familiar actually brought up, not
+just which "say" intentions it closed [@surface-context-js] [@said-check-js]. Before 0.14.187 this
+was judged by searching the reply for an offered item's *exact* title; titles are rarely repeated
+verbatim, and the search never ran on Discord at all, so nearly every bring-up was wrongly scored
+"never raised." `broughtUpByWords()` plus the same one small question (now phrased to cover both
+lists at once, so a turn is never charged twice) replaced the exact-title search, and `couldnt_tell`
+became its own outcome distinct from "stayed quiet" — the app records when it genuinely could not
+judge, rather than defaulting an unscorable turn to silence [@said-check-js]
+[@surface-events-js]. A reminder or event that rings on its own, with no reply to score, is simply
+excluded from the bring-up tally (`noteStillInView` in `surface-events.js` keeps it visible to
+silence triage separately) [@surface-events-js].
+
+0.14.191 closed a remaining blind spot: the check only ever looked at the one turn an item was
+offered on. An item offered once and then dropped from the dynamic block (the shared 90-minute
+`DEDUP_WINDOW_MS` rest every candidate gets, raised or not, in `surface-context.js`) is often
+actually raised a few replies later, or the Familiar brings it up first on its own initiative — a
+quiet-moment thought or a warm reach-out — neither of which the one-turn check could ever see
+[@surface-context-js] [@surface-events-js]. `getOpenOffers()` now tracks what was in view over the
+past day, and any later reply whose words name at least a third of an open item's title settles it
+as raised; the older open look at the same item is settled too, so one real mention never reads as
+several separate silences [@surface-events-js]. Only a "yes" from this later look is ever kept — a
+later reply that does not repeat the item says nothing new, since silence was already the default.
+
+**The reusable lesson:** a measure that only looks at one moment teaches the wrong lesson. Scoring
+only the turn an item was offered on filed everything raised a few replies later as "never raised,"
+and the Familiar's own reflections (which read this tally to learn what its surfacing is worth,
+see [Pondering](pondering)) learned from a count that was simply wrong about what had happened.
+
+## Rounds fire whenever their own phase is on, not only the one named phase (0.14.188)
+
+`schedule.current_phase()` names exactly ONE phase at a time — the label used for "I am here now"
+— so when two routine phases overlap, only one of them can ever be *the* current phase, and a
+round tied to the other one never got its turn even though its phase was genuinely active
+[@phases-py]. `unruh/src/unruh/phases.py` gives rounds their own, independent notion of "is my
+phase on," checked against every phase definition rather than against the single current-phase
+label: `_run()` computes each phase's elapsed time and length for `now`, with any phase shorter
+than `MIN_OPEN_MINUTES` (45) treated as open for at least that long — long enough to survive
+noticing's 20-minute look cadence missing one check [@phases-py]. `open_run()` still falls back to
+`current_phase_label` alone when a phase's own times cannot be read, so a round is never silently
+orphaned by bad phase data [@intention-py].
+
+A run belongs to the calendar day it started on, so an overnight phase is one run, not two;
+`marked_run()` resolves which run a mark made *right now* belongs to, so an evening round marked
+at 00:05 still counts for the evening just ended rather than minting tonight's run as already
+done [@phases-py]. `phase_matches()` is case- and punctuation-insensitive in both directions
+(`plain()` strips everything but letters, digits, and single spaces), so `'Evening'` and
+`'evening-wind-down'` are the same phase for this purpose [@phases-py]. `follow_rename(old, new,
+labels)` carries a round's `trigger_phase` along when the ward renames the matching routine phase,
+so a round set against a phase's old name does not silently stop firing the moment that phase is
+relabeled [@phases-py].
+
+**Reflections can now see what already comes round, instead of guessing at names.** Before this,
+a reflection setting a new phase-bound round had to type a phase word from memory, and a round
+tied to a guessed label that didn't exist never fired. `reflection-when.js`'s
+`reflectionWhenSection()` renders the ward's actual local date, every routine phase's label and
+clock window, and every round already set — so a reflection copies an exact label rather than
+inventing one, and can tell whether a round it is about to propose already exists
+[@reflection-when-js]. A date the reflection names that cannot be parsed is kept, intentionally,
+without a time rather than being discarded [@rounds-without-time-js].
+
+**What has no time to come back in is said once, not silently dropped.**
+`src/schedule/rounds-without-time.js` tracks two cases: a round whose `trigger_phase` names a
+phase the current routine no longer has, and a reflection-set date the app could not read at all.
+Either kind is held for an hour (`MISSING_FOR_MS`) before being named — long enough that
+rearranging the routine does not itself trigger a false alarm — and then surfaced exactly once, on
+the next live turn with the ward alone, naming the intention's id so `intention_set` can give it a
+real time on the spot [@rounds-without-time-js].
 
 ## Promises made in chat become timed intentions (0.14.99)
 
@@ -792,3 +913,7 @@ assembled — `server.js`'s `/api/chat` (covering web and voice) and
   lead-time "coming up" ping, which a tied reminder can now stand in for.
 - [Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off)
   — the standing rule the schedule-availability default-window gap above is a late instance of.
+- [Pondering](pondering) — the reflection tick that reads the bring-up tally the said-check
+  section above produces, and the sitting mechanism `free_time` projects graduate into.
+- [Villager proactive context](villager-proactive-context) — where a `say`-closing intention
+  that turns out to be really for someone else can move, carrying a trace of where it went.

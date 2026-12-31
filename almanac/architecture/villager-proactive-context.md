@@ -56,6 +56,9 @@ sources:
   - id: villager-reach-check-js
     type: file
     path: src/warmth/villager-reach-check.js
+  - id: unruh-intention-py
+    type: file
+    path: unruh/src/unruh/intention.py
 ---
 
 # Villager proactive context
@@ -269,6 +272,31 @@ copies [@server-js] [@villager-context-js]. As defense in depth, `getUnactedInte
 villager-directed tell can never leak onto the ward's own surfaced-intents surface even if the
 partition step above were ever bypassed [@recent-ponderings-js].
 
+### Creation path #3 — an intention that was really for someone else moves over (0.14.172)
+
+A ward-facing intention (`intention_set`, [Unruh](unruh)) and a villager tell used to be two
+unrelated stores with no path between them, so an intention the Familiar set for itself that
+turned out to actually be a thing to say to someone in the Village had no way to become a tell —
+it stayed on the ward's own list, about the wrong person. `note_to_tell_villager` gained an
+`intention_ids` argument: naming one or more intentions the Familiar already holds moves each one
+into a tell for the named person, in its own words, several at once when they are all for the
+same person [@cerebellum-js]. Each move is closed, not just copied — the source intention is
+completed with `outcome: 'moved'` and `went_into` set to the new tell's id, so nothing closes
+without a trace of where it actually went, and `intention_list` never shows a moved intention as
+silently vanished [@unruh-intention-py] [@cerebellum-js]. A move that cannot reach the Familiar's
+memory store leaves the original intention open and reports which id failed and why, rather than
+silently dropping the thought.
+
+This sits beside, and is distinct from, path #2 above: path #2 is a pondering cycle proposing a
+brand-new villager-directed thought mid-reflection, while this path takes something the Familiar
+already committed to doing for itself and redirects it once it becomes clear who it was really
+for. Both land in the same `villager_tell` store and the same show-once lifecycle described below.
+
+See [First contact with anyone but the ward follows their relationship stance](../decisions/first-contact-follows-relationship-stance)
+for the separate, ward-signed rule that governs a different thing entirely: not what a villager
+tell holds, but whether and how the Familiar may write to that villager *unprompted*, outside of
+this surface's own pattern of waiting for them to speak first.
+
 ### Surfacing
 
 `formatVillagerTells(villagerName, tells)` renders the `[What I've been meaning to bring up with
@@ -349,3 +377,8 @@ and simply omits that sub-block rather than failing the turn [@villager-context-
   into memorization prompts (0.12.16), a related but distinct fix for the memorization pipeline
   reusing the same `disclosableVillagerFields` policy this feature's neighbor,
   [Village presence block](village-presence), established.
+- [Unruh](unruh) — where a ward-facing intention lives before creation path #3 moves it into a
+  villager tell, closed with `outcome: 'moved'` and a `went_into` trace.
+- [First contact with anyone but the ward follows their relationship stance](../decisions/first-contact-follows-relationship-stance)
+  — the separate, ward-signed rule for whether and how the Familiar may write to a villager on its
+  own initiative, distinct from this page's wait-for-them-to-speak-first tells.

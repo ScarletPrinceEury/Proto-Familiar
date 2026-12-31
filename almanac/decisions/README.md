@@ -18,7 +18,7 @@ place instead ([Slice provenance is captured at the read](slice-provenance-captu
 keeps an inline "Update (version):" note rather than a separate superseded page, because the
 original decision still holds and only its scope narrowed.
 
-Thirty-seven decisions live here. Grouped by the question each one answers:
+Thirty-eight decisions live here. Grouped by the question each one answers:
 
 ## Naming and module identity
 
@@ -70,6 +70,10 @@ reoccurring.
   code rather than by prompt. Pass 1 through Pass 4 (0.11.0 through 0.11.7) are shipped,
   including the credential/payment gates and the consent-vault handoff flow — see
   [Browser](../architecture/browser) for the built subsystem.
+- [First contact with anyone but the ward follows their relationship stance](first-contact-follows-relationship-stance)
+  — the 0.14.172 rule that one shared function, not two independent outbound paths, decides
+  whether and how the Familiar may write to a villager first: a DM for a warm relation, a shared
+  active room for a neutral one, nothing at all otherwise.
 - [CDP mode: driving the ward's own Chrome](browser-cdp-mode) — the browser milestone's §9
   Horizon #2 alternate engine backing: designed in full, deliberately parked while the owned
   SSRF-proxy floor it cannot rely on proved itself elsewhere, then shipped to spec at
