@@ -1857,6 +1857,7 @@ import {
 import {
   recordSurfaceOffers,
   noteStillInView,
+  getOpenOffers,
   getRecentOfferInfo,
   tagOutcomes,
 } from './src/pondering/surface-events.js';
@@ -1960,7 +1961,7 @@ function identitySection(files, order) {
  * @returns {Promise<{ static: string, dynamic: string, surfacedBookmarks: any[] }>}
  */
 export async function enrich(userMessage, { liveTurn = false, staticOnly = false, lastUserMessageAt = null, audience = WARD_PRIVATE, audiences = null, topicGrants = null, recentKey = null, recentEnabled = false, wardSpeaking = false } = {}) {
-  const EMPTY = { static: '', dynamic: '', surfacedBookmarks: [], surfacedTasks: [], nextContactShown: [] };
+  const EMPTY = { static: '', dynamic: '', surfacedBookmarks: [], surfacedTasks: [], surfacedEarlier: [], nextContactShown: [] };
   await startThalamus();
   if (!mcpClient && !unruhClient) return EMPTY;
 
@@ -1974,6 +1975,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
   let dynamicBlock      = '';
   let surfacedBookmarks = [];
   let surfacedTasks     = [];
+  let surfacedEarlier   = [];
 
   try {
     // staticOnly: fetch ONLY the identity layer (the persona / "who the
@@ -2749,6 +2751,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
     // leaked through (it can't — this is fresh per call — but defensive).
     let surfaceCandidatesBlock = '';
     surfacedTasks = [];
+    surfacedEarlier = [];
     if (!staticOnly && !gated) {
       try {
         const windowItems = Array.isArray(temporalPayload?.schedule?.window)
@@ -2801,6 +2804,9 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
           // chat with somebody else (Claude Code on the bridge) shows me the
           // list, but uses up no rest time and is never scored (0.14.187).
           const counts = liveTurn && wardSpeaking;
+          // What I had in view earlier today and haven't got to: bringing it up
+          // now counts as well (said-check.js).
+          if (counts) surfacedEarlier = await getOpenOffers({ now: nowMs }).catch(() => []);
           if (counts && openItems.length < allOpen.length) {
             const ringing = (await pick(allOpen)).filter(c => ringsByItself(c)).map(c => c.id);
             noteStillInView(ringing, nowMs)
@@ -3107,7 +3113,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       console.log(`[thalamus] idle mode: surfacing ${surfacedBookmarks.length} bookmark(s): ${surfacedBookmarks.map(b => b.label).join(', ')}`);
     }
 
-    return { static: staticBlock, dynamic: dynamicBlock, surfacedBookmarks, surfacedTasks, nextContactShown: temporalLines ? shownNextContact : [] };
+    return { static: staticBlock, dynamic: dynamicBlock, surfacedBookmarks, surfacedTasks, surfacedEarlier, nextContactShown: temporalLines ? shownNextContact : [] };
   } catch (err) {
     // Last-resort net. By the time anything reaches this catch, the
     // per-block try/catches above have already absorbed the survivable
@@ -3121,6 +3127,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       dynamic:           dynamicBlock,
       surfacedBookmarks,
       surfacedTasks,
+      surfacedEarlier,
     };
   }
 }

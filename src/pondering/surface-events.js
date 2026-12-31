@@ -79,6 +79,10 @@ export const OUTCOMES = Object.freeze({
   // The app never found out whether I'd raised it (no model answered, or the
   // turn was never scored). About neither of us (0.14.187).
   COULDNT_TELL:          'couldnt_tell',
+  // Left out that turn, but I said it later that day, and a later offer of the
+  // same task holds that (0.14.191). Kept for the record, never shown to me:
+  // it's neither my silence nor one more thing my human didn't answer.
+  RAISED_LATER:          'raised_later',
 });
 
 // ── Locks ────────────────────────────────────────────────────────
@@ -237,13 +241,32 @@ export async function noteStillInView(ids, nowMs = Date.now(), tomesDir = DEFAUL
   });
 }
 
+/**
+ * What I had in view in the last day and haven't brought up yet: the newest
+ * offer of each still open task, as [{ id, label, type, offerId }]. An item is
+ * on my list for one turn and then rests, so I often get to it a few replies
+ * later, or in a message of my own. Read-only.
+ */
+export async function getOpenOffers({ now = Date.now(), tomesDir = DEFAULT_TOMES_DIR } = {}) {
+  const store = await loadSurfaceEvents(tomesDir);
+  const newest = new Map();
+  for (const e of store.events ?? []) {
+    if (!e?.task_id || e.outcome || typeof e.offered_at !== 'number' || now - e.offered_at >= UNRESPONDED_THRESHOLD_MS) continue;
+    if (!(newest.get(e.task_id)?.offered_at > e.offered_at)) newest.set(e.task_id, e);
+  }
+  return [...newest.values()].filter((e) => e.raised !== true)
+    .map((e) => ({ id: e.task_id, label: e.task_label, type: e.task_type, offerId: e.id }));
+}
+
 // ── Raised tagger ────────────────────────────────────────────────
 
 /**
  * Keep what the check after my reply found (said-check.js): did I bring this
  * one up? `verdicts` is [{ offerId, raised: true | false | null }], null for
  * "couldn't tell", which leaves the offer as it was. Each offer belongs to one
- * turn and keeps its first answer.
+ * turn and keeps its first answer, except that a "no" becomes a "yes" when I
+ * said it later while the offer was still open. Saying it once also settles the
+ * older open offers of that task (RAISED_LATER): one mention is one mention.
  *
  * Until 0.14.187 this looked for a task's exact title in my reply, on the web
  * only. I hardly ever say a title word for word, so everything read as "never
@@ -255,11 +278,23 @@ export async function tagRaised(verdicts, { now = Date.now(), tomesDir = DEFAULT
   return withLock(tomesDir, async () => {
     const store = await loadSurfaceEvents(tomesDir);
     let tagged = 0;
+    const said = [];
     for (const e of store.events) {
-      if (e.raised != null || !known.has(e.id)) continue;
-      e.raised = known.get(e.id);
+      if (!known.has(e.id)) continue;
+      const yes = known.get(e.id);
+      const later = yes && e.raised === false && !e.outcome;
+      if (e.raised != null && !later) continue;
+      e.raised = yes;
       e.raised_at = now;
       tagged += 1;
+      if (yes) said.push(e);
+    }
+    for (const s of said) {
+      for (const e of store.events) {
+        if (e.task_id !== s.task_id || e.outcome || e.raised === true || !(e.offered_at < s.offered_at)) continue;
+        e.outcome = OUTCOMES.RAISED_LATER;
+        e.outcome_at = now;
+      }
     }
     if (tagged) await saveSurfaceEvents(store, tomesDir);
     return { tagged };
@@ -328,7 +363,8 @@ export async function tagOutcomes({ windowItems, now = Date.now(), tomesDir = DE
         // start-timing tracks with how things went.
         const wf = Number(item.payload?.window_fraction);
         if (Number.isFinite(wf)) ev.window_fraction = wf;
-      } else if (now - ev.offered_at >= UNRESPONDED_THRESHOLD_MS) {
+      } else if (now - (ev.raised === true ? Math.max(ev.offered_at, ev.raised_at ?? 0) : ev.offered_at) >= UNRESPONDED_THRESHOLD_MS) {
+        // (My human gets the whole day from when I said it.)
         // Old enough to give up waiting, no resolution we can see.
         outcome = unresolvedOutcome(ev);
       } else {
@@ -364,7 +400,7 @@ export async function getNewOutcomesSinceLastReflection(tomesDir = DEFAULT_TOMES
     ? store.last_reflection_at
     : 0;
   return (store.events ?? [])
-    .filter(e => e.outcome && typeof e.outcome_at === 'number' && e.outcome_at > since)
+    .filter(e => e.outcome && e.outcome !== OUTCOMES.RAISED_LATER && typeof e.outcome_at === 'number' && e.outcome_at > since)
     .map(e => (e.outcome === OUTCOMES.NOT_RAISED && e.raised !== false ? { ...e, outcome: OUTCOMES.COULDNT_TELL } : e))
     .sort((a, b) => a.outcome_at - b.outcome_at);
 }

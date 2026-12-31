@@ -50,7 +50,7 @@ test('a reflection that runs out of room is written down as not finished, with w
   assert.equal(row.retryInMs, 5 * 60_000);
   assert.match(row.error, /\S/);
   assert.equal(model.requests.length, 1);
-  assert.equal(model.requests[0].max_tokens, 8000);
+  assert.equal(model.requests[0].max_tokens, 16_000);
   assert.equal(model.requests[0].reasoning_effort, 'high');
   assert.match(await waitForValue(() => srv.log().match(/\[pondering\].*next try in 5 min/)?.[0]), /next try/);
 });

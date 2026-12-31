@@ -27,6 +27,13 @@ export function wordsOf(query) {
   return [...new Set(all)].filter((w) => w.length >= 2 && !SMALL.has(w) && !/^\d{1,2}$/.test(w)).slice(0, WORDS_MAX);
 }
 
+/** Are at least a third of a title's words in `text`? Enough to be worth a closer look, no more. */
+export function namesSome(title, text) {
+  const words = wordsOf(title);
+  const there = words.filter((w) => hasWord(text, w)).length;
+  return there > 0 && there * 3 >= words.length;
+}
+
 /** Is `word` in `text`? A short one has to start a word: "rest" isn't in "forest". */
 export function hasWord(text, word) {
   const t = String(text ?? '').toLowerCase();

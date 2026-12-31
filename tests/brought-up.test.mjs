@@ -9,8 +9,8 @@ import path from 'node:path';
 
 process.env.PROTO_FAMILIAR_PHYLACTERY_DISABLED = '1';
 process.env.PROTO_FAMILIAR_UNRUH_DISABLED = '1';
-const { settleSaidAfterTurn, broughtUpByWords } = await import('../src/schedule/said-check.js');
-const { recordSurfaceOffers, tagRaised, tagOutcomes, loadSurfaceEvents, noteStillInView, getRecentOfferInfo, getNewOutcomesSinceLastReflection, OUTCOMES } = await import('../src/pondering/surface-events.js');
+const { settleSaidAfterTurn, settleOwnMessage, broughtUpByWords } = await import('../src/schedule/said-check.js');
+const { recordSurfaceOffers, getOpenOffers, tagRaised, tagOutcomes, loadSurfaceEvents, noteStillInView, getRecentOfferInfo, getNewOutcomesSinceLastReflection, OUTCOMES } = await import('../src/pondering/surface-events.js');
 const { ringsByItself } = await import('../src/pondering/surface-context.js');
 const { buildPonderPrompt } = await import('../src/pondering/pondering.js');
 
@@ -79,6 +79,92 @@ describe('the question after the reply', () => {
     await settleSaidAfterTurn({ reply: '', offered: [TICKETS], deps: h.deps });
     await settleSaidAfterTurn({ reply: 'Hello you.', offered: [], shown: [], deps: h.deps });
     assert.deepEqual([h.got.asked, h.got.raised, h.got.logs], [[], [], []]);
+  });
+});
+
+// An item is in view for one turn and then rests. I often get to it later.
+describe('what I had in view earlier (0.14.191)', () => {
+  const say = async (reply, over = {}, answer = '{"brought_up": ["tickets-a1"]}') => {
+    const h = harness(answer);
+    await settleSaidAfterTurn({ reply, earlier: [TICKETS, FAIR], deps: h.deps, ...over });
+    return h.got;
+  };
+  test('one I name later is asked about and kept, the others are left alone', async () => {
+    const got = await say('Did you get the zugtickets yet?');
+    assert.equal(got.asked.length, 1);
+    assert.doesNotMatch(got.asked[0], /Spring fair/);
+    assert.deepEqual(got.raised, [{ offerId: 'o1', raised: true }]);
+    assert.deepEqual(got.logs, [{ surface: 'web', sessionId: null, brought_up_later: ['tickets-a1'], asked: 1 }]);
+  });
+  test('a reply about something else costs nothing', async () => {
+    const got = await say('Come here, you did a lot today and the soup is on.');
+    assert.deepEqual([got.asked, got.raised, got.logs], [[], [], []]);
+  });
+  test('not saying it again, or no answer, is no news', async () => {
+    for (const a of ['{"brought_up": []}', null, new Error('down')]) assert.deepEqual((await say('Those zugtickets, ha.', {}, a)).raised, [], String(a));
+  });
+  test('one that is in view right now too is counted once', async () => {
+    const got = await say('Did you get the zugtickets yet?', { offered: [{ ...TICKETS, offerId: 'now' }] });
+    assert.deepEqual(got.raised, [{ offerId: 'now', raised: true }]);
+  });
+  test('it rides the same question as everything else', async () => {
+    const got = await say('Zugtickets? And that heron by the canal says hi.', { shown: [HERON], offered: [FAIR] }, '{"said": ["heron-a1"], "brought_up": ["tickets-a1"]}');
+    assert.equal(got.asked.length, 1);
+    assert.deepEqual([got.closed, got.raised], [['heron-a1'], [{ offerId: 'o2', raised: false }, { offerId: 'o1', raised: true }]]);
+  });
+  test('a long day of things in view stays one short question', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `fern-${i}`, label: `Fern ${i + 100}`, type: 'task', offerId: `f${i}` }));
+    assert.equal((await say('The fern!', { earlier: many })).asked[0].match(/^- \(fern-/gm).length, 8);
+  });
+  test('a message of my own gets the same look, and trouble there never throws', async () => {
+    const h = harness('{"brought_up": ["tickets-a1"]}');
+    await settleOwnMessage({ text: 'Zugtickets, you. Tonight?', surface: 'noticing', deps: { ...h.deps, openOffers: async () => [TICKETS, FAIR] } });
+    assert.deepEqual([h.got.raised, h.got.logs[0].surface], [[{ offerId: 'o1', raised: true }], 'noticing']);
+    const r = await settleOwnMessage({ text: 'Zugtickets?', surface: 'noticing', deps: { ...h.deps, openOffers: async () => { throw new Error('store'); } } });
+    assert.equal(r.error, 'store');
+  });
+
+  const put = (offerId, id, hoursAgo) => recordSurfaceOffers([{ ...offer(id, `Thing ${id}`), offerId }], {}, T0 - hoursAgo * H, DIR);
+  const stored = async () => Object.fromEntries((await loadSurfaceEvents(DIR)).events.map((e) => [e.id, [e.raised ?? null, e.outcome ?? null]]));
+  test('what is still open: the newest time of each, from the last day, not brought up yet', async () => {
+    await put('old', 'a', 30); await put('a1', 'a', 5); await put('a2', 'a', 2);
+    await put('b1', 'b', 5); await put('b2', 'b', 2);
+    await put('c1', 'c', 30);
+    await put('d1', 'd', 3);
+    await tagRaised([{ offerId: 'a2', raised: false }, { offerId: 'b2', raised: true }], { now: T0, tomesDir: DIR });
+    await tagOutcomes({ windowItems: [{ id: 'd', resolution: 'done' }], now: T0 - 10 * H, tomesDir: DIR });
+    assert.deepEqual(await getOpenOffers({ now: T0, tomesDir: DIR }), [{ id: 'a', label: 'Thing a', type: 'task', offerId: 'a2' }]);
+  });
+  test('a no turns into a yes, never the other way round, and never once it is closed', async () => {
+    await put('a1', 'a', 5); await put('b1', 'b', 30);
+    await tagRaised([{ offerId: 'a1', raised: false }, { offerId: 'b1', raised: false }], { tomesDir: DIR });
+    await tagOutcomes({ windowItems: [], now: T0, tomesDir: DIR });
+    await tagRaised([{ offerId: 'a1', raised: true }, { offerId: 'b1', raised: true }], { tomesDir: DIR });
+    await tagRaised([{ offerId: 'a1', raised: false }], { tomesDir: DIR });
+    assert.deepEqual(await stored(), { a1: [true, null], b1: [false, OUTCOMES.NOT_RAISED] });
+  });
+  test('said once counts once: the times before it are settled and stay out of the reflection', async () => {
+    await put('a1', 'a', 6); await put('a2', 'a', 3); await put('b1', 'b', 6);
+    await tagRaised([{ offerId: 'a1', raised: false }, { offerId: 'a2', raised: false }, { offerId: 'b1', raised: false }], { now: T0 - 2 * H, tomesDir: DIR });
+    await tagRaised([{ offerId: 'a2', raised: true }], { now: T0, tomesDir: DIR });
+    assert.deepEqual(await stored(), { a1: [false, OUTCOMES.RAISED_LATER], a2: [true, null], b1: [false, null] });
+    assert.deepEqual(await getNewOutcomesSinceLastReflection(DIR), []);
+    await tagOutcomes({ windowItems: [], now: T0 + 22 * H, tomesDir: DIR });
+    assert.deepEqual((await getNewOutcomesSinceLastReflection(DIR)).map((e) => [e.id, e.outcome]), [['b1', OUTCOMES.NOT_RAISED]], 'my human has a whole day from when I said it');
+    await tagOutcomes({ windowItems: [], now: T0 + 25 * H, tomesDir: DIR });
+    assert.equal((await stored()).a2[1], OUTCOMES.UNRESPONDED);
+  });
+  test('a time I had already said it, and one that came after, keep their own answer', async () => {
+    await put('a1', 'a', 9); await put('a2', 'a', 6); await put('a3', 'a', 3);
+    await tagRaised([{ offerId: 'a1', raised: true }], { tomesDir: DIR });
+    await tagRaised([{ offerId: 'a2', raised: true }], { tomesDir: DIR });
+    assert.deepEqual(await stored(), { a1: [true, null], a2: [true, null], a3: [null, null] });
+  });
+  test('done is still done, whenever I said it', async () => {
+    await put('a1', 'a', 6); await put('a2', 'a', 3);
+    await tagRaised([{ offerId: 'a2', raised: true }], { now: T0, tomesDir: DIR });
+    await tagOutcomes({ windowItems: [{ id: 'a', resolution: 'done' }], now: T0 + H, tomesDir: DIR });
+    assert.equal((await stored()).a2[1], OUTCOMES.ENGAGED_AND_COMPLETED);
   });
 });
 
