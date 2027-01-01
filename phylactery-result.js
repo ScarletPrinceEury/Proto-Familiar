@@ -12,9 +12,10 @@
  * contract checker structurally can't catch, because it's runtime error handling.
  *
  * `mcpToolError(result)` returns the failure text when the call did NOT succeed,
- * else null — so a wrapper can turn it into an honest {ok:false}. It is
+ * else null — so a wrapper can turn it into an honest {ok:false}. thalamus.js's
+ * `callTool(name, args, { write: true })` does that for every write. It is
  * server-agnostic: `isError` is set by both Phylactery and Unruh on a raise, and
- * the "Failed:" prefix is Phylactery's own deliberate-failure convention (a benign
+ * the "Failed:" / "Update failed:" prefix is Phylactery's own deliberate-failure convention (a benign
  * extra check for Unruh, whose success payloads are JSON that starts with `{`).
  * Pure, so the detection is unit-tested without a live server.
  */
@@ -26,7 +27,8 @@
 export function mcpToolError(result) {
   const text = (result?.content?.find((c) => c?.type === 'text')?.text ?? '').trim();
   if (result?.isError) return text || 'MCP tool reported an error';
-  // A tool's own failure convention: a leading "Failed:" / "Failed -".
-  if (/^failed\b\s*[:\-]/i.test(text)) return text;
+  // A tool's own failure convention: a leading "Failed:" / "Failed -", or what
+  // didn't happen: "Update failed: no memory with id …" (0.14.198; those read as done).
+  if (/^(?:(?:update|delete|move|memory save)\s+)?failed\b\s*[:\-]/i.test(text)) return text;
   return null;
 }

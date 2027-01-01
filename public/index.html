@@ -133,7 +133,7 @@
               <label for="butler-toggle">Give my Familiar a butler</label>
               <input type="checkbox" id="butler-toggle">
             </div>
-            <p class="field-hint">Your Familiar can hand small jobs to it and stay with you. <strong>Finding things:</strong> a second, smaller model looks through memories, old chats, tomes, the calendar, files and the web, and brings back what fits, word for word. It never sees your whole conversation, so looking things up gets faster and cheaper. A small, quick model is best. If its connection doesn't answer, your primary one takes over, then the ticked fallbacks. <strong>Putting things away:</strong> memories, tome notes, reminders, tasks, events and intentions go in exactly as your Familiar wrote them. No model works on that, so it needs no connection. It can't change, delete or send anything, and it stays out of rooms with other people. Every order shows in “Is my Familiar alive?”, under Butler.</p>
+            <p class="field-hint">Your Familiar can hand small jobs to it and stay with you. <strong>Finding things:</strong> a second, smaller model looks through memories, old chats, tomes, the calendar, files and the web, and brings back what fits, word for word. It never sees your whole conversation, so looking things up gets faster and cheaper. A small, quick model is best. If its connection doesn't answer, your primary one takes over, then the ticked fallbacks. <strong>Putting things away:</strong> memories, tome notes, reminders, tasks, events and intentions go in exactly as your Familiar wrote them. No model works on that, so it needs no connection. <strong>Changing and deleting:</strong> only the exact entry your Familiar names by its id. If the id is wrong, nothing happens, and your Familiar is shown what was deleted. It can't send anything, and it stays out of rooms with other people. Every order shows in “Is my Familiar alive?”, under Butler.</p>
             <div class="field" id="butler-connection"></div>
             <p class="field-hint hint-keep">What it reads, private notes included, goes to the connection you pick here.</p>
             <div class="field-row">
@@ -1131,7 +1131,7 @@
         </div>
         <div class="ke-pane" id="loops-pane-butler">
           <input type="search" id="loops-search-butler" class="vl-search" placeholder="Filter the butler's orders…" aria-label="Filter the butler's orders" autocomplete="off">
-          <p class="field-hint">What your Familiar gave its butler to do. For something to find: where it looked, what came of it, how long it took and which connection it ran on. For something to put away: where it went, or why it didn't.</p>
+          <p class="field-hint">What your Familiar gave its butler to do. For something to find: where it looked, what came of it, how long it took and which connection it ran on. For something to put away or change: what happened with it, or why nothing did.</p>
           <div id="loops-list-butler" class="loops-log-list"></div>
         </div>
         <div class="ke-pane" id="loops-pane-calls">

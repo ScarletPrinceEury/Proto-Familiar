@@ -3943,6 +3943,14 @@ const PROTO_INSTANCE_ID = 'proto-familiar';
  * waiting on. (Unruh's `temporal_context` has always used this shape, which
  * is why Unruh has never done this.)
  */
+/**
+ * `opts.write`: something gets stored, changed or deleted, so a failure throws
+ * (every write wrapper below turns that into {ok:false, error}). Without it a store
+ * that answered "Update failed: …" or refused the arguments read as done, and the
+ * Familiar was told so (0.14.198). `opts.ownRefusals`: the wrapper reads {ok:false}
+ * itself, for the headings or code that come with it. Reads stay as they were: what
+ * can't be read comes back empty.
+ */
 async function callTool(name, args = {}, opts = {}) {
   await startThalamus();
   if (!mcpClient) throw new Error('phylactery not connected');
@@ -3970,7 +3978,11 @@ async function callTool(name, args = {}, opts = {}) {
         ])
       : await call;
     console.log(`[thalamus] ← phylactery: ${name} (${Date.now() - t0}ms)`);
-    return parseToolText(result, {});
+    const failed = opts.write ? mcpToolError(result) : null;
+    if (failed) throw new Error(failed);
+    const parsed = parseToolText(result, {});
+    if (opts.write && !opts.ownRefusals && parsed?.ok === false) throw new Error(parsed.error ?? `${name} was refused`);
+    return parsed;
   } finally {
     // An uncleared race timer keeps the event loop alive. Same leak the voice
     // describe race had; same fix.
@@ -4036,7 +4048,7 @@ export async function moveMemoryDate({ id, date }) {
   await startThalamus();
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   try {
-    const result = await callTool('memory_move_date', { id, date });
+    const result = await callTool('memory_move_date', { id, date }, { write: true });
     console.log(`[thalamus] moveMemoryDate ${id} → ${date}`);
     return { ok: true, result };
   } catch (err) {
@@ -4060,7 +4072,7 @@ export async function updateMemoryById({ id, content, audience, careWeight, cont
       ...(attributionConfidence !== undefined ? { attribution_confidence: attributionConfidence } : {}),
       ...(subjects !== undefined ? { subjects } : {}),
     };
-    const result = await callTool('memory_update_by_id', args);
+    const result = await callTool('memory_update_by_id', args, { write: true });
     console.log(`[thalamus] updateMemoryById ${id}`);
     return { ok: true, result };
   } catch (err) {
@@ -4073,7 +4085,7 @@ export async function deleteMemoryById({ id }) {
   await startThalamus();
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   try {
-    const result = await callTool('memory_delete_by_id', { id });
+    const result = await callTool('memory_delete_by_id', { id }, { write: true });
     console.log(`[thalamus] deleteMemoryById ${id}`);
     return { ok: true, result };
   } catch (err) {
@@ -4160,7 +4172,7 @@ export async function updateMemory({ granularity, date, slug, content, editedBy 
       ...(audience   ? { audience }   : {}),
       ...(careWeight !== undefined ? { careWeight } : {}),
     };
-    const result = await callTool('memory_update', args);
+    const result = await callTool('memory_update', args, { write: true });
     console.log(`[thalamus] updateMemory ${granularity}/${date}${slug ? `_${slug}` : ''}`);
     return { ok: true, result };
   } catch (err) {
@@ -4174,7 +4186,7 @@ export async function deleteMemory({ granularity, date, instanceId, slug }) {
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   await autoSnapshot(`memory_delete ${granularity}/${date}`);
   try {
-    const result = await callTool('memory_delete', { granularity, date, instanceId, slug });
+    const result = await callTool('memory_delete', { granularity, date, instanceId, slug }, { write: true });
     console.log(`[thalamus] deleteMemory ${granularity}/${date}`);
     return { ok: true, result };
   } catch (err) {
@@ -4196,7 +4208,7 @@ export async function rewriteIdentitySection({ category, filename, section, cont
       category, filename, section, content, instanceId,
       ...(createIfMissing === false ? { create_if_missing: false } : {}),
       ...(Number.isInteger(occurrence) ? { occurrence } : {}),
-    });
+    }, { write: true, ownRefusals: true });
     if (result && result.ok === false) {
       console.error(`[thalamus] rewriteIdentitySection rejected for ${category}/${filename} § ${section}: ${result.error}`);
       return { ok: false, error: result.error ?? 'rewrite_section failed', code: result.code ?? null,
@@ -4240,7 +4252,7 @@ export async function setIdentityFile({ category, filename, content, instanceId 
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   await autoSnapshot(`identity_set_file ${category}/${filename}`);
   try {
-    const result = await callTool('identity_set_file', { category, filename, content, instanceId });
+    const result = await callTool('identity_set_file', { category, filename, content, instanceId }, { write: true, ownRefusals: true });
     if (result && result.ok === false) {
       console.error(`[thalamus] setIdentityFile rejected for ${category}/${filename}: ${result.error}`);
       return { ok: false, error: result.error ?? 'set_file failed' };
@@ -4262,7 +4274,7 @@ export async function deleteIdentitySection({ category, filename, section, occur
     const result = await callTool('identity_delete_section', {
       category, filename, section, instanceId,
       ...(Number.isInteger(occurrence) ? { occurrence } : {}),
-    });
+    }, { write: true, ownRefusals: true });
     if (result && result.ok === false) {
       console.error(`[thalamus] deleteIdentitySection rejected for ${category}/${filename} § ${section}: ${result.error}`);
       return { ok: false, error: result.error ?? 'delete_section failed', code: result.code ?? null,
@@ -4285,7 +4297,7 @@ export async function createGraphNode({ label, type, description, audience, inst
     if (description !== undefined) args.description = description;
     if (type        !== undefined) args.type        = type;
     if (audience    !== undefined) args.audience    = audience;
-    const result = await callTool('graph_node_create', args);
+    const result = await callTool('graph_node_create', args, { write: true });
     console.log(`[thalamus] createGraphNode (${label ?? '?'})`);
     return { ok: true, result };
   } catch (err) {
@@ -4301,7 +4313,7 @@ export async function createGraphEdge({ fromId, toId, type, weight, instanceId =
     const args = { fromId, toId, instanceId };
     if (type   !== undefined) args.type   = type;
     if (weight !== undefined) args.weight = weight;
-    const result = await callTool('graph_edge_create', args);
+    const result = await callTool('graph_edge_create', args, { write: true });
     console.log(`[thalamus] createGraphEdge ${fromId} -${type ?? '?'}-> ${toId}`);
     return { ok: true, result };
   } catch (err) {
@@ -4330,7 +4342,7 @@ export async function graphRelate({ fromLabel, fromType, toLabel, toType, type, 
     if (fromAudience  !== undefined) args.fromAudience  = fromAudience;
     if (toAudience    !== undefined) args.toAudience    = toAudience;
     if (edgeAudience  !== undefined) args.edgeAudience  = edgeAudience;
-    const result = await callTool('graph_relate', args);
+    const result = await callTool('graph_relate', args, { write: true });
     return { ok: true, result };
   } catch (err) {
     console.error('[thalamus] graphRelate failed:', err.message);
@@ -4348,7 +4360,7 @@ export async function updateGraphNode({ id, label, description, type, audience, 
     if (description !== undefined) args.description = description;
     if (type        !== undefined) args.type        = type;
     if (audience    !== undefined) args.audience    = audience;
-    const result = await callTool('graph_node_update', args);
+    const result = await callTool('graph_node_update', args, { write: true });
     console.log(`[thalamus] updateGraphNode ${id}`);
     return { ok: true, result };
   } catch (err) {
@@ -4365,7 +4377,7 @@ export async function deleteGraphNode({ id }) {
     // graph_node_delete takes only { id } (+ optional instanceId). It always
     // hard-deletes (node + edges); there is no `permanent` param — sending one
     // was a dead arg pydantic silently dropped.
-    const result = await callTool('graph_node_delete', { id });
+    const result = await callTool('graph_node_delete', { id }, { write: true });
     console.log(`[thalamus] deleteGraphNode ${id}`);
     return { ok: true, result };
   } catch (err) {
@@ -4382,7 +4394,7 @@ export async function updateGraphEdge({ id, type, weight, instanceId = PROTO_INS
     const args = { id, instanceId };
     if (type   !== undefined) args.type   = type;
     if (weight !== undefined) args.weight = weight;
-    const result = await callTool('graph_edge_update', args);
+    const result = await callTool('graph_edge_update', args, { write: true });
     console.log(`[thalamus] updateGraphEdge ${id}`);
     return { ok: true, result };
   } catch (err) {
@@ -4396,7 +4408,7 @@ export async function deleteGraphEdge({ id }) {
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   await autoSnapshot(`graph_edge_delete ${id}`);
   try {
-    const result = await callTool('graph_edge_delete', { id });
+    const result = await callTool('graph_edge_delete', { id }, { write: true });
     console.log(`[thalamus] deleteGraphEdge ${id}`);
     return { ok: true, result };
   } catch (err) {
@@ -4411,7 +4423,7 @@ export async function createSnapshot() {
   await startThalamus();
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   try {
-    const result = await callTool('snapshot_create', {});
+    const result = await callTool('snapshot_create', {}, { write: true });
     return { ok: true, result };
   } catch (err) {
     return { ok: false, error: err.message };
@@ -4422,7 +4434,7 @@ export async function restoreSnapshot({ snapshotId }) {
   await startThalamus();
   if (!mcpClient) return { ok: false, error: 'phylactery not connected' };
   try {
-    const result = await callTool('snapshot_restore', { snapshotId });
+    const result = await callTool('snapshot_restore', { snapshotId }, { write: true });
     return { ok: true, result };
   } catch (err) {
     return { ok: false, error: err.message };

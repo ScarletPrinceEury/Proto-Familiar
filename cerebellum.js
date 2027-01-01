@@ -96,6 +96,8 @@ import { browseEnabled, browserReadsPages, pageReaderTool } from './src/browser/
 import { readPageText } from './src/browser/page-read.js';
 import { BUTLER_TOOL, butlerOn, runOrders } from './src/butler/butler.js';
 import { butlerNudge } from './src/butler/worth-it.js';
+import { sameLengthEnd } from './src/schedule/moved-end.js';
+import { createLookAt } from './src/butler/look-at.js';
 import { stripLlmTimestamps } from './message-sanitize.mjs';
 import { markIntentActedOn, snoozeIntent, dropIntent, getUnactedIntents, readPonderingByUid } from './src/memory/recent-ponderings.js';
 import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/wait-streak.js';
@@ -5236,9 +5238,13 @@ export const TOOL_EXECUTORS = {
       // The stored item: needed to merge into its payload (Unruh's update
       // replaces the whole payload), and to check a re-timed reminder's message.
       let node = null;
-      if (tying || rewording || patch.when) {
+      if (tying || rewording || Object.keys(patch).length) {
         const got = await getScheduleNode({ id }).catch(() => null);
         node = got && typeof got.node === 'object' ? got.node : null;
+        // Like schedule_delete: the next sync would put the calendar's version back.
+        if (node?.payload?.source === 'gcal') {
+          return `Nothing changed: ${node.label ?? id} comes from the calendar sync (📅), so the next sync would put the old version back. Changing it in Google Calendar makes it stick.`;
+        }
         if (!node && (tying || rewording)) return `Failed to edit: there's no schedule item with id ${id}.`;
       }
       if ((tying || rewording) && node.type !== 'reminder') {
@@ -5246,7 +5252,9 @@ export const TOOL_EXECUTORS = {
       }
       if (tying || rewording) {
         const payload = { ...(node.payload || {}) };
-        if (rewording) payload.message = message.trim();
+        // The label already says exactly that: once is enough.
+        if (rewording && message.trim() === patch.label && !/\{time\}/.test(message)) delete payload.message;
+        else if (rewording) payload.message = message.trim();
         if (tying) {
           if (event_id.trim()) {
             const ev = await tiedEventFor(event_id);
@@ -5266,6 +5274,12 @@ export const TOOL_EXECUTORS = {
         const text = rewording ? message : node.payload?.message;
         const old = staleTimeIn(text, node.when, patch.when);
         if (old) staleNote = ` Its message still says ${old}: schedule_edit with message rewrites it, and {time} in a message always shows the real time.`;
+      }
+      // Moved, and no word about the end: it takes as long as before (0.14.198).
+      // The end used to stay behind, before its own start.
+      if (patch.when && patch.end === undefined) {
+        const end = sameLengthEnd(node, patch.when);
+        if (end) patch.end = end;
       }
       const data = await updateScheduleNode({ id, ...patch });
       if (data?.ok === false) return `Failed to edit: ${data.error ?? 'unknown error'}`;
@@ -6325,7 +6339,8 @@ export const TOOL_EXECUTORS = {
   read_webpage: async ({ url } = {}, ctx = {}) => readPageText(url, { settings: readSettingsSync(), ctx }),
 
   // My butler (src/butler/butler.js): it looks things up on its own small
-  // connection and brings back the originals, and puts my words where I say. Only
+  // connection and brings back the originals, puts my words where I say, and changes
+  // what I name by its id. Only
   // on a live turn with just my human and me, which is where the surface puts
   // `_butler` in my context; what it runs, runs in that same private room.
   butler: async (args = {}, ctx = {}) => {
@@ -6348,6 +6363,7 @@ export const TOOL_EXECUTORS = {
           return `${new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' })}, ${iso.slice(0, 10)}, ${iso.slice(11, 16)}`;
         },
         nowIso: () => wardLocalNowISO(s?.wardTimeZone || null),
+        lookAt: createLookAt({ readMemoryById, getScheduleNode, listIntentions, readTomes: async () => (await _toolDeps.readTomes?.()) ?? [] }),
         tomeNames: async () => ((await _toolDeps.listTomes?.()) ?? []).map((t) => t?.name).filter(Boolean),
         execute: (name, argsJson, onItems) => executeToolCall(name, argsJson, {
           ...room,

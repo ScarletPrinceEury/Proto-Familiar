@@ -14858,10 +14858,11 @@ function butlerOrderRow(e) {
   const how = {
     found: `brought ${e.brought} thing${e.brought === 1 ? '' : 's'}`, 'found nothing': 'found nothing that fits', asked: 'asked something back',
     saved: `put away: ${e.save}`, 'not saved': `didn't go in: ${e.save}`,
+    changed: `${{ done: 'ticked off', cancel: 'cancelled', carry_over: 'carried over', delete: 'taken out' }[e.did] || 'changed'}: ${e.change}`, 'not changed': `stayed as it was: ${e.change}`,
     time: 'ran out of time', failed: 'no connection answered', 'no hand_back': 'came back without an answer',
   }[e.outcome] || e.outcome || '';
   const meta = [
-    how, Number.isFinite(e.ms) && !e.save ? `took ${(e.ms / 1000).toFixed(1)} s` : '',
+    how, Number.isFinite(e.ms) && !e.save && !e.change ? `took ${(e.ms / 1000).toFixed(1)} s` : '',
     e.model ? `${e.connection || e.model}${e.insteadOf ? ` (instead of ${e.insteadOf})` : ''}` : '',
     Number.isFinite(e.tokensIn) ? `${(e.tokensIn + (e.tokensOut || 0)).toLocaleString()} tokens` : '',
   ].filter(Boolean).join(' · ');
