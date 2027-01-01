@@ -81,6 +81,16 @@ Three channels bring modules into scope:
 
 3. **Dynamic block** — a `[Tracker cues]`, `[Weather alerts]`, or other dynamic block injected into the context can carry its own `modules` hint, surfacing the module needed to act on that context [@tool-surfacing-js].
 
+**Naming a tool or a file surfaces its group outright (0.14.173).** A message like "read_file
+with path notes.md opens it" named neither vocabulary nor a registry label, so none of the three
+channels above fired and the Familiar had no file tools to act with. A regex built straight from
+`TOOL_MODULES`'s own keys now matches any non-core tool's exact name anywhere in the turn and
+surfaces that tool's module regardless of what else the message says, so a newly added tool is
+covered the day it is registered rather than needing its own vocabulary pattern [@tool-surfacing-js].
+Separately, a text file's name or a folder mentioned in the turn surfaces the file tools module —
+a web address does not count, since naming a URL is not a request to open a local file
+[@tool-surfacing-js].
+
 ## The provider-safe ceiling (0.14.6)
 
 The problem: the full registry is ~110 tools, which breaks tool-calling on providers like z.ai/GLM. Before 0.14.6, nothing capped what a turn sent — surfacing happened passively, and some turns would still exceed provider limits.

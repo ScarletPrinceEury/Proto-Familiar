@@ -39,6 +39,12 @@ sources:
   - id: confirm-codes-js
     type: file
     path: src/util/confirm-codes.js
+  - id: model-log-js
+    type: file
+    path: src/diagnostics/model-log.js
+  - id: cache-rates-js
+    type: file
+    path: src/diagnostics/cache-rates.js
 ---
 
 # Autonomous Loops
@@ -237,6 +243,37 @@ explains — the turn log showed real single-call turns interleaved with turns t
 tool calls yet whose reply still claimed one ran. See
 [Tool surfacing and provider-safe ceiling](tool-surfacing) for the tool roster the same release
 added as the other half of that fix.
+
+## A line per request, and how well each provider's cache is doing (0.14.177, 0.14.193)
+
+The turn log (above) records totals per *turn* — useful for "did this turn's tools run," not for
+"which specific request missed the provider's cache and why." Providers keep the start of a
+request cached for a few minutes, and a cache miss makes the rest of that request several times
+as expensive; with only turn-level totals, a miss could not be traced back to its cause.
+`src/diagnostics/model-log.js` appends one line per request to `logs/model-calls.jsonl` (rotated
+past 4 MB): tokens and cached tokens (`null` when the provider did not say, which is a different
+fact than `0`), how much of the request is identical from the start to the last request from the
+same place and the first part that changed, how long ago that last request was, and what else hit
+the same provider in between or at the same time — sizes and hashes only, never message text
+[@model-log-js]. `GET /api/model-calls` and a "Model requests" tab in Loops & logs read it back.
+Off with `PROTO_FAMILIAR_MODEL_LOG_DISABLED=1` (also self-disabled under the test runner, so a
+test's pretend requests never land in a real install's log).
+
+**Two cache rates, because one number conflates two different things.** `cache-rates.js`'s
+`cacheRates(rows)` computes, per provider and per day over the last seven days: `share`, how much
+of everything sent came from the cache (which also drops when a request was simply new, nothing a
+provider can help), and `kept`, the same ratio but only over the tokens that were actually
+identical to the last request from the same place within five minutes — the portion the provider
+*could* have served from cache [@cache-rates-js]. `kept` is the number to compare providers by,
+specifically because `share` penalizes a provider for genuinely new conversation the same as it
+penalizes a real cache miss. A request the provider did not report a cache figure for is counted
+toward the request total but not toward either rate. The request list itself also reads the
+rotated log file, not just the current one, so a rate or a request view taken right after a
+rotation is not left looking nearly empty.
+
+A better cache rate does not stretch every plan. NanoGPT counts some large models' input tokens
+twice against its weekly allowance (`subscription.inputTokenMultiplier` in its public model list),
+cached or not.
 
 ## Related
 

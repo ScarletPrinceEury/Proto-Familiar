@@ -139,7 +139,11 @@ pronouns and distinguishing facts, and [Villager proactive context](villager-pro
 gives a warm villager the same knock-and-memory continuity the ward's own turns get. A
 narrower, ward-only control sits in front of all of this: the [Village block list](village-blocklist)
 drops a named account's messages and voice on arrival, before storage or any gate, while
-leaving that account's presence in a room or call otherwise unchanged.
+leaving that account's presence in a room or call otherwise unchanged. [Village name
+resolution](village-name-resolution) is the shared module every one of these features reads to
+work out who a spelled name actually refers to, including nicknames and duplicate-name
+tie-breaking — kept deliberately separate from the audience/trust gate above it, so a nickname
+match can never be mistaken for a permission grant.
 
 `knocks.js` tracks contact attempts from people who are not yet registered villagers — a DM or
 an @-mention in a guild the Familiar has not been told to treat as a known Location. A knock
@@ -237,6 +241,9 @@ If you're asking yourself... go to:
   a known villager's pronouns and distinguishing facts into a turn without a new LLM call.
 - [Village block list](village-blocklist) — the ward-only per-account mute that drops a named
   Discord account's messages and voice before storage, scoring, or any other gate runs.
+- [Village name resolution](village-name-resolution) — how a spelled name (including a nickname)
+  resolves to one Village entry, how a tie between two entries sharing a name is broken, and
+  why a relay that fails to send now leaves a trace in `logs/relays.jsonl`.
 - [Villager proactive context](villager-proactive-context) — the villager-side mirror of the
   ward's own turn continuity: reach-out recall and gated recent-memory recall in a warm 1:1
   villager DM.

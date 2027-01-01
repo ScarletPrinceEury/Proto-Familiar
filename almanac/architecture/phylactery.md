@@ -42,6 +42,9 @@ sources:
   - id: identity-results-js
     type: file
     path: src/memory/identity-results.js
+  - id: stdin-pipe-py
+    type: file
+    path: phylactery/src/phylactery/stdin_pipe.py
 ---
 
 # Phylactery
@@ -334,6 +337,37 @@ unrecoverable backup, which the UI states plainly rather than implying any recov
 or `settings.json`. [Holistic backup](holistic-backup) is a later, separate mechanism built to
 close exactly that gap by bundling all four into one encrypted file; both mechanisms are exposed
 side by side in the Knowledge editor's Snapshots tab today.
+
+## A slow first call on Windows: stdin and numpy (0.14.192)
+
+Phylactery is an MCP server speaking stdio: its receive loop is permanently blocked reading the
+next request from stdin. On Windows specifically, some native libraries (numpy, and
+`onnxruntime` underneath it) ask the operating system a question about stdin's state while they
+first load — a question that itself waits for as long as something else is already waiting to
+read from that same pipe. Phylactery's own store loads numpy on first use, through
+`sqlite-vec`, not at start, so the first real call after a fresh boot would hang — not forever,
+but until the *next* request happened to come in and free up the pipe, which on a quiet install
+could be minutes [@stdin-pipe-py].
+
+The fix is not to load numpy eagerly at start: that was the first plan considered and the wrong
+one, since it would have meant every fresh boot pays the load cost even when the first call never
+comes, and a missing or not-yet-downloaded embedding model would then stall the boot itself rather
+than one later call. `stdin_pipe.py`'s `move_stdin_out_of_the_way()` instead runs once, before
+anything reads stdin: off Windows it is a no-op; on Windows it duplicates the real stdin handle,
+points the process's own `sys.stdin` at that duplicate, and replaces file descriptor 0 itself with
+`os.devnull` [@stdin-pipe-py]. The MCP receive loop keeps reading requests from the duplicated
+handle it already holds, so requests keep flowing normally; any library that later asks the OS
+about "stdin" sees the now-empty `devnull` descriptor instead of the pipe something is blocked
+reading from, and its question about stdin resolves immediately [@stdin-pipe-py]. This costs no
+start-up time and holds for any library loaded later, not just numpy. If the handle swap itself
+fails for some reason, stdin is left exactly as it was — slower on the first call, not broken
+[@stdin-pipe-py].
+
+This incident is also the concrete case behind [Engineering conventions](../reference/engineering-conventions)'s
+"a skip on failure is not a check" lesson: the cross-process MCP smoke test's `getMemoryHealth`
+check skipped on any degraded Phylactery response, which is exactly the shape a hung first call on
+Windows produces, so the hang and "Phylactery just isn't installed in this environment" read
+identically in the test report until the cause was traced directly.
 
 ## Failure mode
 

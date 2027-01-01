@@ -180,3 +180,6 @@ instead of a model file-lookup; see [Voice](voice) for the earlier occurrence [@
 - [Village block list](village-blocklist) — a separate, earlier-running check on the same
   registry: a blocked account's own words never reach `classifyMessage`'s normal flow, so this
   presence block never has a chance to surface them either.
+- [Village name resolution](village-name-resolution) — the shared nickname-aware lookup that
+  decides which registry entry a spelled name means; this page's own mention-scan excludes
+  one-character names for the same collision reason that module does.

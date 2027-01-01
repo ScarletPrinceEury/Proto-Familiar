@@ -18,6 +18,9 @@ sources:
     type: conversation
     path: /root/.claude/uploads/9d416675-4103-58c0-a09c-13cae19d1269/e6e73df7-Finding_a_better_mental_health_tool.txt
     note: "Founding design conversation where the maintainer proposed routing distinct jobs to distinct providers/models, ahead of any implementation."
+  - id: memory-connection-js
+    type: file
+    path: src/memory/memory-connection.js
 ---
 
 # Per-Feature Model Routing
@@ -78,6 +81,16 @@ standing consideration for future work: more providers means more failure modes,
 relationships, and more places where personal context leaves the ward's control — worth being
 deliberate about which providers see which data before binding a job to a new one
 [@founding-conversation].
+
+Resolving a connection for a job is only half the story: before 0.14.179, once
+`connectionForFeature` picked memory work's bound connection, a used-up plan or a dead key on
+*that one connection* failed the job outright, with a working main connection sitting unused.
+Memory work (saving memories, catching promises, the said-check, tome logging and sorting) now
+falls back from its bound connection to the main connection, then to the ward's own fallback
+order — never into the ward's other saved connections, which stay scoped to the ward's own turns
+and safety checks — through `memoryConnections`/`memoryCaller` in `src/memory/memory-connection.js`
+[@memory-connection-js]. See [Providers and connection readiness](../architecture/providers) for
+the mechanism and the `memoryFallbacksEnabled` setting that reverts to the old behavior.
 
 The web Connections modal is no longer the only control surface for this mechanism. The
 [Ward Discord console](../architecture/ward-console)'s `!connection` command exposes the same

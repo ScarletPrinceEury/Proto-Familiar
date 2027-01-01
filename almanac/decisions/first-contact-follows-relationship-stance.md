@@ -99,6 +99,10 @@ boundary this decision defines, not an ordinary code change.
 
 ## Related
 
+- [Village name resolution](../architecture/village-name-resolution) — the nickname-aware lookup
+  (`src/village/names.js`) that resolves *who* `to` means before `waysToReach` ever runs, the
+  duplicate-name tie-break rule, and the 0.14.181 fix that makes a `relay_message` failure leave
+  a trace in `logs/relays.jsonl` instead of vanishing once the turn ends.
 - [Villager proactive context](../architecture/villager-proactive-context) — the villager-tell
   mechanism a thought rides when no qualifying way to reach someone exists yet, and the Pillar D
   content check `reachPerson`/`reachRoom` call before every send.

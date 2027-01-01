@@ -179,6 +179,37 @@ and an unheard rejection is logged instead of crashing the process — closing t
 [Autonomous loops](autonomous-loops) names `Promise.allSettled` and the never-throw contract as
 existing to prevent.
 
+## A failed reflection waits before trying again, on its own clock (0.14.190)
+
+Reflection mode (`mode: 'reflection'`, a tick that grades accumulated surface outcomes instead of
+pondering an interest — see "Cadence" above for `shouldReflect`/`getReflectionInput`) shares the
+same base tick as ordinary pondering, so a failed reflection used to be retried on *every*
+one-minute tick until one got through. A reflection that spends its whole answer on
+chain-of-thought and returns nothing usable fails the same way repeatedly, which meant it could
+burn a request every tick indefinitely, each one costing a real provider call, while also tying up
+the one request slot a ward-configured connection has.
+
+`createRetryWait({ waits })` (`pondering-loop.js`) is a small counter: each failure schedules the
+next try `RETRY_WAITS_MS` later — 5, then 15, then 30 minutes, then every 60 minutes for any
+failure past that — and a success resets the count to zero [@pondering-loop-js].
+`startPonderingLoop` keeps **two independent instances** of it, `retry` for ordinary pondering
+failures and `reflectionRetry` for reflection failures specifically, each thrown error tagged with
+`mode: 'reflection'` or not so it updates the right one [@pondering-loop-js]. This split matters
+because the two failure modes must not block each other: while `reflectionRetry` is still waiting
+out its backoff, the tick passes `shouldReflect: null` so that tick skips reflection and falls
+through to an ordinary interest pick instead of doing nothing — a stuck reflection no longer stalls
+ordinary pondering, and a stuck ordinary ponder (tracked by the separate `retry` instance) does not
+stall reflection either [@pondering-loop-js].
+
+A reflection that still never finishes is recorded in `reflection-events.jsonl`, and the status
+line in the Temporal editor's ponderings panel counts those failures so a run of silent misses is
+visible rather than read as "nothing to reflect on yet." Reflection mode also gets the same
+generous, degrading token room ordinary pondering does (`PONDER_ROOM`, largest first, falling back
+only on a provider's outright refusal) and forwards the connection's own configured
+`reasoningEffort`, the same as memory work [@pondering-js]. A connection with no key still works
+for pondering, reflection included, since `defaultCallLLM` only needs `connectionReady`, not a
+populated `apiKey`.
+
 ## A second creation path for villager tells (0.12.15)
 
 `ponderOnce()`'s intent-parsing pass already turns a ponder's `wants_to_save` and `drawn_to`

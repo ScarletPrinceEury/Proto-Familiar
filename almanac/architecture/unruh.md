@@ -134,6 +134,9 @@ sources:
   - id: rounds-without-time-js
     type: file
     path: src/schedule/rounds-without-time.js
+  - id: schedule-dates-js
+    type: file
+    path: src/schedule/schedule-dates.js
 ---
 
 # Unruh
@@ -657,6 +660,34 @@ date does not count, and a recurring anchor is not double-counted against its ow
 occurrence) [@schedule-availability-js]. This is the same class of silently-too-narrow default
 [Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off)
 was written to catch, caught here after the fact rather than before.
+
+### Looking things up by day, not just by name (0.14.186)
+
+`schedule_find` originally only searched by name, so "what's on from Friday to Sunday?" had no
+answer at all — the tool had no concept of a day, only of a label to match against
+[@schedule-dates-js]. `from`/`to` arguments (`src/schedule/schedule-dates.js`) add a second mode:
+given a day range (capped at `MAX_SPAN_DAYS`, 92 days), `itemsBetween` lists everything that
+touches those days, soonest first, each with its own date and end time — every date a repeating
+item falls on inside the range is listed as its own occurrence, an item that began before the
+range but is still going is included, and an all-day item is listed only on the day(s) it actually
+covers rather than bleeding into neighboring days [@schedule-dates-js]. A `query` given alongside
+a day range narrows the day-range results to items actually called that, rather than switching
+back to name-only search. `include_resolved` extends to day-range mode too, so "what was done in
+that window" and "what's still open in that window" are both answerable.
+
+This mode follows the same failure-reporting discipline the rest of this page's schedule tools
+use: if part of the schedule cannot be read, or if the result had to be cut, `itemsBetween` says
+so explicitly (`partial`) rather than returning a short list the Familiar would read as "nothing
+else is on" [@schedule-dates-js]. "Nothing there" has to mean nothing is actually there, not that
+a read failed silently partway through — the same RULE B discipline [Engineering
+conventions](../reference/engineering-conventions) names for budget exhaustion, applied here to a
+partial read instead of an exhausted budget.
+
+`schedule_find`'s day-range detail — like its reminder-message detail described above — is
+restricted to the ward's own room; a gated villager turn never gets the day-by-day breakdown.
+The "Free/busy only" level of a Village circle no longer comes with `schedule_find` at all: the
+tool always showed what items are called, which is exactly what that level promises not to do. It
+belongs to full access now.
 
 ### Schedule search falls back to word-by-word matching (0.14.189)
 
