@@ -152,6 +152,7 @@ const GOOGLE_DEPS = {
 import { getRecentOfferInfo, rekeySurfaceEventIds } from './src/pondering/surface-events.js';
 import { appendWardProactiveTurn, isWardConversationalKind, proactiveMessageId } from './src/sessions/proactive-session.js';
 import { searchSessionLogs, sessionLogKind, isWardReadableLog } from './src/sessions/session-search.js';
+import { readBackRequest, moreLine, BUTLER_AT_ONCE_MAX } from './src/sessions/read-back.js';
 import { speakerNameField } from './name-field.js';
 import { CONTENT_TOPICS } from './src/memory/content-tags.js';
 import { normalizeTomeTag, checkTomeTag, peopleNames, newEntryTagFields } from './src/tomes/tome-tags.js';
@@ -3492,14 +3493,15 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'search_conversation',
-      description: "I look back through what my human and I have actually SAID — the raw messages in our sessions, all the way back, not my distilled memory of them. I reach for this when I need to know how something specific went or what we decided and it isn't in front of me: I can search by words we'd likely have used, OR hand it a stretch of time (since_hours) to read back everything from then. That time mode is the reliable one right after I notice an outcome I was about to ask about — my human's answer often doesn't repeat the event's name (\"it wasn't as scary\"), so I read the window rather than guess keywords. For my distilled memories and facts I use recall instead; this is the verbatim transcript. Each match says which log it's in (and which part of a long one), so I can read the stretch around it with read_file. It reads my own chats with my human and the group rooms we share (not a villager's private DM), and it only ever runs in my own private thinking — nothing it turns up is shown to anyone else.",
+      description: "I look back through what my human and I have actually SAID — the raw messages in our sessions, all the way back, not my distilled memory of them. I reach for this when I need to know how something specific went or what we decided and it isn't in front of me: I can search by words we'd likely have used, OR hand it a stretch of time (since_hours) to read back everything from then. That time mode is the reliable one right after I notice an outcome I was about to ask about — my human's answer often doesn't repeat the event's name (\"it wasn't as scary\"), so I read the window rather than guess keywords. A stretch comes newest first, a batch at a time: how many at once is up to me (limit), and when there's more, the line underneath has the `before` that brings the older ones. Of a long message I get the start, and a … where it's cut. For my distilled memories and facts I use recall instead; this is the verbatim transcript. Each match says which log it's in (and which part of a long one), so I can read the stretch around it with read_file. It reads my own chats with my human and the group rooms we share (not a villager's private DM), and it only ever runs in my own private thinking — nothing it turns up is shown to anyone else.",
       parameters: {
         type: 'object',
         properties: {
           query: { type: 'string', description: 'Words or a phrase we\'d likely have used. Optional if I give since_hours instead.' },
-          since_hours: { type: 'number', description: 'Read back everything we said in the last this-many hours (e.g. 9 to cover since this morning). Optional — the keyword-free way to check whether my human already told me an outcome.' },
+          since_hours: { type: 'number', description: 'Read back what we said in the last this-many hours (e.g. 9 to cover since this morning). Optional — the keyword-free way to check whether my human already told me an outcome.' },
+          before: { type: 'string', description: 'Only what was said before this, like 2026-03-05T22:30 (my human\'s clock), to start further back. For the next batch of a stretch I copy the one from under the last batch. Optional.' },
           days: { type: 'number', description: 'Only look this many days back. Optional: without it I search everything we\'ve ever said.' },
-          limit: { type: 'number', description: 'Most matches to return (default 8).' },
+          limit: { type: 'number', description: 'How many messages I want at once, up to 200. Optional: 20 for a stretch of time, 8 for a search by words. More at once means fewer calls.' },
         },
         required: [],
       },
@@ -4534,18 +4536,16 @@ export const TOOL_EXECUTORS = {
   // WARD-ONLY and fail-closed: a gated villager turn can never read ward-private
   // transcripts through it. discordReadAudiences returns undefined only on a
   // ward/web/noticing turn; anything else is gated → refuse.
-  search_conversation: async ({ query, since_hours, days, limit } = {}, ctx = {}) => {
+  search_conversation: async (args = {}, ctx = {}) => {
     if (discordReadAudiences(ctx) !== undefined) {
       return 'I can only look back through my private history with my human — not from here.';
     }
-    const q = String(query ?? '').trim();
-    const hrs = Number(since_hours);
-    const sinceMs = Number.isFinite(hrs) && hrs > 0 ? Date.now() - hrs * 3600_000 : null;
-    if (!q && sinceMs == null) {
-      return 'I need either something to search for, or a stretch of time to look back over (since_hours).';
-    }
+    const timeZone = readSettingsSync()?.wardTimeZone || null;
+    const ask = readBackRequest(args ?? {}, { timeZone, ...(ctx?._items ? { max: BUTLER_AT_ONCE_MAX } : {}) });
+    if (ask.error) return ask.error;
+    const q = ask.query;
     let matches = [], left = 0;
-    try { matches = await searchSessionLogs({ logsDir: LOGS_DIR, query: q, sinceMs, days, limit, now: Date.now, onLeft: (n) => { left = n; } }); }
+    try { matches = await searchSessionLogs({ ...ask, logsDir: LOGS_DIR, now: Date.now, onLeft: (n) => { left = n; } }); }
     catch (err) { return `I couldn't read back through our history just now (${err?.message ?? err}).`; }
     if (!matches.length) {
       return q ? `I looked back through what we've said and found nothing about "${q}".`
@@ -4560,10 +4560,11 @@ export const TOOL_EXECUTORS = {
       const p = placed[i];
       const where = p?.path ? ` (${p.path}${p.part ? `, part ${p.part} of ${p.parts}` : ''})` : '';
       // My butler takes whole messages along, not their first line (src/butler/).
-      return `- [${who} · ${when}] ${ctx?._items ? m.text : m.text.slice(0, 240)}${where}`;
+      const said = ctx?._items || m.text.length <= 240 ? m.text : `${m.text.slice(0, 240).trimEnd()}…`;
+      return `- [${who} · ${when}] ${said}${where}`;
     });
     ctx?._items?.(lines.map((text, i) => ({ text, key: `said:${matches[i].file}:${matches[i].msg}` })));
-    const more = left ? `\n(${left} more fit just as well. A higher limit (up to 20), other words or fewer days show them.)` : '';
+    const more = moreLine({ ...ask, left, lastMs: matches.at(-1).when, timeZone });
     return `Looking back through what we've said:\n${lines.join('\n')}${more}`;
   },
 

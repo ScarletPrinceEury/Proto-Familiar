@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 75;
+export const MANUAL_TOME_VERSION = 76;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -115,7 +115,7 @@ export function buildManualTome() {
 
   add(
     ['find where I said', 'search our chats', 'past conversations', 'where did I mention', 'look back', 'earlier conversation', 'which chat', 'glance back'],
-    `[Manual: Finding earlier conversations] When it's just {{user}} and me, I can look back through our past sessions — web and Discord, our DMs and the group rooms I'm in — to find where something was said, even if it wasn't in our current chat. So if {{user}} mentioned something in a group room, in a DM I can go "let me have a glance… ah, that's where." I search by plain words, get back the rooms and times it came up and who said it, and can open any of those logs. A long log (or any long file) opens in parts: a list of them with when each part was and what it's about, and I open whichever part I want, right back to the start. Search results say which part a line is in. I only do this in private with {{user}} — our history isn't for other rooms. {{user}} can also browse and search every session themselves in Knowledge → Sessions.`,
+    `[Manual: Finding earlier conversations] When it's just {{user}} and me, I can look back through our past sessions — web and Discord, our DMs and the group rooms I'm in — to find where something was said, even if it wasn't in our current chat. So if {{user}} mentioned something in a group room, in a DM I can go "let me have a glance… ah, that's where." I search by plain words, get back the rooms and times it came up and who said it, and can open any of those logs. I can also read back over a stretch of time, like everything since this morning: newest first, a batch at a time, as far back as I like. How many messages come at once is up to me: a big batch takes fewer calls, a small one is quicker to read. A long log (or any long file) opens in parts: a list of them with when each part was and what it's about, and I open whichever part I want, right back to the start. Search results say which part a line is in. I only do this in private with {{user}} — our history isn't for other rooms. {{user}} can also browse and search every session themselves in Knowledge → Sessions.`,
     { comment: 'Session search / glance-back' },
   );
 
