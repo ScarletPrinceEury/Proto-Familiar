@@ -26,6 +26,7 @@
  * Each reply carries any notes Claude Code hasn't been handed yet (`notes`).
  */
 import { extractTurnReply } from '../../llm-call.js';
+import { patientFetch } from '../util/patient-fetch.js';
 import { connectionReady } from '../../providers.js';
 import { stripLlmTimestamps } from '../../message-sanitize.mjs';
 import { writeSessionLog } from '../sessions/session-log.js';
@@ -54,7 +55,7 @@ export function bridgeMaxTokens(settings = {}) {
 
 export function createClaudeCodeBridge({
   port, readSettings, connectionForFeature, logsDir,
-  fetchFn = fetch, stateFile = DEFAULT_STATE_FILE, log = (...a) => console.log('[bridge]', ...a),
+  fetchFn = patientFetch, stateFile = DEFAULT_STATE_FILE, log = (...a) => console.log('[bridge]', ...a),
   mailbox = createClaudeCodeMailbox({ logsDir, readSettings, stateFile, log }),
 } = {}) {
   /**

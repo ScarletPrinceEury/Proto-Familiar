@@ -8,8 +8,9 @@
  * human already tell me how the appointment went?" The answer ("wasn't as scary")
  * often carries none of the event's keywords, so this supports TWO ways in:
  *   - a text query (words we'd likely have used), and
- *   - a time window (`sinceMs`) that returns everything said since then, keyword-
- *     free — the reliable way to read back over "since this morning".
+ *   - a time window (`sinceMs`, `beforeMs`) that returns what was said in it,
+ *     keyword-free, newest first and a batch at a time — the reliable way to read
+ *     back over "since this morning". read-back.js does the asking and the paging.
  *
  * Scope: this only ever RUNS on a private ward turn (the `search_conversation`
  * executor fail-closes on a gated villager turn), so its results never reach a
@@ -75,23 +76,27 @@ export function isWardReadableLog(log) {
  *
  * @param {string}  query          words/phrase; matched case-insensitively (terms ≥2 chars). Optional.
  * @param {number}  sinceMs        only messages at/after this epoch-ms. Optional; overrides `days`.
+ * @param {number}  beforeMs       only messages before this epoch-ms. Optional.
  * @param {number}  days           only this many days back, when no `sinceMs`. Optional: without
  *                                 it every log is searched (ward decision 2026-12-05: the old
  *                                 14-day default and 60-day ceiling were never signed off, and
  *                                 hid everything older from me).
- * @param {number}  limit          max matches (default 8, clamped 1–20).
+ * @param {number}  limit          max matches (default 8, clamped 1–200). Without a query, a batch never
+ *                                 stops in the middle of one moment (imported logs have many
+ *                                 messages with the same time), so paging by time loses none.
  * @param {Function} onLeft        gets how many messages the limit cut off that fit as well as
  *                                 the last one shown, so a short list can say it's short.
  * @param {boolean} includeVillagerDms also read villager 1:1 DMs (default false — held back).
  */
 export async function searchSessionLogs({
-  logsDir, query = '', sinceMs = null, days = null, limit = 8,
+  logsDir, query = '', sinceMs = null, beforeMs = null, days = null, limit = 8,
   now = Date.now, includeVillagerDms = false, onLeft = null,
 } = {}) {
   if (!logsDir) return [];
   const q = String(query ?? '').trim().toLowerCase();
   const terms = q ? q.split(/\s+/).filter(t => t.length >= 2) : [];
   const dayN = Number(days) > 0 ? Math.max(1, Number(days)) : null;
+  const until = Number.isFinite(beforeMs) ? beforeMs : Infinity;
   const cutoff = Number.isFinite(sinceMs) ? sinceMs : dayN ? now() - dayN * 86400_000 : -Infinity;
 
   let files;
@@ -110,7 +115,9 @@ export async function searchSessionLogs({
       const text = messageText(m).trim();
       if (!text) continue;
       const t = m?.timestamp ? Date.parse(m.timestamp) : NaN;
-      if (Number.isFinite(t) && t < cutoff) continue;
+      if (Number.isFinite(t) && (t < cutoff || t >= until)) continue;
+      // No time on it: it can match words, but it isn't "since" or "before" anything.
+      if (!Number.isFinite(t) && (!terms.length || until !== Infinity)) continue;
       let score = 0;
       if (terms.length) {
         const hay = text.toLowerCase();
@@ -129,7 +136,9 @@ export async function searchSessionLogs({
     }
   }
   out.sort((a, b) => (b.score - a.score) || (b.when - a.when));
-  const shown = out.slice(0, Math.min(20, Math.max(1, Number(limit) || 8)));
+  let n = Math.min(200, Math.max(1, Number(limit) || 8));
+  while (!terms.length && n < out.length && out[n].when === out[n - 1].when) n++;
+  const shown = out.slice(0, n);
   onLeft?.(out.slice(shown.length).filter((m) => m.score === shown.at(-1)?.score).length);
   return shown;
 }

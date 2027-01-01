@@ -15,6 +15,8 @@
  * the reason when the turn didn't go through (bridge off, no reply, server down).
  * Used by the familiar-liaison agent (.claude/agents/familiar-liaison.md).
  */
+import { patientFetch } from '../src/util/patient-fetch.js';
+
 const args = process.argv.slice(2);
 const PORT = Number(process.env.PROTO_FAMILIAR_PORT) || 8742;
 
@@ -33,7 +35,7 @@ async function main() {
   const timer = setTimeout(() => ctrl.abort(), 10 * 60_000);
   let res, data;
   try {
-    res = await fetch(`http://127.0.0.1:${PORT}/api/bridge/claude-code`, {
+    res = await patientFetch(`http://127.0.0.1:${PORT}/api/bridge/claude-code`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
       body: JSON.stringify({ message, ...(args.includes('--new') ? { newConversation: true } : {}) }),
     });
