@@ -44,3 +44,18 @@ def test_update_refuses_nonsense_and_leaves_closed_ones_alone():
     with get_conn() as conn:
         intentions_mod.drop_intention(conn, id=made["id"])
         assert intentions_mod.update_intention(conn, id=made["id"], what="new words")["updated"] == 0
+
+
+def test_a_change_says_what_was_on_it_and_deletes_nothing_by_itself():
+    made = server.intention_set(what="Sort the notes on bridges", trigger={"kind": "free_time"})["id"]
+    server.intention_sitting(made, "blocked", note="Two of seven merged.", blocked_on="the library's answer")
+    had = {"note": "Two of seven merged.", "blocked_on": "the library's answer"}
+    r = server.intention_update(made, what="Sort all my notes on bridges", trigger={"kind": "at", "at": "2030-01-04T09:00:00"})
+    assert r["had"] == had
+    got = [i for i in server.intention_list()["intentions"] if i["id"] == made][0]
+    assert {k: got[k] for k in had} == had, "rewording one keeps where I got to"
+    r = server.intention_update(made, blocked_on="")
+    assert r["had"] == had, "what it was, before this change"
+    got = [i for i in server.intention_list()["intentions"] if i["id"] == made][0]
+    assert (got["blocked_on"], got["note"]) == (None, had["note"])
+    assert "had" not in server.intention_update("no-such-one", why="because")

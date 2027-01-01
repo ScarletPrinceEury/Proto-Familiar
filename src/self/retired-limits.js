@@ -30,6 +30,7 @@ import { REPO_ROOT } from '../../repo-root.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 
 export const RETIRED_LIMITS = Object.freeze([
+  { id: 'clear-the-waiting', version: '0.14.196', text: "When something I was waiting on comes through, I can take the 'waiting for' off myself now: intention_set with its id and clear. The same goes for an old 'where I got to'. Only a sitting could do that before. And when I turn an intention into something else, the app tells me what's still stuck to it from the old one." },
   { id: 'read-back-further', version: '0.14.195', text: "search_conversation used to stop at the newest 20 messages, with no way to get at the older ones. Now it tells me how to get the next batch (before), and how many I want at once is up to me, 200 at most (limit). A message that got cut ends in a …, so I can tell." },
   { id: 'said-later-counts', version: '0.14.191', text: "The count of what I bring up from my human's list only looked at the one reply where I had the thing in front of me. If I got to it later that day, or wrote to them first about it, it still went down as not_raised. Now both count. So some of my older not_raised marks were wrong, and any note I made because of them can go if I want." },
   { id: 'intention-by-id', version: '0.14.190', text: "intention_list with an id finds that one now, however old it is. It only looked through the newest 500, finished and dropped ones included, so it told me some rounds I still had didn't exist." },
