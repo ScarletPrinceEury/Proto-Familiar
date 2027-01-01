@@ -32,6 +32,12 @@ sources:
   - id: about-whom-js
     type: file
     path: src/memory/about-whom.js
+  - id: moved-end-js
+    type: file
+    path: src/schedule/moved-end.js
+  - id: phylactery-result-js
+    type: file
+    path: phylactery-result.js
   - id: cerebellum-js
     type: file
     path: cerebellum.js
@@ -221,9 +227,21 @@ Two fields are never applied to an existing memory, only named back: `care: fals
 in false by habit and the safety loops read the care list, and `about`, because a person can read what is
 kept with them as the subject [@change-order-js].
 
+A change to a schedule item runs through the same `schedule_edit`, `schedule_resolve`, and
+`schedule_delete` tools a live turn would call by hand, so the protections those tools already
+enforce apply to a butler change order too: `schedule_edit` refuses an item that comes from the
+calendar sync, the same way `schedule_delete` does, because the next sync would only put the old
+version back [@change-order-js]. When a change moves an item that has an end (an event, not a
+point-in-time reminder or task), `sameLengthEnd` carries the same length forward onto the new
+start instead of leaving the end behind, which is what used to happen when only `when` was
+rewritten [@moved-end-js].
+
 Testing this turned up an older fault below it: Phylactery reports a failed change as a sentence, and the
 wrappers in `thalamus.js` read any answer as success. The Familiar could be told "ok" about a memory whose
-id didn't exist. Every write now goes through one place that reads the answer.
+id didn't exist. Every write now goes through one place that reads the answer, `mcpToolError`, which reads
+an MCP tool result's `isError` flag and also recognizes a server's own deliberate-failure text ("Failed:",
+"Update failed: …") so a failure that the MCP SDK resolves as if it succeeded is still reported as a
+failure rather than read as "ok" [@phylactery-result-js].
 
 ### Who a saved memory is about, and what stays private
 
