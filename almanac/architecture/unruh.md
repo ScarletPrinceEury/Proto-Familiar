@@ -137,6 +137,21 @@ sources:
   - id: schedule-dates-js
     type: file
     path: src/schedule/schedule-dates.js
+  - id: predictions-js
+    type: file
+    path: src/schedule/predictions.js
+  - id: stewardship-js
+    type: file
+    path: src/schedule/stewardship.js
+  - id: gcal-attribution-js
+    type: file
+    path: src/gcal/gcal-attribution.js
+  - id: unruh-schedule-py
+    type: file
+    path: unruh/src/unruh/schedule.py
+  - id: intention-change-js
+    type: file
+    path: src/schedule/intention-change.js
 ---
 
 # Unruh
@@ -299,6 +314,21 @@ immediately rather than silently dead [@intention-py] [@server-py]. The lesson g
 this one field: a free-text label typed against a canonical value needs forgiveness at read time
 *and* canonicalization at write time — either alone leaves a way for a legacy or hand-typed round
 to go silently unfulfillable.
+
+**Changing an intention keeps what's still attached, unless told otherwise (0.14.196).**
+`intention_set` given an id used to replace `blocked_on` ("waiting for") and `note` ("where I got
+to") wholesale the moment any field changed, so a project that changed shape could silently lose
+what it was waiting for or how far it had gotten — before this, only a pondering sitting could
+clear those two fields [@intention-change-js] [@intention-py]. `readChange()`/`changeNotes()`
+(`src/schedule/intention-change.js`) make the edit explicit instead: most changes leave
+`waiting_for` and `note` in place and say so in the result; `clear: ['waiting_for', 'note']` names
+exactly which of the two to take off, because a model that doesn't use a field tends to fill it
+with empty text rather than omit it, so an empty value on its own is not a signal of intent
+[@intention-change-js]. `update_intention()` now returns `had` — the note and `blocked_on` from
+before the edit — so the caller can say what stayed, what changed, and what was taken off
+[@intention-py]. `refs`, `condition`, and `visibility` only ever apply when a new intention is
+created; passing them on an edit is silently ignored, and the result now names them rather than
+just reporting "Changed" [@intention-change-js].
 
 ## Three kinds that are never a to-do: projects, habits, and wishes (0.14.170)
 
@@ -743,13 +773,50 @@ from chat: whether it came true (`outcome`), and `certainty` up or down [@cerebe
 triggered by the cue + hindsight block markers in the temporal briefing.
 
 **Why most forecasts were never graded (0.14.199).** The briefing asked Unruh for a window with
-`limit=50`, and that limit also capped the links, in no particular order. Once there were more
-than fifty, new forecasts stopped reaching the chat at all, while everything still looked fine
-in the database. `all_links` fixes that for the briefing on the human's own turns, the reflection
-and the map. The second half: "it happened" was the only answer that closed a question, so a wrong
-forecast, and one whose case never came up, stayed open for good. `outcome: didnt_happen` closes
-it, and `src/schedule/predictions.js` is the one place that decides what is still open. The
-lesson: when a tool is hardly used, look at what reaches the Familiar before calling it unwanted.
+`limit=50`, and that limit also capped the links, in no particular order — `get_window`'s own
+docstring now states the rule this existed to prevent: "all_links=True gives every link, newest
+first. Without it limit caps the links too, and which ones are left out is up to SQLite"
+[@unruh-schedule-py]. Once there were more than fifty, new forecasts stopped reaching the chat at
+all, while everything still looked fine in the database. `all_links` fixes that for the briefing
+on the ward's own turns, the reflection window, and the schedule map [@server]; a turn with
+someone else present keeps the capped view for privacy, and noticing's own window read was left
+capped too — see [Noticing](noticing) for why that second cap stays as it is.
+
+The second half closes how a forecast stops being open. `src/schedule/predictions.js` is now the
+one place that decides: `isOpenPrediction` treats `outcome: didnt_happen` as closing the question
+until the thing comes round again, so a wrong forecast no longer stays open for good, and
+`neverCameUp` closes a forecast by itself once the case it was about can't happen any more —
+"if they skip it" when they didn't, or "once it's done" after it was cancelled [@predictions-js].
+A fired reminder only rang: `momentOf` only reads a task's own `acted_at`/resolution as done, so a
+reminder that merely fired never counts as settling a forecast hung on it [@predictions-js].
+`trackRecord`'s "N of my forecasts came true" tally only counts links `isPrediction` recognizes —
+a `valence`, `condition`, or `certainty` on the payload — so a link written as a plain "this
+happened" note carries none of those and is never counted as a forecast [@predictions-js].
+`schedule_calibrate_link` takes `outcome: 'happened' | 'didnt_happen'` in place of a bare
+`observed` boolean, reports the running track record back after a grade, and the schedule map
+renders `didnt_happen` as its own tag rather than folding it into "certainty" [@cerebellum-js]
+[@temporal-format-js].
+
+Two more gaps closed in the same release, both a capability that already existed in the data layer
+but had never reached the ward because nothing asked. A requirement checklist (a `tag` plus
+`prerequisites` template) was only ever mentioned by the event-adding tool, so anything synced or
+tagged with an obstacle afterward was never checked against one; `selectUnprepared`/
+`matchChecklist` (`stewardship.js`) now surface the soonest qualifying item's checklist as words,
+at most once a day — applying it (`template_apply`) stays the Familiar's own choice, nothing is
+added to the ward's list by itself [@stewardship-js]. And a synced calendar with no named owner
+was never asked about at all; `ownerlessCalendars` (`gcal-attribution.js`) now surfaces one at
+most once a week [@gcal-attribution-js], and a name given later reaches events already synced
+without touching their `updated_at` — `_restamp_owner` writes only the payload, because naming a
+calendar's owner isn't news about the event itself, and a finished event counts as recent by that
+timestamp [@unruh-gcal]. Both the checklist bullet and the calendar ask fire only when the ward is
+actually the one talking this turn, not a villager turn or the Claude Code bridge speaking into a
+shared session — `withMyHuman: !gated && wardSpeaking` in `thalamus.js` — so the once-a-week and
+once-a-day cooldowns are spent on the ward or not at all [@thalamus].
+
+The lesson: when a tool is hardly used, look at what actually reaches the Familiar before calling
+it unwanted. See
+[Tool usage audits follow the cue, not the tally](../decisions/tool-usage-audits-follow-the-cue)
+for the general rule this release is the worked example of.
 
 **Piece 3: Widening the reflection window.** `server.js`'s `getReflectionInput()` function
 widened the schedule-fetch window from the default centred-on-now (~24h) to ward-local
@@ -956,3 +1023,6 @@ assembled — `server.js`'s `/api/chat` (covering web and voice) and
   section above produces, and the sitting mechanism `free_time` projects graduate into.
 - [Villager proactive context](villager-proactive-context) — where a `say`-closing intention
   that turns out to be really for someone else can move, carrying a trace of where it went.
+- [Tool usage audits follow the cue, not the tally](../decisions/tool-usage-audits-follow-the-cue)
+  — the general rule the 0.14.199 checklist/calendar-owner/forecast-grading release above is the
+  worked example of.

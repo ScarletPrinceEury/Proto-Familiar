@@ -121,6 +121,8 @@ Noticing only deliberates when a **code-evaluated wake condition** fires [@notic
 
 No wake condition → no turn, ever [@noticing-js]. The situation report is code-built and capped to prevent habituation [@noticing-js]. Condition vocabulary on due intentions is code-evaluated (tripwires like "contact gap past p90" or "a specific need is missed"), not left to the model [@noticing-js].
 
+`gatherNoticingWakeInputs()` reads its schedule window with `limit: 200` and no `all_links` flag, unlike the ward's own live turn, the reflection, and the schedule map, which all widened to every link in [the 0.14.199 forecast-grading fix](unruh) [@server-js]. The cap stayed here on purpose: more links reaching a background loop that can itself decide to wake and act is a behavioral change to noticing, not a display fix, so it needs the ward's sign-off the same as any other change to when or whether noticing acts (see the lead above) — tracked as open under [Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off).
+
 ## Re-resolving fuzzy attribution
 
 [Session Memory Extraction](session-memory-extraction) sometimes files a fact with the actor

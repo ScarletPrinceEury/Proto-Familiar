@@ -18,7 +18,7 @@ place instead ([Slice provenance is captured at the read](slice-provenance-captu
 keeps an inline "Update (version):" note rather than a separate superseded page, because the
 original decision still holds and only its scope narrowed.
 
-Thirty-eight decisions live here. Grouped by the question each one answers:
+Thirty-nine decisions live here. Grouped by the question each one answers:
 
 ## Naming and module identity
 
@@ -188,6 +188,10 @@ and of what is normal for its bond with the ward:
   — why settings-gated stability is not the test for [tools at depth](../architecture/tool-surfacing)'s
   always-present tool list, after a provider's name-bending put real entries into the ward's
   Google Calendar; the two-step confirm-and-undo gate that backs the placement rule up.
+- [Tool usage audits follow the cue, not the tally](tool-usage-audits-follow-the-cue) — the
+  0.14.199 audit that found several "never used" capabilities were actually blocked between the
+  store and the prompt (a window limit that also capped links, a selector nothing called, a file
+  path broken by a move), and the rule that a usage count alone never justifies cutting a tool.
 
 ## How the decisions connect
 
