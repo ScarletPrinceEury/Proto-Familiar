@@ -32,10 +32,10 @@ the prompt gets traced on every surface that could reach it, not just the one th
 
 ## Context
 
-The 0.14.199 forecast-grading pass set out to fix one specific symptom — new consequence-link
-forecasts no longer reaching the chat — and, while tracing it, found three unrelated capabilities
-in the same state: present in the data layer, invisible to the Familiar, and easy to mistake for
-disinterest.
+A usage table, made to decide which tool descriptions could be shortened, listed several tools as
+never used. The ward asked why before agreeing to anything. Tracing each one (0.14.199) found three
+capabilities in the same state: present in the data layer, never pointed out to the Familiar, and
+easy to mistake for disinterest.
 
 - The temporal briefing asked Unruh's `get_window` for a window with `limit=50`, and that limit
   capped the *links* as well as the nodes, in no particular order. Past fifty links, a new
@@ -45,18 +45,18 @@ disinterest.
   event-adding tool at creation time. Anything synced from Google Calendar afterward, or tagged
   with an obstacle later, was never checked against a checklist at all — not because nobody wanted
   checklists, but because nothing else in the codebase ever asked [@stewardship-js].
-- `ownerlessCalendars()` existed as a working, tested selector with nothing calling it from a live
-  path: a synced calendar with no attributed owner was never surfaced to the ward to ask about,
-  so the data simply sat there unclaimed indefinitely [@gcal-attribution-js] [@server-js].
+- The tool that names a calendar's owner existed, but nothing ever said that a synced calendar had
+  none, so there was never a reason to reach for it. `ownerlessCalendars()` was written in 0.14.199
+  to say so [@gcal-attribution-js].
 
 A fourth case from the same general audit is a plain path bug rather than a missing caller:
 `docs/consequence-priors.md`'s reader in `surface-context.js` stopped resolving the file once the
 reader module moved into `src/`, so the background note on what a lapse usually costs silently
 returned nothing for however long the move had already gone unnoticed [@surface-context-js].
 
-A usage count taken only from live chat turns also misses real use on other surfaces: some tools
-flagged as idle are read or written from noticing's or reflection's own deliberations, which do
-not log the way a live chat reply does.
+A usage count taken only from live chat turns also misses real use on other surfaces: some of the
+tools listed as idle are used in noticing and in reflections, which keep logs of their own
+[@server-js].
 
 ## Decision
 
@@ -71,7 +71,7 @@ and the prompt, not the feature itself.
 ## Consequences
 
 - An apparently-idle tool gets a path trace before it is cut, not just a tally.
-- Fixing the cue — a window cap that also limits links, a selector nothing calls, a path broken by
+- Fixing the cue — a window cap that also limits links, a tool nothing ever points at, a path broken by
   a file move — is the right fix far more often than removing the capability that looked unused.
 - This does not override an existing ward-signed limit. [Noticing](../architecture/noticing)'s own
   schedule-window read stayed capped at its old limit in the same release that widened the ward's

@@ -190,7 +190,7 @@ and of what is normal for its bond with the ward:
   Google Calendar; the two-step confirm-and-undo gate that backs the placement rule up.
 - [Tool usage audits follow the cue, not the tally](tool-usage-audits-follow-the-cue) — the
   0.14.199 audit that found several "never used" capabilities were actually blocked between the
-  store and the prompt (a window limit that also capped links, a selector nothing called, a file
+  store and the prompt (a window limit that also capped links, a tool nothing ever pointed at, a file
   path broken by a move), and the rule that a usage count alone never justifies cutting a tool.
 
 ## How the decisions connect

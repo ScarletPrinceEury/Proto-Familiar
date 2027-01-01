@@ -787,11 +787,10 @@ one place that decides: `isOpenPrediction` treats `outcome: didnt_happen` as clo
 until the thing comes round again, so a wrong forecast no longer stays open for good, and
 `neverCameUp` closes a forecast by itself once the case it was about can't happen any more —
 "if they skip it" when they didn't, or "once it's done" after it was cancelled [@predictions-js].
-A fired reminder only rang: `momentOf` only reads a task's own `acted_at`/resolution as done, so a
-reminder that merely fired never counts as settling a forecast hung on it [@predictions-js].
-`trackRecord`'s "N of my forecasts came true" tally only counts links `isPrediction` recognizes —
-a `valence`, `condition`, or `certainty` on the payload — so a link written as a plain "this
-happened" note carries none of those and is never counted as a forecast [@predictions-js].
+A fired reminder only rang: `neverCameUp` takes `done` alone as done, so a reminder that merely
+fired never settles a forecast hung on it [@predictions-js]. `trackRecord`'s "N of my forecasts
+came true" tally leaves out links written down as plain facts: an observed link counts only when it
+has an `outcome`, or a `certainty` from the time it was still a guess [@predictions-js].
 `schedule_calibrate_link` takes `outcome: 'happened' | 'didnt_happen'` in place of a bare
 `observed` boolean, reports the running track record back after a grade, and the schedule map
 renders `didnt_happen` as its own tag rather than folding it into "certainty" [@cerebellum-js]
