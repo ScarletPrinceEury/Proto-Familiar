@@ -232,6 +232,7 @@ import { searchMemoryRestricted } from './thalamus.js';
 import { redactProtected, normalizePrivateList, variantExamples, othersPresentLine } from './src/village/outgoing-tripwire.js';
 import { listHeldRelays, releaseHeldRelay, dropHeldRelay, releaseRefusalText } from './src/village/held-relays.js';
 import { readButlerOrders } from './src/butler/butler.js';
+import { butlerNudge } from './src/butler/worth-it.js';
 import { contactsNow, findCrisisContact, noSuchContact } from './src/safety/crisis-contacts.js';
 import { startDiscordGateway, stopDiscordGateway, getDiscordStatus, relayToDiscord, applyDiscordSettings, callChatRaw, setConsolidationRunners, setQuarantineRunners, setHeldRelayRunners } from './src/discord/discord-gateway.js';
 import { buildGuideSystem, guideChatDisabled } from './guide-chat.js';
@@ -1505,7 +1506,9 @@ async function chatTurn(req, res, rec, priorTurn) {
       if (clientGone() || clientSignal.aborted) break;
       // The time anchor, with this round's tool roster under it, goes LAST
       // (a closing text round has no tools, so no roster).
-      const anchor = anchorWithToolRoster(timeAnchor, forceTextRound ? [] : payload.tools, forceTextRound ? [] : toolPlan?.depth);
+      const anchor = anchorWithToolRoster(timeAnchor, forceTextRound ? [] : payload.tools, forceTextRound ? [] : toolPlan?.depth, {
+        note: forceTextRound ? '' : butlerNudge({ rounds: streamRounds, tools: payload.tools, ctx: toolCtx }),
+      });
       const payloadMessages = anchor
         ? [...currentMsgs, { role: 'system', content: anchor }]
         : currentMsgs;

@@ -38,6 +38,8 @@ before(async () => {
   discord = await startFakeDiscord();
   const booted = await bootServer({
     keepOn: ['DISCORD'], unruh: true, phylactery: true,
+    // An install that has been running a while and hasn't heard the news yet.
+    files: { 'tomes/.retired-limits-seen.json': { seen: {} } },
     env: { PROTO_FAMILIAR_DISCORD_API_BASE: discord.apiBase },
     settings: {
       connections: [{ id: 'main', name: 'main', provider: 'custom', baseUrl: stub.url, apiKey: '', model: 'main' }], primaryConnectionId: 'main',
@@ -76,6 +78,7 @@ for (const stream of [false, true]) {
     const r = await chat(`PUT_AWAY ${tag}`, id, { stream });
     assert.equal(r.status, 200);
     assert.equal(asked(from).length, 1, 'the big model was asked once');
+    assert.equal(/My butler puts things away too/.test(JSON.stringify(asked(from)[0].messages)), !stream, 'the news about the butler comes once, on the first turn');
     assert.doesNotMatch(r.text ?? '', /one more word|_roundCapHit|_unbackedClaim/);
     if (stream) assert.match(r.text, /_toolRound[^]*data: \[DONE\]/);
     else assert.deepEqual([r.json._emptyEnd, r.json._toolRounds[0].content, r.json.choices[0].message.content], ['done', ANSWER, '']);

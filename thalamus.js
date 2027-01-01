@@ -2989,7 +2989,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
     // turn's context; never a gated room, never a background/static call.
     let retiredLimitsBlock = '';
     if (liveTurn && !staticOnly && !gated) {
-      retiredLimitsBlock = await takeRetiredLimitsNote();
+      retiredLimitsBlock = await takeRetiredLimitsNote({ settings: readSettingsSync() });
     }
 
     // ── Came due while the model wasn't answering (known-issues D1) ────────

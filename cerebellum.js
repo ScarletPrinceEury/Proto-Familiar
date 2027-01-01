@@ -95,6 +95,7 @@ import { excerpt } from './src/util/excerpt.js';
 import { browseEnabled, browserReadsPages, pageReaderTool } from './src/browser/browse-gate.js';
 import { readPageText } from './src/browser/page-read.js';
 import { BUTLER_TOOL, butlerOn, runOrders } from './src/butler/butler.js';
+import { butlerNudge } from './src/butler/worth-it.js';
 import { stripLlmTimestamps } from './message-sanitize.mjs';
 import { markIntentActedOn, snoozeIntent, dropIntent, getUnactedIntents, readPonderingByUid } from './src/memory/recent-ponderings.js';
 import { buildWaitStreakLine, recordWait, recordProactive } from './src/safety/wait-streak.js';
@@ -7234,7 +7235,9 @@ export async function runToolCallLoop({
     const roundTools = grownTools ?? (typeof rosterTools === 'function' ? rosterTools() : rosterTools);
     // The time anchor, with this round's tool roster under it, goes LAST so
     // both sit where the model is reading, however long the context has grown.
-    const anchor = anchorWithToolRoster(timeAnchor, roundTools, depthTools, { perReply: maxRounds });
+    const anchor = anchorWithToolRoster(timeAnchor, roundTools, depthTools, {
+      perReply: maxRounds, note: butlerNudge({ rounds: toolRounds, tools: roundTools, ctx: toolCtx }),
+    });
     const payloadMessages = anchor
       ? [...currentMsgs, { role: 'system', content: anchor }]
       : currentMsgs;

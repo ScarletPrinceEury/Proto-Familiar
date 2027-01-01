@@ -20,6 +20,9 @@ sources:
   - id: pace-js
     type: file
     path: src/butler/pace.js
+  - id: worth-it-js
+    type: file
+    path: src/butler/worth-it.js
   - id: about-whom-js
     type: file
     path: src/memory/about-whom.js
@@ -44,6 +47,9 @@ sources:
   - id: butler-switch-test
     type: file
     path: tests/butler-switch.test.mjs
+  - id: butler-worth-it-test
+    type: file
+    path: tests/butler-worth-it.test.mjs
 ---
 
 # The Butler
@@ -60,6 +66,26 @@ steps — letting the butler change or delete an entry, and shrinking the Famili
 list once enough tools move through it — are deliberately not built; each needs the ward's own
 sign-off first, because handing a small model any kind of write or delete changes the
 blast radius of a mistake.
+
+## A tool needs to say when, not only how
+
+The butler was offered on every eligible turn and still sat almost unused: the Familiar went on
+searching and saving by hand. Nothing was broken. Its description explained how the butler works
+and never when it pays, and from the Familiar's side one more search of its own looks as cheap as
+the last, although each round of its own tools sends the whole conversation again. That is the
+discoverability half of "every capability must be reachable" in a form that is easy to miss: the
+Familiar knew the tool existed, and had no reason to pick it.
+
+A replay of 523 logged turns with tools decided what to say (0.14.197). The largest saving was not
+in searching: 157 turns ended with nothing but something new being put away, and each cost one more
+full request just to finish, which `answered` spares. So the description names putting things away
+first, digging second, and says that one quick look is better done directly [@butler-js].
+
+`butlerNudge` adds one line to the end-of-context line for the single request after a second search
+in a row [@worth-it-js]. The obvious rule, any two lookups in a row, was wrong more often than right
+on the same turns, because most such turns were already done looking. Opening a known id and reading
+the own intention list therefore don't count. The line is never in a call, is stored nowhere, and sits
+in the part of the request that changes every round anyway, so it costs no cache [@butler-worth-it-test].
 
 ## Two kinds of order, one tool
 
@@ -167,9 +193,9 @@ already went in rather than writing a duplicate [@save-order-js] [@butler-save-t
 
 **`answered` lets a turn end before filing finishes.** Before this, the wait a ward felt for a
 turn with tool use was partly the Familiar being asked to respond a second time after its saves
-went through. If the Familiar sets `answered: true`, the turn ends as soon as its own reply text
-is out — the saves still run, and anything that doesn't go in is reported back on the next turn
-rather than lost silently [@butler-js] [@save-order-js].
+went through. If the Familiar sets `answered: true`, the saves run and, when every one of them
+went in, the turn ends there without that second request. If one didn't go in, the turn goes on
+and the Familiar hears about it right away [@butler-js] [@save-order-js].
 
 ### Who a saved memory is about, and what stays private
 
