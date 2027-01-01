@@ -151,6 +151,7 @@ const GOOGLE_DEPS = {
 };
 import { getRecentOfferInfo, rekeySurfaceEventIds } from './src/pondering/surface-events.js';
 import { appendWardProactiveTurn, isWardConversationalKind, proactiveMessageId } from './src/sessions/proactive-session.js';
+import { readChange, changeNotes, CLEARABLE } from './src/schedule/intention-change.js';
 import { searchSessionLogs, sessionLogKind, isWardReadableLog } from './src/sessions/session-search.js';
 import { readBackRequest, moreLine, BUTLER_AT_ONCE_MAX } from './src/sessions/read-back.js';
 import { speakerNameField } from './name-field.js';
@@ -2429,6 +2430,7 @@ export const BUILTIN_TOOLS = [
         type: 'object',
         properties: {
           id:   { type: 'string', description: 'Only to change one I already hold: its id, plus whatever is different. It keeps its place.' },
+          clear: { type: 'array', items: { type: 'string', enum: CLEARABLE }, description: 'Only with id: takes off what isn\'t true any more. "waiting_for" when what it waited on has come through, "note" when where I got to belongs to an older version of it.' },
           what: { type: 'string', description: 'The intention itself, first person — "I check in on {{user}}", "I widen the Therapie lead time". Needed for a new one.' },
           why:  { type: 'string', description: 'Why it matters — my own reasoning, which I read back when it returns so I remember what I was reaching for. Optional but valuable: an intention without its why often comes back as a chore I don\'t understand.' },
           refs: { type: 'array', items: { type: 'string' }, description: 'Optional slug ids of the schedule nodes or memories this is about (from a legend or recall result I already hold). I keep the IDS, not a copy — so when the intention returns I read the CURRENT state of the thing, never a stale snapshot.' },
@@ -4960,13 +4962,15 @@ export const TOOL_EXECUTORS = {
   // there's an open-one-shots cap. A cap hit is not a silent drop — I'm told
   // to prune first, with the ids to prune.
 
-  intention_set: async ({ id, what, why, refs, trigger, condition, source, visibility, closes } = {}) => {
+  intention_set: async ({ id, what, why, refs, trigger, condition, source, visibility, closes, clear } = {}) => {
     if (typeof id === 'string' && id.trim()) {
+      const change = readChange({ what, why, trigger, closes, clear, refs, condition, visibility });
+      if (change.error) return `That one wasn't changed: ${change.error}`;
       try {
-        const data = await updateIntention({ id: id.trim(), what, why, trigger, closes });
+        const data = await updateIntention({ id: id.trim(), ...change.update });
         if (data?.ok === false) return `That one wasn't changed: ${data.error ?? 'unknown error'}`;
         if (!data?.updated) return `I hold no open intention with id ${id.trim()}, so nothing was changed.`;
-        return okResult(`Changed (id: ${id.trim()})${trigger ? ` — ${describeIntentionTrigger(data.trigger ?? trigger)}` : ''}.${data.warning ? ` ⚠ ${data.warning}` : ''}`, { id: id.trim() });
+        return okResult(`Changed (id: ${id.trim()})${trigger ? ` — ${describeIntentionTrigger(data.trigger ?? trigger)}` : ''}.${changeNotes({ ...change, had: data.had })}${data.warning ? ` ⚠ ${data.warning}` : ''}`, { id: id.trim() });
       } catch (err) { return `That one wasn't changed: ${err.message}`; }
     }
     if (!what || typeof what !== 'string' || !what.trim()) return 'Failed to set intention: what (string) is required.';

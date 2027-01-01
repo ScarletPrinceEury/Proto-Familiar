@@ -1120,7 +1120,8 @@ def intention_update(
     it closes, where I got to, what it waits for ('' clears the last two). It
     keeps its id and its place.
 
-    Returns: {ok, updated, warning?} or the standard error shape.
+    Returns: {ok, updated, had: {note, blocked_on} from before, warning?} or the
+    standard error shape.
     """
     with get_conn() as conn:
         r = intentions_mod.update_intention(

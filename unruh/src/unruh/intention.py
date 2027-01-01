@@ -300,7 +300,9 @@ def update_intention(
 ) -> dict[str, Any]:
     """Change an ACTIVE intention in place: its words, when it comes back, how
     it closes, where I got to, what it waits for ('' clears the last two). It
-    keeps its id and its place. Returns {ok, updated} or {ok: False, error}."""
+    keeps its id and its place. Returns {ok, updated, had} or {ok: False, error};
+    `had` is the note and blocked_on from before, so whoever changed it hears
+    what is or was on it."""
     sets, params = [], []
     if what is not None:
         w = what.strip()
@@ -335,11 +337,13 @@ def update_intention(
     if not sets:
         return {"ok": False, "error": "nothing to change"}
     sets.append("updated_at=?"); params.append(now_iso())
+    had = conn.execute("SELECT note, blocked_on FROM intentions WHERE id=? AND status='active'", (id,)).fetchone()
     cur = conn.execute(
         f"UPDATE intentions SET {', '.join(sets)} WHERE id=? AND status='active'",
         (*params, id),
     )
-    return {"ok": True, "updated": cur.rowcount, **({"trigger": _kept(trig)} if trigger is not None else {}),
+    return {"ok": True, "updated": cur.rowcount, **({"had": dict(had)} if had else {}),
+            **({"trigger": _kept(trig)} if trigger is not None else {}),
             **({"warning": warning} if warning else {})}
 
 

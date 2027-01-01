@@ -4662,6 +4662,12 @@ to keep how far it got; habits sat in the to-do list; and text was cut at 400 ch
   `intention_list` groups by purpose, says when it shows only a start, and shows one whole by id
   (`ids` in Unruh, however old or finished it is; it used to look among the newest 500 only).
 - **Projects keep state:** `note`, `blocked_on`, `worked_at` (`intention_sitting` in Unruh).
+- **Changing one (0.14.196, `intention-change.js`).** `intention_set` with an id keeps `note` and
+  `blocked_on`, because most changes are the same thing in better words. `intention_update` returns
+  them as they were (`had`), and the result says what's still on it; `clear: ["waiting_for", "note"]`
+  takes them off and says what they were. Only `clear` deletes: an empty field counts as not given,
+  since models fill unused fields with empty text. `refs`, `condition` and `visibility` only go on a
+  new one, and the result says so.
 
 ## Saying things to other people (0.14.172, ward decision)
 

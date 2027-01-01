@@ -143,7 +143,7 @@ export async function runSitting({ intentions, nowBlock, loop, runTool, record, 
     if (r?.ok === false) return `Not written down: ${r.error ?? 'the store didn\'t answer'}.`;
     if (r?.updated === 0) return `Not written down: "${id}" isn't open any more.`;
     results.push({ id, what: p.what, outcome: a.outcome, note });
-    return a.outcome === 'done' ? 'Done, and off my list.' : a.outcome === 'blocked' ? 'Kept. It waits until I clear that.' : 'Kept. Next time I start from there.';
+    return a.outcome === 'done' ? 'Done, and off my list.' : a.outcome === 'blocked' ? 'Kept. When that comes through, intention_set with its id and clear ["waiting_for"] puts it back in the running.' : 'Kept. Next time I start from there.';
   };
 
   const prompt = buildSittingPrompt({ nowBlock, projects });

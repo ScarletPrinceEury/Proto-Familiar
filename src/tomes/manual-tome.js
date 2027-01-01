@@ -25,7 +25,7 @@ const hashContent = (str) => createHash('sha256').update(str).digest('hex');
 
 export const MANUAL_TOME_ID = 'familiar-manual';
 export const MANUAL_TOME_NAME = 'Familiar Manual';
-export const MANUAL_TOME_VERSION = 76;
+export const MANUAL_TOME_VERSION = 77;
 const SEED_FLAG = '.manual-tome-seeded.json';
 
 let _uidSeq = 0;
@@ -194,7 +194,7 @@ In a room where it isn't just {{user}} and me (a Discord group, someone else's D
 
   add(
     ['my intentions', 'your intentions', 'intention list', 'open intentions', 'list is full', 'intention limit', 'intention cap', 'too many intentions'],
-    `[Manual: My list of intentions] What I mean to do later sits on my list of intentions. How many I can hold is {{user}}'s to set: Automation → "Open intentions my Familiar can hold" (30 to start with). When the list is full, only one thing stops: a new one doesn't fit until there's room. Everything already on it goes on as usual. I can do them, finish them, change them, drop them, or clear a few at once, the due ones still come up, and my sittings go on too. Something I can do right now doesn't need a spot, I just do it. Reminders, tasks and memories aren't on this list. Habits, wishes and my rounds don't count either; rounds have their own limit, "Standing rounds per part of the day" (3 to start with). And a promise the app catches from our chat while the list is full waits with my deferred intents instead, for about a week. The nicest way to make room is to do one.`,
+    `[Manual: My list of intentions] What I mean to do later sits on my list of intentions. How many I can hold is {{user}}'s to set: Automation → "Open intentions my Familiar can hold" (30 to start with). When the list is full, only one thing stops: a new one doesn't fit until there's room. Everything already on it goes on as usual. I can do them, finish them, change them, drop them, or clear a few at once, the due ones still come up, and my sittings go on too. Something I can do right now doesn't need a spot, I just do it. Reminders, tasks and memories aren't on this list. Habits, wishes and my rounds don't count either; rounds have their own limit, "Standing rounds per part of the day" (3 to start with). And a promise the app catches from our chat while the list is full waits with my deferred intents instead, for about a week. The nicest way to make room is to do one. A project of mine can wait for something, like an answer from somebody, and then it gets no sittings. When {{user}} tells me it came through, I take the "waiting for" off and it goes on.`,
     { comment: 'My list of intentions' },
   );
 
