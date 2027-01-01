@@ -23,7 +23,7 @@
  */
 
 import { effectiveCall, effectiveName } from './effective-call.js';
-import { saversIn } from '../butler/save-order.js';
+import { toolsIn } from '../butler/change-order.js';
 
 // Tools that put away what I've already written or settle my own bookkeeping.
 // A tool that isn't listed counts as something to say a word about, so a
@@ -39,7 +39,7 @@ export const FILING_TOOLS = new Set([
   'schedule_add_event', 'schedule_add_hold', 'schedule_add_need', 'schedule_add_phase', 'schedule_add_reminder', 'schedule_add_task',
   'schedule_assign_time', 'schedule_edit', 'schedule_link', 'schedule_calibrate_link', 'schedule_resolve', 'schedule_set_lead', 'schedule_snooze_task',
   'tracker_log', 'tracker_adjust', 'set_mood', 'note_to_tell_villager',
-  'butler',   // only when all it says is "Saved." (save-order.js); what it found gets a word
+  'butler',   // only when all it says is "Saved." or "Ok, all done." (saveReport); what it found or took out gets a word
 ]);
 
 // What those tools answer when it worked. Anything else gets a word from me.
@@ -59,11 +59,11 @@ export function allWordsOf(toolRounds, last) {
   return [turnWords(toolRounds ?? []), String(last ?? '').trim()].filter(Boolean).join('\n\n');
 }
 
-/** Every tool this round's calls ran, with the ones my butler put things away with. */
+/** Every tool this round's calls ran, with the ones my butler put away, changed or took out things with. */
 export function toolsRan(toolCalls) {
   return (toolCalls ?? []).flatMap((tc) => {
     const { name, args } = effectiveCall(tc);
-    return name === 'butler' ? [name, ...saversIn(args)] : [name];
+    return name === 'butler' ? [name, ...toolsIn(args)] : [name];
   });
 }
 

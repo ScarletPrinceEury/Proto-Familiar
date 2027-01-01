@@ -418,9 +418,9 @@ test('called without a surface that allows it, nothing runs', async () => {
   }
 });
 
-test('its description has no leftover names, and names what it cannot do', () => {
+test('its description has no leftover names, and says what to do with something already there', () => {
   const [t] = composeActiveTools([], { butlerEnabled: true, userName: 'Robin' }, { butler: true }).filter((x) => x.function.name === 'butler');
   assert.match(t.function.description, /here with Robin\./);
   assert.ok(!/\{\{/.test(JSON.stringify(t)));
-  assert.match(BUTLER_TOOL.function.description, /Changing or deleting something that's already there, I do myself\./);
+  assert.match(BUTLER_TOOL.function.description, /its exact id and where it is[^.]*\. Only that one gets touched, and with a wrong id nothing happens\./);
 });

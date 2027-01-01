@@ -64,7 +64,7 @@ server.js  (Express, Node 22+, ESM)
     ├── noticing-held.js    ── what came due while the model wasn't answering: held for my next live ward turn (D1)
     ├── util/connection-chain.js ── server-side fallback chain: my connection, then my human's fallbacks (D1, noticing first)
     ├── memory/memory-connection.js ── the same for memory work: its connection, the main one, the ticked fallbacks (0.14.179)
-    ├── butler/             ── finds things for the Familiar with a small model (0.14.180), puts its words away with none (0.14.182)
+    ├── butler/             ── finds things for the Familiar with a small model (0.14.180), puts its words away (0.14.182) and changes what it names (0.14.198) with none
     ├── memory/about-whom.js ── who a memory the Familiar saves is about, and which ones are locked for good (0.14.182)
     ├── village/others-business.js ── may a note with somebody else in it be opened, and to whom: what they said about themselves, then the Familiar's judgment (0.14.183)
     │
@@ -4935,10 +4935,11 @@ request has `stream_options.include_usage`, so streamed turns had none. It's ask
 provider documents it. The extra event that carries the counts isn't passed on, and the turn log's
 `tokens` now covers streamed turns too.
 
-## The butler (0.14.180 looking things up, 0.14.182 putting things away)
+## The butler (0.14.180 looking things up, 0.14.182 putting things away, 0.14.198 changing them)
 
-One tool, two kinds of order. An order with `task` goes to a small model that searches. An order with
-`save` goes to no model at all. The rest of this section is about finding, up to "Putting things away".
+One tool, three kinds of order. An order with `task` goes to a small model that searches. An order with
+`save`, or one with the `id` of something that's already there, goes to no model at all. The rest of this
+section is about finding, up to "Putting things away".
 
 A lookup used to cost one more request with the whole conversation in it for every step. With the
 butler, the Familiar calls one tool (`butler`, up to five orders side by side), and a small model on its
@@ -4951,6 +4952,8 @@ both set `featureConnections.butler`.
 |---|---|
 | `butler.js` | the tool, the list of lookups an order may run (`FINDERS`), orders kept for a follow-up (one hour, same conversation, memory only), the text the Familiar gets, the log |
 | `save-order.js` | an order to put something away: where it goes, what each place takes, what the Familiar reads afterwards |
+| `change-order.js` | an order about something that's already there: new words, done, cancel, carry_over, delete; the order things run in; what's said back |
+| `look-at.js` | the one entry behind an exact id (memory, schedule, intention, tome), looked at before it's touched |
 | `run-order.js` | one order to find something, from start to `hand_back`, in the shared `runToolCallLoop`: 8 requests, 150 s (45 s in a call), connection chain |
 | `results.js` | marks (`[r3]`) on the way in, originals on the way out, and what came up but wasn't brought |
 | `known-links.js` | which web addresses an order may open |
@@ -5011,11 +5014,37 @@ second, and it needs no connection. The rules:
   kept, marked as unsure, and the Familiar is told. A time without `to` isn't stored (it could be four things).
 - A field that doesn't go with the place is named in the answer. A time that can't be read or is over, or
   a tome name that's only nearly right, stores nothing and says why.
-- `SAVERS` holds only tools that add. Changing and deleting aren't in it.
+- `SAVERS` holds only tools that add. The ones that change are in `CHANGERS` (below).
 - The tools' own answers come back as they are. The text starts with "Saved." only when every order went in
   and there's nothing to look at; that word is what lets the turn end (`answered`, see turn-end.js).
 - The same order again within ten minutes isn't stored twice. More than twenty in one call: the rest is named.
-- `saversIn` tells the promise catch which tools a butler call really used.
+- `toolsIn` (change-order.js) tells the promise catch and the end of a turn which tools a butler call really used.
+
+**Changing what's there** (`change-order.js`, 0.14.198). An order names one entry by its exact `id` and says
+where it is (`to`), then brings new words (`save`, `when`, …) or a `do`: done, cancel, carry_over, delete. No
+model is involved. The rules:
+
+- The entry is looked at first (`look-at.js`). An id that isn't there, half a title, an id of another kind, a
+  store that can't be read: nothing is touched, and why is said.
+- A swap never ends with neither. Hard deletes run after everything else in the call, and nothing is let go of
+  while new words from the same call didn't go in. Letting an intention go keeps its place in the call, since it
+  may be making room for the next one; a failed one of those holds nothing up. A memory that a save just pointed
+  to as holding the words already, word for word, isn't deleted.
+- What's deleted, or loses most of its text, is said back in full, so it can be put in again. Schedule items have
+  no snapshot. That answer never lets the turn end.
+- Something that repeats needs `day` or `all: true`. A round of the Familiar's own is done for this time unless `all`.
+- `care: false` never takes a memory off the care list: models fill in false, and the safety loops read that
+  list. `about` isn't applied to an existing memory either, because a subject can read what's kept about them.
+  Both are named in the answer. `just_us` is set before new words go in.
+- A reminder can't be carried over (it would never go off again), and can't be moved into the past.
+- `ticks_off` marks a deferred intent filed, only after the thing itself went in.
+
+The same version closed three gaps in the tools underneath. `schedule_edit` refuses an item from the calendar
+sync like `schedule_delete` does, since the next sync puts the calendar's version back. Something that moves keeps
+its length (`src/schedule/moved-end.js`); its end used to stay behind. And writes to Phylactery go through
+`callTool(…, { write: true })`, which turns "Update failed: …", a refused argument and `{ok: false}` into a
+failure. They read as done before, so the Familiar could be told "ok" about a memory that wasn't there
+(`tests/store-write-failures.test.mjs`).
 
 **Who a memory is about** (`src/memory/about-whom.js`, in `save_memory` itself, so with or without the
 butler). Marked `just_us` → `stays_private` in the memory's `source_json`. Phylactery then keeps it

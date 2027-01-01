@@ -17,6 +17,12 @@ sources:
   - id: save-order-js
     type: file
     path: src/butler/save-order.js
+  - id: change-order-js
+    type: file
+    path: src/butler/change-order.js
+  - id: look-at-js
+    type: file
+    path: src/butler/look-at.js
   - id: pace-js
     type: file
     path: src/butler/pace.js
@@ -44,6 +50,9 @@ sources:
   - id: butler-save-test
     type: file
     path: tests/butler-save.test.mjs
+  - id: butler-change-test
+    type: file
+    path: tests/butler-change.test.mjs
   - id: butler-switch-test
     type: file
     path: tests/butler-switch.test.mjs
@@ -60,12 +69,10 @@ Familiar's own, much larger context. Before it existed, every lookup cost one mo
 with the whole conversation attached, for every step of the search; the butler takes one order
 — "what to find" or "what to save and where" — and does the legwork on its own, much cheaper,
 connection, with none of the live conversation in its context at all [@butler-js]. It shipped
-in two steps across 0.14.180 through 0.14.189: finding (0.14.180), then saving (0.14.182),
-followed by a settings-location fix (0.14.184) and a reliability pass (0.14.189). Two further
-steps — letting the butler change or delete an entry, and shrinking the Familiar's own tool
-list once enough tools move through it — are deliberately not built; each needs the ward's own
-sign-off first, because handing a small model any kind of write or delete changes the
-blast radius of a mistake.
+in three steps: finding (0.14.180), saving (0.14.182), then changing and deleting (0.14.198), with a
+settings-location fix (0.14.184) and a reliability pass (0.14.189) in between. One further step,
+shrinking the Familiar's own tool list now that enough tools move through the butler, needs the
+ward's own sign-off first.
 
 ## A tool needs to say when, not only how
 
@@ -87,10 +94,10 @@ on the same turns, because most such turns were already done looking. Opening a 
 the own intention list therefore don't count. The line is never in a call, is stored nowhere, and sits
 in the part of the request that changes every round anyway, so it costs no cache [@butler-worth-it-test].
 
-## Two kinds of order, one tool
+## Three kinds of order, one tool
 
-The Familiar calls a single tool, `butler`, with up to five `orders` at once, each either a
-`task` (find something) or a `save` plus `to` (put something away) [@butler-js]. The two kinds
+The Familiar calls a single tool, `butler`, with a list of `orders`, each one a
+`task` (find something), a `save` plus `to` (put something away), or an `id` plus `to` with new words or a `do` (change something that's there) [@butler-js]. Finding and the other two
 are handled by entirely different code paths, and that split is the core design decision:
 
 - **A find order goes to a model.** `FINDERS` is the fixed, exported set of tool names the
@@ -196,6 +203,27 @@ turn with tool use was partly the Familiar being asked to respond a second time 
 went through. If the Familiar sets `answered: true`, the saves run and, when every one of them
 went in, the turn ends there without that second request. If one didn't go in, the turn goes on
 and the Familiar hears about it right away [@butler-js] [@save-order-js].
+
+## Changing and deleting: the exact entry or nothing
+
+The original plan had a small model carry out changes. Step 2 had already shown that a small model fills
+in what nobody said, so step 3 (0.14.198) has no model in it either: the Familiar names one entry by its
+id, and code looks at that entry before it does anything [@change-order-js] [@look-at-js].
+
+The checks follow from what can't be undone. Memories are snapshotted and tome entries keep old versions,
+but a deleted schedule item is gone, along with its links. So what was deleted is said back in full and
+the turn stays open for the Familiar to read it. In the logged turns, saving and removing in one go was
+almost always an old entry making way for a new one, and the removal was usually named first. Run in that
+order, a save that fails leaves neither, so hard deletes wait until the end of the call and don't happen
+at all if new words didn't go in [@butler-change-test].
+
+Two fields are never applied to an existing memory, only named back: `care: false`, because models fill
+in false by habit and the safety loops read the care list, and `about`, because a person can read what is
+kept with them as the subject [@change-order-js].
+
+Testing this turned up an older fault below it: Phylactery reports a failed change as a sentence, and the
+wrappers in `thalamus.js` read any answer as success. The Familiar could be told "ok" about a memory whose
+id didn't exist. Every write now goes through one place that reads the answer.
 
 ### Who a saved memory is about, and what stays private
 

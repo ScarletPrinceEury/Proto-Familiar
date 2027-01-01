@@ -9,6 +9,9 @@
 // The words reach the tool character for character. What the tool answers comes back
 // as it is, a refusal included.
 //
+// An order about something that's already there is read here too (readPutOrder) and
+// carried out in change-order.js.
+//
 // It runs inside the turn, one save after the other, next to any lookups. A save takes
 // well under a second; the wait it used to cost was the Familiar's own model being
 // asked again afterwards, and turn-end.js (`answeredWhileFiling`) ends the turn before
@@ -19,13 +22,13 @@ export const SAME_ORDER_MS = 10 * 60_000;
 export const SAVES_AT_ONCE = 20;
 
 const REPEATS = ['daily', 'weekly', 'monthly', 'yearly'];
-const NEXT_TALK = /^next[ _]?(talk|contact|chat|time( we talk)?)$/i;
+export const NEXT_TALK = /^next[ _]?(talk|contact|chat|time( we talk)?)$/i;
 const TIME = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d))?(Z|[+-]\d\d:?\d\d)?$/;
 
-const quoted = (s, n = 70) => { const t = s.replace(/\s+/g, ' ').trim(); return `"${t.length > n ? `${t.slice(0, n).trimEnd()}…` : t}"`; };
+export const quoted = (s, n = 70) => { const t = s.replace(/\s+/g, ' ').trim(); return `"${t.length > n ? `${t.slice(0, n).trimEnd()}…` : t}"`; };
 
 /** "2026-01-07 09:00" → "2026-01-07T09:00:00"; null when it isn't a real time. */
-function readTime(raw) {
+export function readTime(raw) {
   const m = TIME.exec(String(raw ?? '').trim());
   if (!m) return null;
   const [, y, mo, d, h, mi, s = '00', zone = ''] = m;
@@ -34,7 +37,7 @@ function readTime(raw) {
   return real ? `${y}-${mo}-${d}T${h}:${mi}:${s}${zone}` : null;
 }
 
-const timeProblem = (field, raw) => (raw
+export const timeProblem = (field, raw) => (raw
   ? `${field} says "${raw}", and it needs a day and a time like 2026-01-07T09:00.`
   : `it needs ${field}: a day and a time like 2026-01-07T09:00.`);
 
@@ -56,14 +59,14 @@ function timing(o, { needed = false, end = false } = {}) {
 }
 
 /** A time that's over can't bring anything back. Only plain local times are compared. */
-const isOver = (t, nowIso) => !!nowIso && t.length === 19 && t < nowIso.slice(0, 19);
+export const isOver = (t, nowIso) => !!nowIso && t.length === 19 && t < nowIso.slice(0, 19);
 
 /**
  * A reminder shows its label with its message under it. A short one is just the label;
  * anything longer is the message, whole, with its start on top. ({time} is only filled
  * in a message, reminders-loop.js.)
  */
-function reminderText(o) {
+export function reminderText(o) {
   const all = o.save.trim();
   if (!o.title && all.length <= 80 && !/\n|\{time\}/.test(all)) return { label: all };
   const start = all.replace(/\s+/g, ' ');
@@ -142,6 +145,14 @@ export const SAVE_PLACES = Object.keys(PLACES);
 /** Every tool a save order can run. All of them only add. */
 export const SAVERS = new Set(Object.values(PLACES).map((p) => p.tool));
 
+/** The tome something is already in. There's no new one here, so an unknown name is a miss too. */
+export async function exactTome(name, tomeNames) {
+  if (!name) return { error: 'tome says which one it\'s in, and that\'s missing.' };
+  const t = await whichTome(name, tomeNames);
+  if (t.error) return t;
+  return ((await tomeNames?.().catch(() => null)) ?? []).includes(t.name) ? t : { error: `there's no tome called "${name}".` };
+}
+
 /** The tome that's meant: one there is, or a new one. A near miss is asked about, never guessed. */
 async function whichTome(name, tomeNames) {
   const plain = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/^(my|the) | tome$/g, '').trim();
@@ -160,12 +171,18 @@ const text = (v) => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? 
 const list = (v) => (Array.isArray(v) ? v : typeof v === 'string' ? v.split(',') : []).map(text).filter(Boolean);
 const yesNo = (v) => (v === true || v === 'true' ? true : v === false || v === 'false' ? false : undefined);
 
-/** Whether an order is there to put something away. */
-export const isSaveOrder = (o) => !!o && typeof o === 'object' && [o.save, o.to].some((v) => text(v) !== '');
+/** Whether an order is there to put something away, or is about something that's there (change-order.js). */
+export const isPutOrder = (o) => !!o && typeof o === 'object' && ([o.save, o.to, o.do].some((v) => text(v) !== '') || (text(o.id) !== '' && text(o.task) === ''));
 
-/** A save order in whatever shape the call brought it. The words stay untouched. */
-export function readSaveOrder(o) {
+/** "[id: tea-tin-x7]" is how some lists show one. */
+const bareId = (v) => text(v).replace(/^[[("'`]+|[\])"'`]+$/g, '').replace(/^id:\s*/i, '').trim();
+
+/** Such an order in whatever shape the call brought it. The words stay untouched. */
+export function readPutOrder(o) {
+  const does = text(o.do).toLowerCase().replace(/[\s-]+/g, '_');
   return {
+    id: bareId(o.id), do: /^cancell?ed$/.test(does) ? 'cancel' : does, day: text(o.day), all: yesNo(o.all) === true,
+    ticks_off: text(o.ticks_off), task: text(o.task),
     save: typeof o.save === 'string' ? o.save : '',
     to: text(o.to).toLowerCase().replace(/ies$/, 'y').replace(/s$/, ''),
     title: text(o.title), tome: text(o.tome), when: text(o.when), until: text(o.until), repeats: text(o.repeats),
@@ -177,20 +194,23 @@ export function readSaveOrder(o) {
 /** Where it goes when the order doesn't say. A time alone could mean three things. */
 const placeOf = (o) => o.to || (o.when ? '' : o.keywords.length || o.tome ? 'tome' : 'memory');
 
-/** The tools a butler call saves with, for whoever asks which tools a turn ran (promise-catch.js). */
-export function saversIn(args) {
-  let raw = args?.orders ?? args;
-  if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = []; } }
-  return (Array.isArray(raw) ? raw : [raw]).filter(isSaveOrder)
-    .map((o) => PLACES[placeOf(readSaveOrder(o))]?.tool).filter(Boolean);
-}
+/** The tool a save order runs, or undefined. */
+export const saverOf = (o) => PLACES[placeOf(o)]?.tool;
 
-const given = (o, f) => (Array.isArray(o[f]) ? o[f].length > 0 : typeof o[f] === 'string' ? o[f] !== '' : f === 'care' ? o.care !== undefined : o[f] === true);
+export const given = (o, f) => (Array.isArray(o[f]) ? o[f].length > 0 : typeof o[f] === 'string' ? o[f] !== '' : f === 'care' ? o.care !== undefined : o[f] === true);
 /** What the savers answer when it's in. "ok" alone means there's nothing to add. */
 const IS_IN = /^(?:ok\b|saved\b|memory saved\b|it's (?:already )?in my memory\b)/i;
 
-const done = new Map();   // session + order → { at, said }
+const done = new Map();   // session + order → { at, said, sessionId, holder, result }
 export function __forgetSavesForTest() { done.clear(); }
+
+/** Whether words saved a moment ago turned out to be in this memory already: then it's the only one that has them. */
+export const wordsAreIn = (sessionId, id, nowMs) => [...done.values()].some((v) => v.sessionId === sessionId && v.holder === id && nowMs - v.at <= SAME_ORDER_MS);
+
+/** Something was changed or taken out, so "that went in a moment ago" may not be true any more. */
+export function forgetSaves(sessionId, id) {
+  for (const [k, v] of done) if (v.sessionId === sessionId && (!v.holder || v.holder === id)) done.delete(k);
+}
 
 /**
  * Carry out one save order. Never throws.
@@ -210,7 +230,7 @@ export async function carryOutSave(order, { deps, sessionId = null, now = Date.n
 
   const nowMs = now();
   for (const [k, v] of done) if (nowMs - v.at > SAME_ORDER_MS) done.delete(k);
-  const key = JSON.stringify([sessionId, o]);
+  const key = JSON.stringify([sessionId, { ...o, ticks_off: '' }]);
   const before = done.get(key);
   if (before) return { ...before.result, line: `${quoted(o.save)} went in a moment ago with the same order, so it's there once: ${before.said}` };
 
@@ -223,19 +243,23 @@ export async function carryOutSave(order, { deps, sessionId = null, now = Date.n
     const said = answer.replace(/^ok(?::\s*|$)/i, '') || 'saved.';
     const extra = [open, unused.length ? `${unused.join(' and ')} ${unused.length > 1 ? "don't" : "doesn't"} go with ${o.to === 'event' || o.to === 'intention' ? 'an' : 'a'} ${o.to}, so ${unused.length > 1 ? 'they were' : 'it was'} left out.` : ''].filter(Boolean).join(' ');
     const result = { in: true, look: !!extra || !/^ok\b/i.test(answer) || /⚠/.test(answer), to: o.to, tool: place.tool };
-    done.set(key, { at: nowMs, said, result });
+    const holder = /\balready in my memory\b.*?\(id: ([^)\s]+)\)/i.exec(answer)?.[1] ?? null;
+    done.set(key, { at: nowMs, said, sessionId, holder, result });
     return { ...result, line: `${quoted(o.save)}: ${said}${extra ? ` ${extra}` : ''}` };
   } catch (err) {
     return not(String(err?.message ?? err));
   }
 }
 
-/** What the Familiar reads after its saves. Only a plain "Saved." means there's nothing to look at. */
+/** What the Familiar reads afterwards. Only a plain "Saved." or "Ok, all done." means there's nothing to look at (turn-end.js). */
 export function saveReport(results) {
   if (!results.length) return '';
-  const missing = results.filter((r) => !r.in).length;
-  const lead = !missing ? (results.some((r) => r.look) ? "It's all in, and there's something to look at." : 'Saved.')
-    : missing === results.length ? (missing === 1 ? "That didn't go in." : 'None of it went in.')
-    : `${missing} of ${results.length} didn't go in.`;
+  const missing = results.filter((r) => !r.in).length, look = results.some((r) => r.look);
+  const [all, allButLook, notThat, none, some] = results.some((r) => r.change)
+    ? ['Ok, all done.', "It's all done, and there's something to look at.", "That didn't work.", 'None of it worked.', "didn't work"]
+    : ['Saved.', "It's all in, and there's something to look at.", "That didn't go in.", 'None of it went in.', "didn't go in"];
+  const lead = !missing ? (look ? allButLook : all)
+    : missing === results.length ? (missing === 1 ? notThat : none)
+    : `${missing} of ${results.length} ${some}.`;
   return `${lead}\n${results.map((r) => `- ${r.line}`).join('\n')}`;
 }
