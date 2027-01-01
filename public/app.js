@@ -13887,7 +13887,7 @@ function teScheduleMapInstance() {
       else if (e.condition === 'on_lapse') bits.push('on lapse');
       if (e.valence) bits.push(e.valence === 'harm' ? 'harms' : e.valence === 'help' ? 'helps' : e.valence);
       if (Number.isFinite(Number(e.horizon_hours))) bits.push(`~${Math.round(Number(e.horizon_hours))}h`);
-      if (e.observed) bits.push('observed'); else if (e.certainty) bits.push(`${e.certainty} certainty`);
+      if (e.observed) bits.push('observed'); else if (e.outcome === 'didnt_happen') bits.push("didn't happen"); else if (e.certainty) bits.push(`${e.certainty} certainty`);
       const verb = e.type === 'co_occurs_with' ? 'co-occurs' : (e.type || 'related');
       return `<div class="ke-graph-tooltip-title">${teEscapeHtml(verb)}</div>
         <div class="ke-graph-tooltip-sub">${teEscapeHtml(a ? (a.label ?? a.id) : e.fromId)} → ${teEscapeHtml(b ? (b.label ?? b.id) : e.toId)}</div>
@@ -13945,7 +13945,7 @@ async function teLoadScheduleMap() {
       // by valence and dash projections, and the popover can read it back.
       valence: e.payload?.valence, condition: e.payload?.condition,
       horizon_hours: e.payload?.horizon_hours, severity: e.payload?.severity,
-      certainty: e.payload?.certainty, observed: e.payload?.observed, note: e.payload?.note,
+      certainty: e.payload?.certainty, observed: e.payload?.observed, outcome: e.payload?.outcome, note: e.payload?.note,
     }));
     const { empty } = teScheduleMapInstance().setData(nodes, edges);
     if (empty) { status.textContent = 'Nothing scheduled in this window. Add events/tasks, then connect them.'; return; }
@@ -14011,7 +14011,7 @@ function teSchedOpenPopover(node, clientX, clientY) {
     if (e.condition === 'on_resolve') tBits.push('if done');
     else if (e.condition === 'on_lapse') tBits.push('if skipped');
     if (e.valence) tBits.push(e.valence === 'harm' ? 'harms' : e.valence === 'help' ? 'helps' : e.valence);
-    if (e.observed) tBits.push('observed'); else if (e.certainty) tBits.push(`${e.certainty} certainty`);
+    if (e.observed) tBits.push('observed'); else if (e.outcome === 'didnt_happen') tBits.push("didn't happen"); else if (e.certainty) tBits.push(`${e.certainty} certainty`);
     const tag = tBits.length ? ` <span class="te-edge-tag">[${teEscapeHtml(tBits.join(' · '))}]</span>` : '';
     return `<div class="ke-edge-row" data-edge-id="${teEscapeHtml(e.id)}">
       <span class="ke-edge-text">${arrow} ${teEscapeHtml(e.type)} ${arrow} <strong>${teEscapeHtml(other?.label ?? otherId)}</strong>${tag}</span>

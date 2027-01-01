@@ -46,6 +46,19 @@ export function resolveAttribution(cal = {}, attributionMap = {}) {
   return { kind: 'unassigned', ref: null, label: cal?.summary || id || '' };
 }
 
+// Google's own: public holidays, week numbers, birthdays. Nobody's to claim.
+const NOBODYS_RE = /#(?:holiday|weeknum|contacts|birthday)@group\.v\.calendar\.google\.com$/i;
+
+/**
+ * Synced calendars nobody has said anything about yet. One marked "unassigned"
+ * was asked about and answered, so it isn't in here.
+ */
+export function ownerlessCalendars(calendars = [], attributionMap = {}) {
+  const map = (attributionMap && typeof attributionMap === 'object') ? attributionMap : {};
+  return (Array.isArray(calendars) ? calendars : [])
+    .filter(c => c?.id && !c.primary && !NOBODYS_RE.test(c.id) && !ATTRIBUTION_KINDS.includes(map[c.id]?.kind));
+}
+
 /** Is this calendar marked to skip? (attribution kind 'ignore'.) */
 export function isIgnored(cal = {}, attributionMap = {}) {
   return resolveAttribution(cal, attributionMap).kind === 'ignore';

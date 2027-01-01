@@ -29,10 +29,10 @@ export const REFLECTION_LOG_FILE = path.join(LOGS_DIR, 'reflection-events.jsonl'
  * or, for one that didn't finish, { failed: true, error, retryInMs }.
  * All optional — an all-zero entry is exactly the point.
  */
-export async function appendReflectionEvent(entry = {}) {
+export async function appendReflectionEvent(entry = {}, file = REFLECTION_LOG_FILE) {
   try {
     await fsp.appendFile(
-      REFLECTION_LOG_FILE,
+      file,
       JSON.stringify({ ...entry, loggedAt: new Date().toISOString() }) + '\n',
       'utf8',
     );
@@ -40,9 +40,9 @@ export async function appendReflectionEvent(entry = {}) {
 }
 
 /** Newest first. Tolerates a missing or partly-corrupt log. */
-export async function readReflectionEvents({ limit = 50 } = {}) {
+export async function readReflectionEvents({ limit = 50, file = REFLECTION_LOG_FILE } = {}) {
   try {
-    const raw = await fsp.readFile(REFLECTION_LOG_FILE, 'utf8');
+    const raw = await fsp.readFile(file, 'utf8');
     return raw.split('\n').filter(l => l.trim())
       .map(l => { try { return JSON.parse(l); } catch { return null; } })
       .filter(Boolean)

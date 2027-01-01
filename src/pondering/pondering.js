@@ -54,6 +54,7 @@ const PONDERINGS_TOME_DESC =
 
 import { findOrCreateTomeByName, modifyTomeFile, setIntention, listIntentions, updateIntention } from '../../thalamus.js';
 import { threadRefFor } from './thread-ref.js';
+import { readOutcome } from '../schedule/predictions.js';
 
 /**
  * Keep a tell for my human as a 'said' next-contact intention (D2 step 2: one
@@ -233,7 +234,7 @@ I return ONLY valid JSON with this exact shape (no markdown fences, no commentar
 ${grounding?.planOffer?.label ? 'wants_to_save, drawn_to and intentions are all OPTIONAL' : 'wants_to_save and drawn_to are both OPTIONAL'} — I omit them or leave them [] when nothing genuine came up. Each intent carries its kind and a short summary so future-me knows what to file and where, or what I wanted to bring up.`;
 }
 
-function buildReflectionPrompt({ outcomes, existingNotes, consequenceEdges, cooccurrences, recentMissedNeeds, windowMemories, windowSeries, routineReviewSection = '', whenSection = '' }) {
+function buildReflectionPrompt({ outcomes, existingNotes, consequenceEdges, forecastRecord = '', cooccurrences, recentMissedNeeds, windowMemories, windowSeries, routineReviewSection = '', whenSection = '' }) {
   const outcomesJson = JSON.stringify(outcomes ?? [], null, 2);
   const memories = Array.isArray(windowMemories) ? windowMemories : [];
   const memoriesJson = JSON.stringify(memories, null, 2);
@@ -245,7 +246,7 @@ function buildReflectionPrompt({ outcomes, existingNotes, consequenceEdges, cooc
 
 Some of what my human's been tracking lately, lined up day by day (code did the counting — the numbers are theirs, I just read them):
 ${JSON.stringify(series, null, 2)}
-This is more ground to check a forecast or a missed-need cost against, same as the memories above: did the low mood actually show up the day after the short sleep? did the rough patch follow the skipped meals? If the shape across the days bears the cost out I can mark it observed; if it points the other way I lower my certainty; if it's quiet on the point I just haven't seen it yet. I read the pattern over days, never a single entry.
+This is more ground to check a forecast or a missed-need cost against, same as the memories above: did the low mood actually show up the day after the short sleep? did the rough patch follow the skipped meals? If the shape across the days bears the cost out, it happened; if it points the other way, it didn't; if it's quiet on the point I just haven't seen it yet. I read the pattern over days, never a single entry.
 Each ledger also carries a \`watchdog\` flag. flagged=true means it's been logged a lot more this week than its usual pace — sometimes that's just a busy stretch, but if it's maladaptive or harmful I should carefully talk about it to my human, following the instructions of my mental health tomes.` : '';
   const existing = (existingNotes && existingNotes.trim())
     ? existingNotes.trim()
@@ -285,15 +286,15 @@ I don't extrapolate from one or two events — if the pattern isn't clear I say 
 
 Consequence links I've PROJECTED onto the schedule — my forecasts, with ids:
 ${edgesJson}
-This is where I grade these forecasts. For any I can now judge — did the crash I predicted on skipping dinner land? did the calm from prepping show up? — I raise certainty on one that keeps coming true, lower it on one that doesn't, or mark it observed once I've actually seen it, never before. I keep honest score; that's how I learn.
+This is where I grade these forecasts. For any I can now judge — did the crash I predicted on skipping dinner land? did the calm from prepping show up? — I raise certainty on one that keeps coming true, lower it on one that doesn't, and give it an outcome once I know: "happened" when I've actually seen it, "didnt_happen" when its time came (time_has_come) and something shows it didn't. Hearing nothing isn't an outcome, so then I leave it out. I keep honest score; that's how I learn.${forecastRecord ? ` ${forecastRecord}` : ''}
 
 Need-windows that went unmet recently — each a real lapse in the fulfilment ledger:
 ${missedNeedsJson}
-A missed need is a fact. Whether the cost I projected for it actually followed is not, until I've seen it. So for each: did the crash, the rough next day, the low stretch show up? If I saw it, I can mark that consequence observed; if it didn't come, I lower its certainty or note it didn't land this time. I confirm or correct from what I noticed — I never assume the cost followed just because the need was missed.
+A missed need is a fact. Whether the cost I projected for it actually followed is not, until I've seen it. So for each: did the crash, the rough next day, the low stretch show up? If I saw it, its outcome is "happened"; if it didn't come, "didnt_happen", and I can lower its certainty. I confirm or correct from what I noticed — I never assume the cost followed just because the need was missed.
 
 To check "did it actually follow?" against more than the forecast, here's what I kept from the last few days (newest first; some tied to schedule items):
 ${memoriesJson}
-When I grade a forecast or a missed-need cost I check it against this — a rough stretch I recorded, a good day, a thing that went fine. If it shows the cost landed, that's evidence to mark it observed; if it shows the opposite, evidence to lower it; if it's silent, I haven't seen it yet.${trackerSeriesSection}
+When I grade a forecast or a missed-need cost I check it against this — a rough stretch I recorded, a good day, a thing that went fine. If it shows the cost landed, that's "happened"; if it shows the opposite, "didnt_happen"; if it's silent, I haven't seen it yet.${trackerSeriesSection}
 
 Pairs I've only NOTICED together so far (co_occurs_with), with counts:
 ${coocsJson}
@@ -320,7 +321,7 @@ OR, if I'm confident enough to lift something to identity, recalibrate a forecas
     "content": "What I want to remember about {{user}} and this kind of lapse — specific, grounded in the observed pattern, in my voice. Replaces the existing section if one exists under this heading; otherwise creates it."
   },
   "edge_calibrations": [
-    { "edge_id": "<id from the projected list>", "certainty": "low|medium|high", "observed": true, "note": "why I'm grading it this way" }
+    { "edge_id": "<id from the projected list>", "outcome": "happened|didnt_happen", "certainty": "low|medium|high", "note": "why I'm grading it this way" }
   ],
   "promotions": [
     { "edge_id": "<a co_occurs edge id from the noticed list>", "condition": "on_resolve|on_lapse|unconditional", "valence": "help|harm|neutral", "certainty": "low|medium|high", "note": "why I now suspect cause" }
@@ -330,7 +331,7 @@ OR, if I'm confident enough to lift something to identity, recalibrate a forecas
   ]
 }
 
-The heading must be a single markdown heading line starting with "## ". In edge_calibrations each entry needs an edge_id from the projected list plus at least one of: certainty, observed:true (only if I've genuinely seen it happen), or note. In promotions each entry needs a co_occurs edge_id from the noticed list (the rest is optional — certainty defaults to low). I leave both arrays empty when I have nothing honest to grade or promote.${routineReviewSection ? `\n\n${routineReviewSection}` : ''}`;
+The heading must be a single markdown heading line starting with "## ". In edge_calibrations each entry needs an edge_id from the projected list plus at least one of: outcome (only when I know), certainty, or note. In promotions each entry needs a co_occurs edge_id from the noticed list (the rest is optional — certainty defaults to low). I leave both arrays empty when I have nothing honest to grade or promote.${routineReviewSection ? `\n\n${routineReviewSection}` : ''}`;
 }
 
 // ── LLM call ─────────────────────────────────────────────────────
@@ -401,8 +402,8 @@ export function parsePondering(raw) {
     }
   }
   // edge_calibrations: optional recalibration of the Familiar's own
-  // projected consequence edges (raise/lower certainty, mark observed,
-  // add a note). Only kept when an entry names an edge_id AND carries at
+  // projected consequence edges (whether it came true, raise/lower
+  // certainty, add a note). Only kept when an entry names an edge_id AND carries at
   // least one valid grading field — so a malformed entry can't, say,
   // blank a payload. The caller applies these via updateScheduleEdge.
   if (Array.isArray(parsed.edge_calibrations)) {
@@ -414,7 +415,8 @@ export function parsePondering(raw) {
       if (!edge_id) continue;
       const payload = {};
       if (CERT.has(c.certainty)) payload.certainty = c.certainty;
-      if (c.observed === true) payload.observed = true;
+      if (c.observed === true) payload.observed = true;   // the old way of saying "happened"
+      else if (readOutcome(c)) payload.outcome = readOutcome(c);
       if (c.note && String(c.note).trim()) payload.note = String(c.note).trim();
       if (Object.keys(payload).length) cals.push({ edge_id, payload });
     }

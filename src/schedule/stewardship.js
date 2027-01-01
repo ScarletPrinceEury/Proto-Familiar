@@ -27,6 +27,8 @@ import { fileURLToPath } from 'url';
 import { wardLocalNowISO } from '../../relative-time.js';
 import { readWeatherMirrorSync } from '../weather/weather-mirror.js';
 import { forecastAtHour, isAdverseHour, formatItemWeather } from '../weather/weather-format.js';
+import { readCalendarCache, ownerlessCalendars } from '../gcal/gcal-attribution.js';
+import { allDayWhen } from './all-day.js';
 
 import { REPO_ROOT } from '../../repo-root.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +54,9 @@ const ANCHOR_DRIFT_MIN = 90;            // minutes of drift before I suggest ado
 const RECENT_MORNINGS = 5;
 const DOCKET_COOLDOWN_MS = 3 * DAY_MS;  // a floater I offered rests before I re-offer it
 const READINESS_COOLDOWN_MS = 6 * 3600 * 1000; // an unmet-prereq flag rests ~6h before I raise it again
+const CHECKLIST_COOLDOWN_MS = 20 * 3600 * 1000; // a checklist comes up once a day, not every turn
+const CALENDAR_ASK_COOLDOWN_MS = 7 * DAY_MS;    // whose calendar this is: a week between asks
+const TEMPLATE_READ_MS = 3000;                  // reading my checklists may not hold up a reply
 const AGENDA_CAP = 3;
 
 // ── pure time helpers ──────────────────────────────────────────────────
@@ -161,6 +166,56 @@ export function selectReadiness({ items = [], edges = [], nowMs = Date.now(), wa
   return out.slice(0, Math.max(0, max));
 }
 
+/**
+ * What's coming up with a barrier on it (outside, social, …) and nothing lined
+ * up yet: no `requires` link at all, whether done or not. Pure.
+ */
+export function selectUnprepared({ items = [], edges = [], nowMs = Date.now(), wardTimeZone = null, leadHours = 48, shownAt = {}, cooldownMs = CHECKLIST_COOLDOWN_MS } = {}) {
+  const lower = naive(wardLocalNowISO(wardTimeZone, nowMs));
+  const upper = naive(wardLocalNowISO(wardTimeZone, nowMs + leadHours * 3600e3));
+  const prepared = new Set(edges.filter(e => e?.kind === 'requires' || e?.kind === 'depends_on').map(e => e.src));
+  const seen = new Set();
+  const out = [];
+  for (const it of items) {
+    if (!it?.id || it.resolution || !it.when || !['event', 'task'].includes(it.type)) continue;
+    const w = naive(it.when);
+    if (w < lower || w > upper || prepared.has(it.id) || seen.has(it.id)) continue;
+    const last = Number(shownAt[it.id]);
+    if (Number.isFinite(last) && (nowMs - last) < cooldownMs) continue;
+    const tags = (Array.isArray(it.payload?.obstacle_tags) ? it.payload.obstacle_tags : []).map(t => String(t ?? '').trim().toLowerCase()).filter(Boolean);
+    if (!tags.length) continue;
+    seen.add(it.id);
+    out.push({ id: it.id, label: it.label ?? '(untitled)', when: w, tags, whenText: allDayWhen(it, nowMs)?.text ?? `${w.slice(0, 10)} ${w.slice(11, 16)}` });
+  }
+  return out.sort((a, b) => (a.when < b.when ? -1 : a.when > b.when ? 1 : 0));
+}
+
+/** The soonest of those one of my checklists fits, with what's on it. Pure. */
+export function matchChecklist(unprepared = [], templates = []) {
+  const byTag = new Map((Array.isArray(templates) ? templates : []).map(t => [String(t?.tag ?? '').toLowerCase(), t]));
+  for (const it of unprepared) {
+    const tags = it.tags.filter(t => byTag.get(t)?.prerequisites?.length);
+    if (!tags.length) continue;
+    const need = new Map();
+    for (const t of tags) for (const p of byTag.get(t).prerequisites) { const k = String(p).trim().toLowerCase(); if (k && !need.has(k)) need.set(k, String(p).trim()); }
+    return { ...it, tags, need: [...need.values()] };
+  }
+  return null;
+}
+
+// Marks from the last two weeks, so the state file doesn't grow forever.
+const keepRecent = (marks, nowMs) => Object.fromEntries(
+  Object.entries(marks ?? {}).filter(([, at]) => nowMs - Number(at) < 14 * DAY_MS));
+
+// What fn gives, or null when it fails or takes too long.
+async function within(ms, fn) {
+  let timer;
+  try {
+    return await Promise.race([fn(), new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
+  } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+
 // ── state I/O (never throws) ───────────────────────────────────────────
 async function readState(tomesDir) {
   try { return JSON.parse(await fsp.readFile(path.join(tomesDir, STATE_FILE), 'utf8')) || {}; }
@@ -225,6 +280,8 @@ export async function buildStewardshipBlock(opts = {}) {
     liveTurn = false, staticOnly = false, threat = { tier: 'calm' },
     settings = {}, scheduleItems = [], scheduleEdges = [], lastUserMessageAt = null,
     wardTimeZone = null, nowMs = Date.now(), tomesDir = DEFAULT_TOMES_DIR,
+    withMyHuman = false,      // it's my human talking, and nobody else reads along
+    listTemplates = null,     // thalamus templateList
   } = opts;
 
   if (staticOnly) return '';
@@ -307,6 +364,27 @@ export async function buildStewardshipBlock(opts = {}) {
     }
   }
 
+  // 2b. A checklist of mine for something coming up that has nothing lined up
+  //     (0.14.199). Only the event-adding tool ever mentioned them, so anything
+  //     synced or tagged later went without. It comes as words: applying one
+  //     puts open tasks on my human's list, so that stays my choice. My
+  //     checklists are only read when there's something they could fit.
+  if (slots > 0 && withMyHuman && typeof listTemplates === 'function') {
+    const open = selectUnprepared({
+      items: scheduleItems, edges: scheduleEdges, nowMs, wardTimeZone,
+      leadHours: readinessLeadHours, shownAt: state.checklistShownAt ?? {},
+    });
+    const c = open.length ? matchChecklist(open, (await within(TEMPLATE_READ_MS, listTemplates))?.templates) : null;
+    if (c) {
+      bullets.push(`"${c.label}" (${c.whenText}) is a "${c.tags.join('" and "')}" one, and nothing's lined up for it yet. What usually goes with that: ${c.need.join(', ')}. I go through it with them. If it should be on their list, template_apply puts it there (event_id: ${c.id}).`);
+      slots -= 1;
+      if (liveTurn) {
+        state.checklistShownAt = { ...keepRecent(state.checklistShownAt, nowMs), [c.id]: nowMs };
+        dirty = true;
+      }
+    }
+  }
+
   // 3. Docket — aging floaters, at most once per ward-local day.
   if (state.docketOfferedOn !== today && slots > 0) {
     const picks = selectDocket({ items: scheduleItems, nowMs, minAgeDays, offeredAt: state.offeredAt ?? {}, max: slots });
@@ -348,6 +426,21 @@ export async function buildStewardshipBlock(opts = {}) {
       // they get up (a busy morning puts it hours later), so the line says that.
       bullets.push(`Lately my human first writes to me around ${observed}; the day-start I open on is ${anchor}. That's when they turn up here, not always when they get up. If it's their rhythm now, I set it with set_day_start_anchor.`);
       if (liveTurn) { state.anchorSuggestedOn = today; dirty = true; }
+    }
+  }
+
+  // 6. A synced calendar nobody has told me about (0.14.199). Last in line, so
+  //    it never takes the place of anything that matters today.
+  if (slots > 0 && withMyHuman && pastAnchor && settings.gcalEnabled === true) {
+    const asked = state.calendarAskedAt ?? {};
+    const cal = ownerlessCalendars((await readCalendarCache(tomesDir)).calendars, settings.gcalCalendarAttribution)
+      .find(c => !((nowMs - Number(asked[c.id] ?? NaN)) < CALENDAR_ASK_COOLDOWN_MS));
+    if (cal) {
+      bullets.push(`I'm syncing the calendar "${cal.summary || cal.id}", and nobody's told me whose it is. I ask my human and set it with gcal_attribute_calendar (calendar_id: ${cal.id}).`);
+      if (liveTurn) {
+        state.calendarAskedAt = { ...asked, [cal.id]: nowMs };
+        dirty = true;
+      }
     }
   }
 

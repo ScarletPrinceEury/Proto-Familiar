@@ -572,6 +572,31 @@ def test_attribution_stamped_on_ingest(conn):
     assert payload["gcal_calendar_id"] == "calMom"
 
 
+def test_a_newly_named_owner_reaches_what_was_already_synced(conn):
+    # Saying whose a calendar is changes nothing in Google, so the event comes
+    # back with the same LAST-MODIFIED. The name still has to land.
+    ev = {
+        "uid": "own@g", "summary": "Choir", "start": "2099-07-02T14:00:00",
+        "end": None, "all_day": False, "recurrence": None, "location": None,
+        "description": None, "status": "confirmed", "last_modified": "2026-07-01T10:00:00",
+    }
+    nid = gcal.gcal_ingest(conn, events=[ev], calendar_id="c1",
+                           attribution={"kind": "unassigned", "ref": None, "label": None})["new"][0]
+    conn.execute("UPDATE nodes SET updated_at = '2020-01-01T00:00:00' WHERE id = ?", (nid,))
+    owner = {"kind": "villager", "ref": "v123", "label": "Sam"}
+    r = gcal.gcal_ingest(conn, events=[ev], calendar_id="c1", attribution=owner)
+    assert r["unchanged"] and not r["updated"] and not r["new"]
+    row = conn.execute("SELECT payload_json, updated_at, label FROM nodes WHERE id = ?", (nid,)).fetchone()
+    payload = json.loads(row["payload_json"])
+    assert payload["gcal_attribution"] == owner
+    assert payload["gcal_uid"] == "own@g" and row["label"] == "Choir"
+    assert row["updated_at"] == "2020-01-01T00:00:00", "naming an owner isn't news about the event"
+    # Synced without an owner given: the name stays.
+    gcal.gcal_ingest(conn, events=[ev], calendar_id="c1")
+    row = conn.execute("SELECT payload_json FROM nodes WHERE id = ?", (nid,)).fetchone()
+    assert json.loads(row["payload_json"])["gcal_attribution"] == owner
+
+
 def test_attribution_preserved_on_update(conn):
     # When an event is updated (LAST-MODIFIED changed), the attribution should
     # persist (it's in the sync-owned keys). Create, then update.

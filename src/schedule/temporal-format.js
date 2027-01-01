@@ -1,5 +1,6 @@
 import { relativeTime } from '../../relative-time.js';
 import { allDayWhen } from './all-day.js';
+import { isPrediction, isOpenPrediction, answerableAt } from './predictions.js';
 
 /**
  * Pure renderer for Unruh's temporal_context payload.
@@ -135,11 +136,32 @@ function consequenceTag(p) {
   if (p.severity === 'high') parts.push('high stakes');
   // Honesty: an observed edge is a fact; a projection wears its certainty.
   if (p.observed) parts.push('observed before');
-  else if (p.certainty) parts.push(`${p.certainty} certainty`);
+  else if (p.outcome === 'didnt_happen') parts.push("didn't happen last time");
+  if (!p.observed && p.certainty) parts.push(`${p.certainty} certainty`);
   return parts.length ? ` [${parts.join(' · ')}]` : '';
 }
 
-export function formatTemporalContext(payload) {
+// How a task or reminder of my human's turned out, for the question about a
+// forecast that hangs on it. A reminder that fired only rang.
+function howItWent(n, now) {
+  const rel = (iso) => (iso ? relativeTime(iso, now) || formatLocalTime(iso) : '');
+  const due = rel(n.when ?? n.end);
+  if (n.type === 'reminder') {
+    return n.resolution === 'fired' ? `rang ${due} (if it got done, the app can't tell)` : `was for ${due}${n.resolution ? ` [${n.resolution}]` : ''}`;
+  }
+  const acted = n.payload?.acted_at;
+  if (n.resolution === 'done') return `got done ${rel(acted ?? n.when)}`;
+  if (!n.resolution) return `was for ${due} and is still open`;
+  return due ? `was for ${due} [${n.resolution}]` : `[${n.resolution}] ${rel(acted)}`;
+}
+
+/**
+ * @param {object} payload  Unruh's temporal_context
+ * @param {{ gated?: boolean }} [opts]  gated: somebody else can read this turn.
+ *        It then asks about events only, as it always did; how my human's own
+ *        tasks went stays between us.
+ */
+export function formatTemporalContext(payload, { gated = false } = {}) {
   if (!payload || typeof payload !== 'object') return '';
 
   const blocks = [];
@@ -483,48 +505,66 @@ export function formatTemporalContext(payload) {
   // forecasts is at the one moment a forecast can be checked against what
   // actually happened — while my human can still remember the answer.
   // Pure derivation, same class as the settled-links retirement above:
-  // events with when/end in [now − 72h, now] whose consequence edges are
-  // still unobserved, rendered as questions with the edge id so the
-  // answer is actionable (schedule_calibrate_link). Capped at 3 lines;
-  // a line drops when its edge is graded observed or the window closes.
+  // forecasts whose answer could be known within the last 72h, rendered as
+  // questions with the edge id so the answer is actionable
+  // (schedule_calibrate_link). Capped at 3 lines; a line drops when it's
+  // answered either way, or the window closes. What counts as open, and when
+  // the answer can be known, is predictions.js. Events come first; my human's
+  // own tasks and reminders after them, on turns that are just theirs and mine.
   const HINDSIGHT_MS = 72 * 3600 * 1000;
-  const isUngraded = (p) => p && typeof p === 'object'
-    && (p.valence || p.condition || p.certainty) && p.observed !== true;
-  const hindsightEdges = new Map();   // node id → its ungraded consequence edges
+  const nodeById = new Map();
+  for (const n of scheduleNodes) { if (n?.id && !nodeById.has(n.id)) nodeById.set(n.id, n); }
+  const hindsightEdges = new Map();   // node id → its consequence edges
   for (const e of edges) {
-    if (!e?.id || !isUngraded(e.payload)) continue;
+    if (!e?.id || !isPrediction(e.payload)) continue;
     for (const end of [e.src, e.dst]) {
       if (!hindsightEdges.has(end)) hindsightEdges.set(end, []);
       hindsightEdges.get(end).push(e);
     }
   }
   const hindsightLines = [];
+  const askedEdges = new Set();
+  const ask = (e, how) => {
+    askedEdges.add(e.id);
+    const a = nodeLabel.get(e.src) ?? e.src;
+    const b = nodeLabel.get(e.dst) ?? e.dst;
+    hindsightLines.push(`  ${how} — I projected: ${a} → ${EDGE_VERB[e.kind] ?? e.kind} → ${b}${consequenceTag(e.payload)}. Did that follow? (edge: ${e.id})`);
+  };
+  const justAnswerable = (at) => at != null && at <= nowForLinks && nowForLinks - at <= HINDSIGHT_MS;
   const seenHindsight = new Set();
   for (const n of scheduleNodes) {
     if (hindsightLines.length >= 3) break;
     if (!n?.id || seenHindsight.has(n.id) || n.type !== 'event') continue;
     seenHindsight.add(n.id);
     const t = Date.parse(n.when ?? n.end ?? '');
-    if (!Number.isFinite(t) || t > nowForLinks || nowForLinks - t > HINDSIGHT_MS) continue;
+    if (!Number.isFinite(t) || t > nowForLinks) continue;
     // "Did that follow?" waits until an all-day entry's day is over.
     const whole = allDayWhen(n, nowForLinks);
     if (whole && whole.state !== 'over') continue;
     const nodeEdges = hindsightEdges.get(n.id);
     if (!nodeEdges?.length) continue;
     const rel = whole?.day ?? (relativeTime(n.when ?? n.end, nowForLinks) || formatLocalTime(n.when ?? n.end));
+    const res = n.resolution ? ` [${n.resolution}]` : (n.payload?.elapsed_at ? ' [never marked done]' : '');
     for (const e of nodeEdges) {
       if (hindsightLines.length >= 3) break;
-      const a = nodeLabel.get(e.src) ?? e.src;
-      const b = nodeLabel.get(e.dst) ?? e.dst;
-      const res = n.resolution ? ` [${n.resolution}]` : (n.payload?.elapsed_at ? ' [never marked done]' : '');
-      hindsightLines.push(`  ${n.label ?? n.id} was ${rel}${res} — I projected: ${a} → ${EDGE_VERB[e.kind] ?? e.kind} → ${b}${consequenceTag(e.payload)}. Did that follow? (edge: ${e.id})`);
+      const leads = e.src === n.id;   // the forecast is about what this event sets off
+      if (askedEdges.has(e.id) || !isOpenPrediction(e.payload, leads ? n : nodeById.get(e.src))) continue;
+      if (!justAnswerable(leads ? answerableAt(e.payload, n) : t)) continue;
+      ask(e, `${n.label ?? n.id} was ${rel}${res}`);
     }
+  }
+  for (const e of gated ? [] : edges) {
+    if (hindsightLines.length >= 3) break;
+    const n = e?.id && !askedEdges.has(e.id) ? nodeById.get(e.src) : null;
+    if (!n || !['task', 'reminder'].includes(n.type) || !isOpenPrediction(e.payload, n)) continue;
+    if (!justAnswerable(answerableAt(e.payload, n))) continue;
+    ask(e, `${n.label ?? n.id} ${howItWent(n, nowForLinks)}`);
   }
   if (hindsightLines.length) {
     blocks.push([
       'Recently past, not yet examined — forecasts whose moment has come:',
       ...hindsightLines,
-      "  Before I ask how one of these went, I check my recent memories and what we've said lately — if my human already told me, I do NOT re-ask like I forgot; I grade the forecast with schedule_calibrate_link (the edge id above): observed if it really happened, certainty up or down. Only if I don't know yet is asking natural, while it's still fresh.",
+      "  Before I ask how one of these went, I check my recent memories and what we've said lately — if my human already told me, I do NOT re-ask like I forgot; I grade the forecast with schedule_calibrate_link (the edge id above): outcome happened, or didnt_happen if it didn't, and certainty up or down. Only if I don't know yet is asking natural, while it's still fresh.",
     ].join('\n'));
   }
 

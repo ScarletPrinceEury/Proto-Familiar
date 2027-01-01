@@ -183,6 +183,7 @@ def schedule_get_window(
     to_ts: str | None = None,
     limit: int = 200,
     include_open_tasks: bool = True,
+    all_links: bool = False,
 ) -> dict[str, Any]:
     """I use this to read the slice of my human's schedule visible in a time window.
     I reach for it when I need to know what's happening around a specific time — what's
@@ -195,16 +196,18 @@ def schedule_get_window(
             generous for the design's "kilobytes-scale" graph.
         include_open_tasks: include tasks with no when_ts and no
             resolution (general 'to do' items). Default True.
+        all_links: every link there is, newest first, whatever `limit` says.
 
     Returns: {ok: True, nodes: [...], edges: [...], linked: [...], from, to}.
-    `edges` is the whole schedule-layer consequence graph (bounded by limit),
+    `edges` is the schedule-layer consequence graph (bounded by limit unless
+    all_links),
     and `linked` carries any edge endpoints that aren't window nodes — undated
     states, out-of-window anchors — so I can always resolve both ends of a link.
     """
     with get_conn() as conn:
         result = sched.get_window(
             conn, from_ts=from_ts, to_ts=to_ts,
-            limit=limit, include_open_tasks=include_open_tasks,
+            limit=limit, include_open_tasks=include_open_tasks, all_links=all_links,
         )
     return {"ok": True, **result}
 
@@ -1368,7 +1371,9 @@ def weather_read(location_id: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def temporal_context(now: str | None = None, mode: str | None = None, contact_since: str | None = None) -> dict[str, Any]:
+def temporal_context(
+    now: str | None = None, mode: str | None = None, contact_since: str | None = None, all_links: bool = False,
+) -> dict[str, Any]:
     """I use this to assemble my full per-message temporal context — schedule, interests,
     and session handoff in one payload. Thalamus calls this every turn so I always know
     where my human is in their day, what I care about, and what I was working on last.
@@ -1405,7 +1410,10 @@ def temporal_context(now: str | None = None, mode: str | None = None, contact_si
         base = _window_base(now)
         win_from = (base - timedelta(hours=12)).isoformat(timespec="seconds")
         win_to = (base + timedelta(days=7)).isoformat(timespec="seconds")
-        window = sched.get_window(conn, from_ts=win_from, to_ts=win_to, limit=50)
+        # all_links: every link I've made, not just 50 of them. Node asks for it
+        # on my human's own turns only; a turn with somebody else in it keeps
+        # the short view (0.14.199).
+        window = sched.get_window(conn, from_ts=win_from, to_ts=win_to, limit=50, all_links=all_links)
         # Full routine — every live phase, date-independent. The
         # Familiar needs the day's shape, not just "which phase right
         # now." current_phase still rides along separately so the

@@ -185,6 +185,13 @@ describe('enrich() brings next-contact intentions back', () => {
     assert.equal(callsOf('intention_mark_surfaced').length, 0);
   });
 
+  it('every link I made comes along in my human\'s own room only', async () => {
+    const asked = async (over) => { calls.length = 0; await thalamus.enrich('hi', { liveTurn: true, wardSpeaking: true, ...over }); return callsOf('temporal_context').map(c => c.args.all_links); };
+    assert.deepEqual(await asked(), [true]);
+    // Somebody else there who may see my human's schedule: the short view.
+    assert.deepEqual(await asked({ audience: { schedule: 'full' }, audiences: ['friends'], topicGrants: {} }), [undefined]);
+  });
+
   it('not a live turn (a prompt preview): nothing shown, nothing marked', async () => {
     calls.length = 0;
     const out = await thalamus.enrich('preview', { wardSpeaking: true });

@@ -28,6 +28,17 @@ def isolated_db(tmp_path, monkeypatch):
     yield db
 
 
+class TestAllLinks:
+    def test_only_when_asked_for(self, isolated_db):
+        with get_conn() as conn:
+            a = sched.add_node(conn, type="task", label="old chore")
+            for i in range(60):
+                b = sched.add_node(conn, type="state", label=f"state {i}")
+                sched.add_edge(conn, src=a, dst=b, kind="co_occurs_with")
+        assert len(temporal_context(all_links=True)["schedule"]["edges"]) == 60
+        assert len(temporal_context()["schedule"]["edges"]) == 50
+
+
 class TestShape:
     def test_returns_stable_top_level_keys(self, isolated_db):
         result = temporal_context()
