@@ -79,7 +79,9 @@ test('a reflection sees today, the times there are and what already comes round'
   assert.ok(seen, `it reflected: ${srv.log().split('\n').filter((l) => /ponder|reflect|Unruh/i.test(l)).slice(-8).join(' | ')}`);
   assert.ok(seen.includes(local(new Date()).slice(0, 10)));
   assert.match(seen, /- Long stretch \(\d\d:\d\d–\d\d:\d\d\)/);
-  assert.match(seen, /What already comes round:\n- Long stretch: I look at the plants\n- Little sweep: I ask about the dishes/);
+  // Set in the same second or not, so either can be first.
+  const round = seen.split('What already comes round:\n')[1]?.split('\n').slice(0, 2).sort();
+  assert.deepEqual(round, ['- Little sweep: I ask about the dishes', '- Long stretch: I look at the plants']);
   assert.match(seen, /"kind": "phase", "phase": "L/);
 });
 

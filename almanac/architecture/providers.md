@@ -265,3 +265,5 @@ of the provider work [@readiness-commit].
   rule this page's triage change was flagged under.
 - [Noticing](noticing) — the reliability pass (0.14.121) that is `connection-chain.js`'s first
   server-side caller, including the retry ladder and held-intention note built on top of it.
+- [The butler](butler) — a later consumer of `fullConnectionChain`: the butler's own connection
+  first, then the primary, then the ward's ticked fallbacks, for every find order it runs.

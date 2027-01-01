@@ -131,6 +131,7 @@ import { anyConnectionFallback, chainCaller, connectionLabel, fullConnectionChai
 import { memoryChat } from './src/memory/memory-connection.js';
 import { noteAnswered, noteNobodyAnswered } from './src/safety/unreachable.js';
 import { describeIntentionTrigger, isToDo } from './src/schedule/intention-kinds.js';
+import { allDayWhen } from './src/schedule/all-day.js';
 import { formatIntentionList } from './src/schedule/intention-list.js';
 import { findTrace } from './src/schedule/intention-trace.js';
 import { crisisResourcesText } from './src/safety/crisis-lines.js';
@@ -5493,7 +5494,11 @@ export const TOOL_EXECUTORS = {
       // discretion; mirrors the enrich() gated-context strip.
       if (ctx?.wardPrivate !== true) matches = matches.filter(m => !isSensitiveNode(m));
       const lineOf = (m, note = '') => {
-        const when = m.when ? (relativeTime(m.when, Date.now()) || m.when) : 'no time set';
+        // All day is a day, not its stored midnight. A series sits at its first
+        // date here, so that date being past doesn't make it over.
+        const whole = allDayWhen(m);
+        const when = (m.payload?.recurrence ? whole?.day : whole?.text)
+          ?? (m.when ? (relativeTime(m.when, Date.now()) || m.when) : 'no time set');
         const res = m.resolution ? ` [${m.resolution}]` : '';
         // 📅 = the calendar sync owns it (0.14.84): where an item came from is in
         // the result, so nobody has to go and check before acting on it.

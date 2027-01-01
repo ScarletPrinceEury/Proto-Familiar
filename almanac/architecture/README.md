@@ -221,6 +221,7 @@ If you're asking yourself... go to:
 - **What stops two settings writers from racing and losing an update (like a saved connection)?** → [Settings sync](settings-sync)
 - **What stops the ward's own private material from leaving a room through a relay?** → [Outgoing tripwire](outgoing-tripwire)
 - **How does a tool call that already ran avoid being run twice by a retry?** → [Turn record](turn-record)
+- **How does the Familiar look things up or save things without burning its own context?** → [The butler](butler)
 
 ## Where to go next
 
@@ -323,3 +324,5 @@ If you're asking yourself... go to:
   Thalamus's context is split into a static prefix and a depth-injected dynamic block.
 - [Domain folder layout](../decisions/domain-folder-layout) — why domain modules now live under
   `src/<domain>/` while `server.js` and a handful of cross-cutting files stay at the root.
+- [The butler](butler) — the small helper model that looks things up and files things away on
+  its own connection, offered only on the ward's own live, ward-private turns.

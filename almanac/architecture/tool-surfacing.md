@@ -290,3 +290,4 @@ before a large batch is attempted, not only discovered afterward in a held note 
 - [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits) — the decision behind the tool roster's missing-tool line.
 - [A tool that reaches outside the app never rides the fixed tool list](../decisions/external-effect-tools-never-fixed) — the decision this page's provider-name-bending section produced: settings-gated stability is not the test for the fixed list, reversibility from inside the app is.
 - request_tools — the toolbox-lid mechanism (a CORE tool always advertised) that provides recovery when surfacing trims a needed module, letting the Familiar request any module for the next round.
+- [The butler](butler) — a single tool, surfaced only on ward-private live turns, that delegates lookups to a small model on its own connection and routes saves straight to code, so those orders never cost a round through the Familiar's own, much larger context.

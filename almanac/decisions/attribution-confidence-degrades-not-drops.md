@@ -159,3 +159,6 @@ wake condition without changing any existing gate on the loop's safety-adjacent 
   memory-by-id addressing this decision's Layer 2 extends.
 - [Noticing](../architecture/noticing) — the autonomous loop whose wake conditions and toolset
   this decision's Layer 3 extends, and the ward sign-off requirement that governs any change to it.
+- [The butler](../architecture/butler) — a later writer that reuses this same downgrade: a save
+  order whose `about` is unsure gets the same `attribution_confidence` treatment rather than a
+  guessed subject or a dropped fact.

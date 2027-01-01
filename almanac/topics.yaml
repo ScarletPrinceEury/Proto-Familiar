@@ -171,3 +171,8 @@ topics:
     calls) and containing crashes, so one hang or throw can't wedge a Discord
     room, a background loop, or the whole server
   parents: [architecture]
+- slug: butler
+  title: Butler
+  description: The small helper model that looks things up and files things
+    away for the Familiar on its own connection, ward-private live turns only
+  parents: [architecture, tools, connections]

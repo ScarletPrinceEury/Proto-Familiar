@@ -101,3 +101,5 @@ from the Discord console only, not from the web UI.
 - [Providers and connection readiness](../architecture/providers) — what a call site does with
   the connection this routing mechanism resolves: URL resolution, the keyless-local readiness
   gate, and the safety implication for silence-triage.
+- [The butler](../architecture/butler) — `butler` is one of the entries in `FEATURE_CONNECTIONS`,
+  letting the ward bind the butler's own lookups to a connection separate from primary chat.

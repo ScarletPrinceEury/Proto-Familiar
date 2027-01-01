@@ -230,6 +230,12 @@ test('the manual covers identity, care facts and checking what I did, with real 
   for (const label of ['Identity canary stamps', 'Check stamps']) {
     assert.ok(canary.content.includes(label) && html.includes(label), `"${label}" is named and real`);
   }
+  // 0.14.194: what a full list of intentions stops, and what it doesn't.
+  const list = find('list is full');
+  assert.ok(list, 'the intentions entry exists');
+  for (const label of ['Open intentions my Familiar can hold', 'Standing rounds per part of the day']) {
+    assert.ok(list.content.includes(label) && html.includes(label), `"${label}" is named and real`);
+  }
   // 0.14.135: my face (avatar piping).
   const face = find('your face');
   assert.ok(face, 'the face entry exists');

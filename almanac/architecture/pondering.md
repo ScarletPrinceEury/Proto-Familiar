@@ -41,6 +41,9 @@ sources:
   - id: claude-md
     type: file
     path: CLAUDE.md
+  - id: project-sitting-js
+    type: file
+    path: src/pondering/project-sitting.js
 ---
 
 # Pondering
@@ -125,6 +128,56 @@ context, and it runs read-only and code-bounded for that reason — see
 [Browser milestone: guardrails in code, not prompts](../decisions/browser-guardrails-in-code)'s
 Pass 4 section for why the loop hands the model no tool surface at all, only the ability to name
 what it wants looked up.
+
+## Sittings: free time with tools, not just a thought (0.14.171)
+
+A `free_time` intention — [Unruh](unruh)'s name for a project of the Familiar's own, such as
+"merge these notes together" — used to come up only as an ordinary pondering topic, and a
+pondering tick is one writing step with no tool access at all. Reflecting on the same project
+every day for a week could produce a week of thoughts about merging the notes and never actually
+merge them, because thinking about a project and doing it were the same kind of tick
+[@project-sitting-js].
+
+`src/pondering/project-sitting.js`'s `runSitting()` lets a pondering tick become a **sitting**
+instead: a turn with the Familiar's own tools, spent on one project it picks, that ends by saying
+where it got to. It reuses noticing's own bounded tool loop (`runNoticingToolLoop`), so a sitting
+runs under the same deadlines and round budget a background tool turn already has, rather than a
+second hand-tuned budget [@project-sitting-js]. `sitting_result` is the one tool a sitting must
+call to record what happened, with three outcomes: `done` closes the project outright, `progress`
+keeps a note of what was done and where to pick up next time, and `blocked` keeps what it is
+waiting for and stops the project from taking another turn until that clears [@project-sitting-js].
+A sitting cut off mid-way (by the deadline or round budget) or one that forgot to call
+`sitting_result` still keeps what it did — its last words become the `progress` note — following
+[Engineering conventions](../reference/engineering-conventions)' RULE B: a real side effect is
+never silently lost just because the turn ran out of room to describe itself.
+
+**Sittings take the place of ponderings, they do not add to them.** `sittingDue()` is a pure gate:
+up to `projectSittingsPerDay` (ward-configurable, default 2, 0–8, 0 disables the feature and
+`free_time` projects go back to being pondered only) replace that many ordinary pondering ticks a
+day, spaced at least a few hours apart so a day's allotment cannot all fire in one morning, and
+never while threat is `high` or `severe` — free time waits for a calmer moment, the same
+crisis-defer posture [Autonomous loops](autonomous-loops) gives warm reach-out and needs tracking
+[@project-sitting-js]. `sortProjects()` picks which project a sitting opens with: a project left
+`progress` partway through comes first so things actually finish, then whichever open project has
+waited longest; the same project three sittings running steps aside for another so one project
+cannot monopolize every slot [@project-sitting-js]. "Done" is refused when nothing but bookkeeping
+calls (`intention_list`, `request_tools`, and the like) ran in the sitting — closing a project
+still requires having actually worked on it, not just looked at it [@project-sitting-js].
+
+**One result told once.** `noteSitting()` records the outcome and holds it for the Familiar's next
+live turn with the ward; `takeWorkedOnBlock()` renders a `[What I worked on since we last talked]`
+block exactly once and clears what it held, so a sitting's result is reported once in the next
+conversation and then listed permanently in the Loops & logs panel rather than repeated turn after
+turn [@project-sitting-js].
+
+**A crash fixed on the way.** Shipping this feature surfaced an existing `thalamus.js` bug: with
+[Phylactery](phylactery) down, a live turn in the ward's own room could end the whole server
+process. `enrich()` awaited something between starting its parallel lookups and attaching the
+listener for their failure, so a rejection in that gap had nothing catching it and became an
+unhandled rejection. The fix reorders the attach-then-await so every lookup's failure is caught,
+and an unheard rejection is logged instead of crashing the process — closing the same class of gap
+[Autonomous loops](autonomous-loops) names `Promise.allSettled` and the never-throw contract as
+existing to prevent.
 
 ## A second creation path for villager tells (0.12.15)
 
@@ -299,6 +352,8 @@ Ponderings are not written to Phylactery, the canonical store, because they are 
 
 ## Related
 
+- [Unruh](unruh) — where `free_time`, `practice`, and `wish` intention kinds are stored, and the
+  said-check mechanism that judges what the Familiar's surfacings actually led to.
 - [Autonomous loops](autonomous-loops) — the full list of loops, their cadences, and off-switches.
 - [Memory and knowledge](memory-and-knowledge) — Phylactery's daily-to-yearly consolidation
   ladder that the pondering-tome digest above deliberately mirrors in shape but keeps separate

@@ -302,3 +302,4 @@ stand-down at elevated threat was the first gap in the delivery chain.
 - [Plain facts about limits, never a verdict](../decisions/plain-facts-about-limits) — the voice rule the held-intention note and `retired-limits.js` both follow when reporting a provider outage back to the Familiar.
 - [Batch deletes](../reference/batch-deletes) — the `thread`-filtered bulk-drop that reuses `threadRefFor`, the same ref the tells-delivery fix above joins new thoughts onto a waiting tell with.
 - [Pondering](pondering) — where a tell is first created (`storeTellAsIntention`), as a `'said'` on-next-contact intention.
+- [Unruh](unruh) — the said-check mechanism that judges, by the Familiar's own words, whether a `'said'`-closing intention and a ward-agenda item it had in view were actually brought up.
