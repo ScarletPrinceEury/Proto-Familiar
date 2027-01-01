@@ -56,6 +56,18 @@ sources:
   - id: text-normalize-js
     type: file
     path: src/util/text-normalize.js
+  - id: unreachable-js
+    type: file
+    path: src/safety/unreachable.js
+  - id: crisis-lines-js
+    type: file
+    path: src/safety/crisis-lines.js
+  - id: connection-chain-js
+    type: file
+    path: src/util/connection-chain.js
+  - id: crisis-contacts-js
+    type: file
+    path: src/safety/crisis-contacts.js
 ---
 
 # Safety Spine
@@ -230,7 +242,7 @@ shaped this framing.
 ## Escalating: cerebellum.js
 
 When triage decides to involve a trusted contact, the human is contacted first and the
-trusted-contact webhook only fires if the acknowledgement deadline passes with no response —
+trusted-contact delivery only fires if the acknowledgement deadline passes with no response —
 `CONTACT_ESCALATION_DELAY_MS` sets that window per tier: 30 minutes for severe, 2 hours for
 high, 6 hours for moderate [@cerebellum] [@unruh-design]. The acknowledgement clock starts
 at the first *confirmed* push delivery of the check-in, not at enqueue time, because the
@@ -241,6 +253,36 @@ escalation indefinitely [@architecture-doc]. `contactDeadlineFor()` and
 `CONTACT_ESCALATION_DELAY_MS` are named explicitly among the files requiring human sign-off
 for behavioral changes [@claude-md]. Confirmed-delivery-over-enqueue-time was the answer settled
 on when this exact tradeoff was raised in review [@fable-review-conversation].
+
+**Trusted contacts can be picked from the Village, not just configured as a webhook
+(0.14.185, ward-signed).** `settings.trustedContacts` now accepts an entry that names a
+`villagerId` instead of only a webhook URL; a person picked this way receives the escalation as
+a Discord DM from the Familiar's own bot, kept afterward in the Familiar's ordinary conversation
+with them, with no webhook needed at all [@crisis-contacts-js]. Webhook-configured contacts keep
+working exactly as before — the two entry shapes coexist on the same list, and when a contact
+exists twice (an old webhook entry plus a Village pick for the same person), the Village pick is
+used [@crisis-contacts-js]. A villager's own audience/category circle has no bearing on this list
+whatsoever: being in a Village circle, even the "Emergency Contacts" one, adds nobody to
+`trustedContacts` by itself — that circle only narrows which names the ward sees first in the
+picker UI, it is never itself a grant of trusted-contact status [@crisis-contacts-js]. This is the
+same read/write asymmetry [Trust tiers gate reads, not writes](../decisions/trust-tiers-gate-reads-not-writes)
+describes for Village categories generally, applied to the one list in the codebase where a
+category boundary could otherwise have been mistaken for a safety-critical grant.
+
+A contact is found by the exact name stored on the trusted-contact entry first; only when nobody
+on the list answers to that exact name do the person's other Village names (nicknames, linked
+account handles) count, through the same shared lookup described in [Village name
+resolution](village-name-resolution) [@crisis-contacts-js]. This lookup only ever matches someone
+already on the list — it cannot add anyone — and when a spelled name could mean two entries on
+the list, it resolves nobody and names who it could have meant, the same ambiguous-match
+discipline that module uses for relays [@crisis-contacts-js]. A safety check that names somebody
+it cannot place now says so in its own log line instead of only printing to the console, so a
+silent contact-resolution failure during an actual escalation is not invisible after the fact
+[@crisis-contacts-js]. The ward's keep-between-us list (see [Outgoing tripwire](outgoing-tripwire))
+is swapped into crisis messages the same way it is into any other outbound text, but it is never
+allowed to hold a crisis message back outright — redaction only, never a block, for this one
+category of outbound text. None of this changes *when* or *whether* the Familiar reaches out; it
+only changes how a reach-out that was already decided gets delivered.
 
 **Slice provenance (0.12.1-alpha, PR #427):** the triage prompt's "recent conversation" block
 used to label every `user` turn with the ward's own name, even when the slice came from a
@@ -258,6 +300,10 @@ lets the caring spine run on a keyless local model with no other change to tier 
 cool-downs, or the `wait` default, and it was flagged to the ward as its own sign-off item
 precisely because it touches triage's connection-acceptance behavior. See
 [Providers and connection readiness](providers) for the readiness gate itself [@providers-js].
+A single triage look is bounded at 6 minutes (`TRIAGE_TOTAL_TIMEOUT_MS`) across every connection
+in its own widened chain (`fullConnectionChain`) [@connection-chain-js], not per connection, so
+widening how many connections triage may try never widens how long a ward can wait on one look
+[@cerebellum].
 
 **No covert contact** is structural, not a convention the Familiar is asked to honor: every
 message `deliverToTrustedContact()` sends out is *also* mirrored into the human's own outbox
@@ -269,6 +315,35 @@ them out of spiraling thoughts and, unscripted, soothing them with cute animal f
 the first reported case of the safety spine and the
 [devoted-companion](../concepts/devoted-companion) bond producing a real crisis outcome outside
 development [@engagement-conversation].
+
+## When nothing answers: the app's own outage notice (0.14.168–0.14.169)
+
+A failed safety check looks exactly like a calm one from the outside: nothing arrives, and a
+ward reading silence cannot tell "the Familiar judged this was fine" from "every connection that
+could have judged it was down." `src/safety/unreachable.js` closes that specific ambiguity,
+ward-approved: when a safety check, or a reply to the ward on Discord, in a call, or on the web,
+has failed on every connection in the widened chain (`fullConnectionChain`, see [Providers and
+connection readiness](providers)), the app tells the ward itself — no model is involved, the
+text is built in code and goes out like any outbox item, as a web banner and a Discord message
+[@unreachable-js]. It fires once when the outage starts, with each connection's own failure
+reason; once more, carrying the crisis resources, at high or severe concern — either already
+elevated when the outage starts, or crossing that line while the outage is already on; and once
+when a connection answers again, naming how long it was out [@unreachable-js].
+
+The state survives a restart (`tomes/.unreachable.json`), so a crash mid-outage neither repeats
+the start notice nor forgets to say it is over, and a background probe asks the same connections
+again every 10 minutes for the first hour, then every 30, so "it's back" does not wait for the
+next message someone happens to send [@unreachable-js]. It never contacts anyone but the ward.
+Off with settings `unreachableAlertEnabled: false`, or hard-off with
+`PROTO_FAMILIAR_UNREACHABLE_ALERT_DISABLED=1`.
+
+**Crisis resources now have one source.** `src/safety/crisis-lines.js`'s `crisisResourcesText`
+is the text the `show_crisis_resources` tool, its own route, and the unreachable alert above all
+send, rather than each keeping its own copy [@crisis-lines-js]. It orders the ward's own country
+first — guessed from `wardTimeZone`, covering Germany, Austria, Switzerland, the US, UK, and
+Australia — specifically so the number that actually works for the ward is not the fourth line
+down; every other line always follows regardless, because a time-zone guess is never a reason to
+drop a line a ward in a different country might still need [@crisis-lines-js].
 
 ## Reported over-triggering
 
@@ -366,7 +441,17 @@ itself, which no ward setting can reach around [@voice-audio-tags] [@future-feat
   regex-floor-plus-future-ML-second-opinion defense modeled on this page's crisis-detection
   shape, but for adversarial input into memory rather than ward distress.
 - [Providers and connection readiness](providers) — the connection-readiness gate silence-triage
-  now shares with every other LLM call site, and why that change needed its own ward sign-off.
+  now shares with every other LLM call site, why that change needed its own ward sign-off, and
+  the widened connection chain (`fullConnectionChain`) the unreachable alert above is built on.
 - [Slice provenance is captured at the read, never reconstructed on recall](../decisions/slice-provenance-captured-at-read)
   — the fix that makes triage's recent-conversation block state who actually spoke, instead of
   labelling every turn as the ward's own.
+- [Village name resolution](village-name-resolution) — the shared nickname-aware lookup trusted
+  contacts now reuses, and the relay-logging mechanism that gives a failed delivery attempt a
+  trace even outside the safety path.
+- [Outgoing tripwire](outgoing-tripwire) — the keep-between-us-list redaction this page's
+  trusted-contact delivery shares, and why that list may redact a crisis message but never block
+  one outright.
+- [Trust tiers gate reads, not writes](../decisions/trust-tiers-gate-reads-not-writes) — the
+  general rule that a Village category is a read-side grant only, applied here to why an
+  "Emergency Contacts" circle cannot itself add anyone to `trustedContacts`.

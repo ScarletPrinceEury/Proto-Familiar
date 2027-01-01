@@ -234,3 +234,7 @@ like every other feature job [@app-js]. Every order that ran is logged to
   memory is about.
 - [Unruh](unruh) — owns `schedule_find`, `schedule_add_reminder`, `schedule_add_task`, and
   `schedule_add_event`, the tools a save order to `reminder`, `task`, or `event` actually calls.
+- [Content-Based Memory Gating](content-gating) — the retroactive re-tagging loop that is the
+  other consumer of `just_us`: a memory this page's `just_us` flag locks is permanently excluded
+  from that loop's review, the one way a privacy decision made at write time binds a decision made
+  later.

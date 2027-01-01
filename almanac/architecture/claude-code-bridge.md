@@ -137,9 +137,13 @@ fixed speaker":
 - **The turn rides the same seam every other surface uses.** `/api/chat` is
   called over loopback with `sessionAudience: 'ward-private'` (this is the
   ward's own instance acting on their behalf, not a third party), the chat
-  connection's own reasoning effort, `max_tokens: 8000`, and a 9-minute bound
+  connection's own reasoning effort, the ward's own
+  reply cap as `max_tokens` (8000 at least), and a 9-minute bound
   (`BRIDGE_TURN_TIMEOUT_MS`) because a high-effort thinking model can take
   minutes and a turn may run several tool rounds [@claude-code-bridge-js].
+  Until 0.14.195 that bound never applied: Node's `fetch` gave up after five
+  minutes. Both ends ask through `src/util/patient-fetch.js` now; see
+  [Engineering conventions](../reference/engineering-conventions).
   Nothing about tool execution, enrichment, or prompt assembly was
   special-cased for this caller.
 - **Tool composition reflects the same gate.** `message_claude_code` (the tool

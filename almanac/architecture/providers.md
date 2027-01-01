@@ -48,6 +48,12 @@ sources:
   - id: models-gone-js
     type: file
     path: src/util/models-gone.js
+  - id: unreachable-js
+    type: file
+    path: src/safety/unreachable.js
+  - id: memory-connection-js
+    type: file
+    path: src/memory/memory-connection.js
 ---
 
 # Providers and Connection Readiness
@@ -231,6 +237,57 @@ closes this specific case [@models-gone-js]:
 error) is logged and the call still proceeds with whatever was already decided for this run
 [@models-gone-js].
 
+## Widening the chain: every saved connection, not just the fallback order (0.14.168)
+
+`connectionChain`/`chainCaller` (above) answer "move to my human's own fallback order when this
+one fails." That order can be empty, and when it is, a used-up plan or a dead provider silences
+every call that only knew the one connection — even with other saved, working connections sitting
+right there. `fullConnectionChain(settings, first, { others = true })` is the ward-decided widening:
+`first`, then the main connection, then the ward's own fallback order, then — with `others` —
+every other saved connection, the ones on a different provider than `first` tried before the ones
+on the same provider, since a used-up plan or an outage usually takes the whole provider down at
+once [@connection-chain-js]. Unlike `connectionChain`, an unready `first` is skipped rather than
+making the whole chain empty; a connection whose model the provider retired (see "A retired model
+is passed over" above) is passed over the same way; and two entries that would send an identical
+request (same provider, model, address, key) count once [@connection-chain-js].
+
+`others` is false for calls that should stay inside the ward's own circle of saved connections —
+memory work (below) never reaches into connections the ward set up for their own turns or safety
+checks — and true for a call that must not end in silence for the ward themselves
+[@connection-chain-js]:
+
+- **Discord.** The ward's own turns walk the whole widened chain; a villager's or an ambient turn
+  stops at the main connection and the ward's own fallback order, never reaching into connections
+  the ward never meant a stranger's message to use [@discord-gateway-js]. The walk is sticky
+  (`chainCaller`), so tool rounds that already ran are never re-run on the next connection, and
+  `conn` itself follows whichever one answered, so the outgoing room gate and the turn log see the
+  connection that is actually up. A connection that cannot see swaps in picture stand-ins for the
+  one the first connection was prepared with, message for message, rather than sending it live
+  images blind. When nothing in the chain answers a message meant for the ward, the ward reads
+  what each connection actually said — never a connection's name in a shared room, which stays
+  the ward's own business [@discord-gateway-js].
+- **Voice calls and triage** get the same widened chain; see [Safety spine](safety-spine) for the
+  6-minute bound silence-triage puts over the whole widened walk, and for the app's own message to
+  the ward when every entry in the chain fails [@unreachable-js]. A voice turn keeps its 90-second
+  limit over all connections together, and a turn whose tools already ran is not started again.
+- **Memory work** gets a narrower version scoped to the ward's own saved connections, covered next.
+
+## Memory work falls back too, inside the ward's own connections (0.14.179)
+
+Saving memories, catching promises made in chat, the said-check, logging tome contents, and tome
+sorting each used to run on one connection the ward picked for memory work specifically; when that
+one was used up, each of those jobs failed until it reset, even with a working main connection
+saved right there. `src/memory/memory-connection.js`'s `memoryConnections(settings, first)` calls
+`fullConnectionChain(settings, first, { others: false })` — the main connection, then the ward's
+own fallback order, but never the ward's other saved connections, which exist for the ward's own
+turns and safety checks rather than for background memory jobs [@memory-connection-js].
+`memoryCaller` wraps `chainCaller` with `worthy: () => true` (any failure, including a refused key,
+moves on — either way that connection gave no usable answer) and names every connection tried in
+the thrown error when none answers; `memoryChat` is the one-call convenience built on top, using
+`callProviderChat` per [Engineering conventions](../reference/engineering-conventions) RULE A
+[@memory-connection-js]. Off with settings `memoryFallbacksEnabled: false`, which makes memory work
+wait for its own connection exactly as it used to.
+
 ## Safety implication: triage can run on a keyless local model
 
 `cerebellum.decideTriageViaLLM` — the silence-triage deliberation that decides whether the
@@ -257,7 +314,8 @@ of the provider work [@readiness-commit].
   rule `modelGoneNotice`'s one-time ward note follows.
 - [Ward Discord console](ward-console) — the `!connection` menu that edits `primaryConnectionId`,
   per-feature routing, and `reasoningEffort`, all read back through `providers.js` at call time.
-- [Safety spine](safety-spine) — the triage deliberation this page's readiness gate now covers.
+- [Safety spine](safety-spine) — the triage deliberation this page's readiness gate now covers,
+  and the unreachable-alert mechanism built on the widened chain above.
 - [Exact values are code's job](../decisions/exact-values-in-code) — the general rule
   `normalizeBaseUrl` applies to a ward-typed base URL.
 - [Engineering conventions](../reference/engineering-conventions) — RULE A (every LLM call site

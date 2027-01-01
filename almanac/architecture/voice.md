@@ -125,6 +125,9 @@ sources:
   - id: no-real-models-dir-test
     type: file
     path: tests/no-real-models-dir.test.mjs
+  - id: audio-worker-host-js
+    type: file
+    path: src/voice/audio-worker-host.js
 ---
 
 # Voice
@@ -449,6 +452,18 @@ stopped before a new one starts so two engines never hold models in memory at on
 hook the way [Phylactery](phylactery) is — unlike Phylactery, `pocket` is optional, and
 downloading 600 MB because someone ran `npm start` would be hostile on a nearly-full laptop
 [@architecture-doc].
+
+### A stale worker's exit must not cancel the next worker's request (0.14.178)
+
+`audio-worker-host.js` supervises the running worker process through a single `proc.on('exit', ...)`
+handler. Turning voice off and straight back on can start a new worker before the old one has
+actually finished dying, and the old process's exit event can arrive after the new one is already
+running — so the old handler, left unguarded, would call `failPending()` against requests that
+belong to the *new* worker, failing them for no reason the ward or the Familiar caused. The
+handler now checks `child !== proc` first and returns immediately when the process reporting its
+exit is not the one currently tracked as `child`; a worker that was already let go (a deliberate
+stop, or an idle unload) is ignored once superseded, and only the current worker's exit can fail
+pending requests or trigger a restart [@audio-worker-host-js].
 
 ### Reliability: pocket falling back to sherpa instead of going silent
 

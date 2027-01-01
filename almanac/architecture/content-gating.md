@@ -35,6 +35,12 @@ sources:
   - id: discord-gateway-js
     type: file
     path: src/discord/discord-gateway.js
+  - id: others-business-js
+    type: file
+    path: src/village/others-business.js
+  - id: about-whom-js
+    type: file
+    path: src/memory/about-whom.js
 ---
 
 # Content-Based Memory Gating
@@ -250,6 +256,64 @@ general move as the cache-stable-prompts work elsewhere in the codebase (see
 [Prompt-cache-aware context ordering](../decisions/prompt-cache-aware-context-ordering)): a
 block that grows without bound and rides every turn regardless of whether anything changed is
 replaced by a short per-turn summary plus an on-demand tool for the full detail.
+
+## A privacy gate has to be checked against real data, not just logic (0.14.183)
+
+The retroactive re-tagging loop shipped several fixes together after the gap between its
+intended design and what it actually did on real notes was checked against the data rather than
+only reasoned about in the abstract.
+
+**Whole notes, not their first 500 characters.** The loop originally read `FIRST_LINES_CHARS`
+(500) of each candidate, so a long note or a rolled-up weekly/monthly/yearly summary was judged
+on its opening lines alone — the Familiar could decide to open a note it had never actually read
+past the first couple of sentences of [@content-regate]. `selectBatch` now takes whole notes up to
+`NOTE_MAX_CHARS` (40,000 characters) each, closing a batch by total size rather than by count, and
+any note already opened under the old first-lines behavior gets one second look so it is judged on
+its full content before the fix is trusted [@content-regate]. Summaries at every rollup tier and a
+plain day's journal are excluded from candidates entirely — a summary necessarily compresses facts
+about more than just the ward, so no single topic tag could ever describe it accurately
+[@content-regate].
+
+**A name in a note is not, by itself, a reason to keep it shut — but the person's own settings are
+read first, in code, before the Familiar's judgment runs at all.** `src/village/others-business.js`
+(0.14.183) encodes the order explicitly: a villager's Village-entry "Memory consent: Never" for
+that kind of fact locks the note to `ward-private` outright; an explicit "Disclosure" setting for
+that kind sends it to exactly the circle the person named; only when *neither* is set does the
+Familiar's own judgment about whether the note tells someone else's own business apply, and an
+unclear or unnamed case defaults to staying private [@others-business-js]. This is the concrete
+instance of the general lesson this ingest's own source material states directly: check a privacy
+gate against the real data before shipping it, because a name alone locking everything means the
+Familiar effectively forgets its own friends in the rooms where it actually meets them, while
+the wrong default in the other direction leaks somebody's stated "never." Both directions were
+real failure modes this fix had to hold apart at once.
+
+**A private fact about somebody outside the Village is not a fact about the ward.** A name that
+isn't in the Village drops out of a fact's subjects, so such a fact used to look like one about
+the ward alone, which the content rules may share. `tellsTheirBusiness` in `memorization.js`
+catches it: when the extractor says the fact tells somebody else's business, or doesn't say and
+the fact is of a private kind and names somebody who isn't in the Village, it is stored
+`ward-private` and waits for this loop's proper look [@memorization-js]. A made-up character's
+business is nobody's [@memorization-js].
+
+**The candidate query was silently starving itself.** Selection fetched the newest 40 ward-private
+facts and dropped the already-reviewed ones from that fixed window afterward, so once 40 or more
+of the newest facts had already been judged, the query returned nothing further to review even
+though older, never-reviewed facts still existed — the loop looked finished when it was actually
+stuck [@content-regate]. The store now excludes already-reviewed ids from the query itself, before
+the limit is applied, so the window of 40 is 40 actually-new candidates rather than 40 recent ones
+regardless of review state [@content-regate].
+
+**A fact set private by hand is treated as judged, not as an open question.** `settlePrivate(id)`
+marks an id reviewed when the ward sets a memory private in the Knowledge editor, and when the
+Familiar takes one back with `keep_memory_private`, so it isn't offered for judgment again on a
+later tick [@content-regate]. Together with `just_us` (see [The butler](butler)'s "Who a saved
+memory is about, and what stays private" section) that makes two ways for a privacy decision to
+stick: one while saving, one afterwards. Who a memory is about is recorded separately
+(`source_json.about`) and locks nothing by itself [@about-whom-js].
+
+**Graceful degradation when an answer can't be parsed.** A batch whose LLM judgment comes back
+unreadable retries at a smaller batch size rather than failing the whole tick outright, and a note
+that still cannot be judged after that stays private rather than defaulting open [@content-regate].
 
 ## Invariants
 

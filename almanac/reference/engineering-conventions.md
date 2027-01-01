@@ -134,6 +134,18 @@ sources:
   - id: no-real-models-dir-test
     type: file
     path: tests/no-real-models-dir.test.mjs
+  - id: claimed-actions
+    type: file
+    path: src/util/claimed-actions.js
+  - id: busy-file-js
+    type: file
+    path: src/util/busy-file.js
+  - id: turn-end-js
+    type: file
+    path: src/util/turn-end.js
+  - id: patient-fetch-js
+    type: file
+    path: src/util/patient-fetch.js
 ---
 
 # Engineering Conventions
@@ -562,6 +574,36 @@ corollary [Phylactery](../architecture/phylactery) names when it explains why Ph
 `_call_llm` is safe using the plain reasoning-content fallback: consolidation output is the
 Familiar's own private notes, never a user-facing reply, so the corollary does not apply there.
 
+**A retry that checks a claim must never silently become the reply (0.14.118–0.14.175).**
+`src/util/claimed-actions.js`'s `unbackedClaims` gate watches the round that would end a turn: no
+tool ran at all this turn, tools were on offer, and the reply's own words announce or claim a
+tool-shaped action ("Re-filed.", "let me save that…") that, because no tool ran, cannot have
+happened. Seen live three times on the Claude Code bridge, including one reply naming a tome
+entry id that did not exist — nothing was saved, and the app only said so on the *next* turn,
+by which point the ward or the bridge had already taken the claim at its word. The fix gives the
+Familiar one extra round with `CLAIM_CHECK_NOTE`, tools still on, to either make the call for
+real or say `[as is]` if the words were about something already done or just a manner of
+speaking [@claimed-actions]. From 0.14.118 through 0.14.174, both tool loops sent only the
+*answer to that check* as the turn's reply — so a model that answered `[as is]` or added a short
+aside lost its own original reply outright, and on Discord the aside itself went out to a shared
+room in its place. `withKeptReply(kept, answer)` is the fix: the original reply is held and
+always goes out first, word for word, with anything else the retry round wrote appended behind
+it; `[as is]` (or a quote of the same reply back) adds nothing extra [@claimed-actions]. Matching
+is also narrowed in the same pass so a quoted or backtick-fenced phrase — the ward's own words
+pasted back, not something the Familiar is claiming — never trips the check [@claimed-actions].
+The general lesson generalizes past this one gate: a verification retry built to double-check a
+reply must compose with that reply, never replace it outright, or the check becomes more
+dangerous than the thing it was built to catch.
+
+**The vocabulary itself has to know every way of saying "opening it" (0.14.174).** The gate's
+claimed-action patterns covered saving, filing, and reading but not a reply that only said
+"opening it now," "let me pull the file tools," or "let me see what's in my folder" — so a reply
+that merely described opening a file, with no tool call behind it, passed the check outright. The
+fix adds an `OPENABLE` pattern group (tools, files, folder, logs, entry, tome, report, list) and
+matches it against "opening/pulling up/looking up … now/first" and "let me pull/grab/get/open the
+…" phrasings, while leaving "rereading it now" unmatched since that reads as ordinary chat, not a
+claimed action [@claimed-actions].
+
 **RULE B — budget exhaustion is never silence.** Every cap, limit, timeout, or retry ceiling
 must define, before it is built: what the ward sees, what the Familiar is told (its own tool
 result must record that an action did not run — a dropped cutoff manufactures confident
@@ -956,6 +998,18 @@ through `unruhResult` against a real raise rather than a stub; `bumpInterest` �
 Python venvs are absent (CI without Python), so a missing toolchain never reddens the suite
 [@mcp-smoke-test].
 
+**A skip on failure is not a check.** The suite's own `available` probe is scoped correctly — it
+skips only when Unruh itself never answers, which is the "no Python toolchain" precondition. The
+`getMemoryHealth` test (above) skips on a wider condition: any falsy, `ok:false`, or
+`dedup_mode:'unknown'` result, meant to catch "Unruh is up but Phylactery specifically is not."
+That wider condition also matches what a *genuinely installed* Phylactery returns while its first
+call after a fresh start is still hanging on Windows (see [Phylactery](../architecture/phylactery)'s
+stdin fix, 0.14.192) — from the test report, a real bug and "Phylactery just isn't installed here"
+read identically, and the skip reported green either way while the hang went unnoticed. The
+general lesson: a skip meant to cover one precondition (a dependency being absent) must not be
+phrased as a wider "anything went wrong" condition, or it silently absorbs the exact failure a
+test exists to catch.
+
 Isolating the test from dev data required a store override: `UNRUH_DB_PATH` and
 `PHYLACTERY_DB_PATH` relocate each server's sqlite file, read in `default_db_path()` on both the
 Unruh and Phylactery sides, and forwarded into the spawned child's environment by
@@ -1091,3 +1145,47 @@ already did. The general rule: a test's dependency on on-disk state must be inje
 directory parameter, an env override, a constructor argument), and a repo-wide grep-shaped check
 is a cheap way to enforce "never touch the real one" for any directory where the running app's
 own data and the test's throwaway fixtures could otherwise collide.
+
+## An empty last message is not always a missing answer (0.14.176)
+
+Thinking models sometimes leave their answer in the reasoning field, so an empty reply falls back
+to it. That is right only while nothing has been said yet. A turn that answers and files something
+in one go often ends on an empty message, because there is nothing left to say, and the fallback
+then sent the model's thinking out as a second reply. `emptyEnding` (`src/util/turn-end.js`)
+decides it for both tool loops: once words went out in a turn the fallback is off. After filing,
+the turn just ends. After a lookup, a message to someone or a save that failed, there is one
+closing round for words [@turn-end-js]. A loop whose words nobody reads passes `background: true`.
+
+## Every layer has a time limit, and the shortest one wins (0.14.195)
+
+A long turn over the Claude Code bridge was cut off after five minutes although the bridge waits
+nine and the script that calls it ten. Node's built-in `fetch` gives up after 300 seconds without
+response headers, whatever the caller's own limit is, and a whole turn with tools sends nothing
+until it is done. `src/util/patient-fetch.js` is for loopback calls with a deadline of their own:
+only the caller's signal ends the wait [@patient-fetch-js]. When raising a limit, look for a shorter
+one underneath, and try it once with a real wait that is longer than the old limit.
+
+## Windows: a busy file is not an empty one (0.14.169, 0.14.176)
+
+Every state file (settings, the outbox, a session log, the unreachable-alert state, and more) is
+written by the same shape: write the whole thing to `<file>.tmp`, then rename it over the real
+file. On Windows, that rename throws `EPERM`/`EACCES`/`EBUSY` while anything else has the old
+file open — even a read that lasts a single millisecond — and a read can fail the same way while
+a rename is in flight. This is invisible on Linux/macOS, where a rename over an open file just
+works, which is why it shipped unnoticed until a Windows install hit it: the web outbox is polled
+by the page on a timer, so a poll landing at the exact moment a write renamed over the file could
+read nothing and the page would count that as "no messages," losing one outright (0.14.169).
+`src/util/busy-file.js`'s `whileBusy(fn, waits)` retries only the three busy error codes above,
+waiting out the other side rather than surfacing the race as a failure; `replaceFile`/
+`readFileSteady` wrap the rename and the read respectively, and the outbox and `json-state.js`
+both moved onto it [@busy-file-js].
+
+**The retry schedule itself was a second, narrower bug.** The first version of `whileBusy` used a
+few widely-spaced waits; on a computer that was generically busy for longer than that (not a
+pathological case, just a slow moment), every one of the waits could land on another busy read,
+so the retry ran out before the contention actually cleared. The fix keeps the first several
+waits close together (5 ms, 10 ms, 20 ms, 35 ms) and then goes on every 50 ms for about five
+seconds, so there is always a next try soon after the reader lets go, and only a genuinely stuck
+file uses up the whole budget [@busy-file-js]. The general lesson: when the other side is
+busy for moments at a time, many short waits beat a few long ones, because each long wait can end
+on the next busy moment.

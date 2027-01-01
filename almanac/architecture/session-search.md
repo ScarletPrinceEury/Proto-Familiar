@@ -5,6 +5,9 @@ sources:
   - id: session-search-js
     type: file
     path: src/sessions/session-search.js
+  - id: read-back-js
+    type: file
+    path: src/sessions/read-back.js
   - id: cerebellum-search
     type: file
     path: cerebellum.js
@@ -33,11 +36,21 @@ Session search is how the Familiar finds what was literally said in a conversati
 The motivating case is the [noticing](noticing) loop closing an overdue projection: "did my human already tell me how the appointment went?" [@session-search-js]. The ward's answer often carries none of the event's keywords — "wasn't as scary as I thought" contains no mention of "doctor" or "appointment" [@session-search-js]. Pure keyword search cannot find such an outcome. The tool therefore accepts either:
 
 - **query**: words we'd likely have used, working when the ward named the thing explicitly [@session-search-js]
-- **since_hours**: read back everything said in a time window, keyword-free — the reliable "did they already tell me?" check for cases like "since this morning" [@session-search-js]
+- **since_hours** (or **before**): read back a time window, keyword-free, newest first and a batch at a time — the reliable "did they already tell me?" check for cases like "since this morning" [@session-search-js]
 
 This two-mode design ensures noticing can distinguish between "I need the exact words on the topic of X" (use query) and "I need to know what happened in this window, regardless of keywords" (use since_hours) [@session-search-js].
 
 `searchSessionLogs` also accepts an optional `days` argument that, when given, narrows the search to that many days back; when omitted, the search reaches the full session history with no implicit cutoff [@session-search-js]. An earlier version carried an unsigned 14-day default and a 60-day ceiling, so a session older than two months was unreachable by `search_conversation` regardless of what the ward asked for — a session simply looked gone. Both were removed (0.14.141) once the day limit was recognized as the same kind of unexamined engineering default as the Discord history window; see [Limits on what the Familiar sees need the ward's sign-off](../decisions/context-limits-need-ward-sign-off).
+
+### Reading further back than one batch (0.14.195)
+
+A stretch of time used to stop at its newest 20 messages, with a hint to raise the limit that showed even at the maximum. On a busy evening 20 messages are about an hour, so an answer given before that looked like no answer at all. Now:
+
+- The line under a batch gives the exact `before` for the next one. Code makes that value, with milliseconds and offset, because a time the model formats itself would skip or repeat messages [@read-back-js].
+- A batch never stops in the middle of one moment. Imported logs hold many messages with the very same timestamp, and paging by time would lose the rest of such a group [@session-search-js].
+- `limit` is the Familiar's own choice, up to 200 (ward decision): a big batch costs fewer calls, a small one less reading. Without it, 20 for a stretch and 8 for a search by words. The butler stays at 20 because it reads whole messages, not their first 240 characters [@read-back-js].
+
+What may be read did not change; the section below still holds.
 
 ## scope and privacy: ward-private access to shared conversations
 
@@ -93,6 +106,16 @@ is deliberately left unlabelled until it settles, so it never costs a model call
 long file a single `read_file` call can reach changed; how much the Familiar sees in one read
 remains a ward decision, per [Limits on what the Familiar sees need the ward's
 sign-off](../decisions/context-limits-need-ward-sign-off).
+
+**Timestamps inside a read render on the ward's own clock, not UTC (0.14.186).** Session logs
+store every timestamp in UTC. Before this fix, `read_file` and `own-files.js`'s `search_sessions`
+rendered those stamps as-is, so a message actually sent at 11pm local time could show as the next
+calendar day, and every clock-time shown to the Familiar while reading a log was off by whatever
+the ward's UTC offset happened to be [@file-parts-js]. `file-parts.js`'s `onClock(ts, timeZone)`
+converts a UTC-stamped, zone-suffixed timestamp to the ward's local wall-clock time via
+`wardLocalNowISO` before it is shown, and leaves a timestamp with no zone information untouched
+rather than guessing [@file-parts-js]. Part boundaries and labels already written are unaffected —
+this changes how a stored moment is *displayed*, never which messages land in which part.
 
 ## Testing
 
