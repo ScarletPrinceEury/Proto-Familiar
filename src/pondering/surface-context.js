@@ -13,11 +13,10 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { relativeTime } from '../../relative-time.js';
 import { allDayWhen } from '../schedule/all-day.js';
+import { REPO_ROOT } from '../../repo-root.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ── Tunables ──────────────────────────────────────────────────────
 
@@ -87,7 +86,7 @@ let _cachedPriors = null;
 async function loadPriors() {
   if (_cachedPriors != null) return _cachedPriors;
   try {
-    const p = path.resolve(__dirname, 'docs', 'consequence-priors.md');
+    const p = path.join(REPO_ROOT, 'docs', 'consequence-priors.md');
     _cachedPriors = await fs.readFile(p, 'utf8');
   } catch {
     _cachedPriors = '';
@@ -358,7 +357,7 @@ function summarizeConsequences(taskId, edges, nodeById, now) {
     } else if (e.kind === 'causes') {
       const soon = Number.isFinite(Number(p.horizon_hours)) && Number(p.horizon_hours) <= 24;
       const sure = p.observed || p.certainty === 'high' || p.certainty === 'medium';
-      const qual = p.observed ? ' (seen before)' : p.certainty ? ` (${p.certainty} certainty)` : '';
+      const qual = p.observed ? ' (seen before)' : p.outcome === 'didnt_happen' ? " (didn't happen last time)" : p.certainty ? ` (${p.certainty} certainty)` : '';
       if (p.condition === 'on_lapse') {
         reasons.push(`skipping this tends to cause ${dstLabel}${qual}`);
         if (p.valence === 'harm' && sure && (soon || p.severity === 'high')) pressure += 2;

@@ -16,6 +16,7 @@ import {
   readStewardshipState,
 } from '../src/schedule/stewardship.js';
 import { wardLocalNowISO } from '../relative-time.js';
+import { ATTRIBUTION_KINDS } from '../src/gcal/gcal-attribution.js';
 
 // Unruh times are LOCAL-naive ("YYYY-MM-DDTHH:MM:SS", no offset), so build them
 // on the local clock. `toISOString().slice(0, 19)` is the UTC wall-clock: it only
@@ -962,4 +963,91 @@ test('buildStewardshipBlock: decrements turnsLeft on live turn', async () => {
   } finally {
     fs.rmSync(tomesDir, { recursive: true });
   }
+});
+
+// ── A checklist for what's coming up, and whose calendar this is (0.14.199) ──
+
+const NOON = new Date(2027, 2, 4, 12, 0, 0).getTime();
+const trip = (extra = {}) => ({ id: 'vet-trip-q2', type: 'event', label: 'vet trip', when: '2027-03-05T10:00:00', payload: { obstacle_tags: ['outside'] }, resolution: null, ...extra });
+const OUTSIDE = { tag: 'outside', label: 'Going out', prerequisites: ['shoes', 'keys'] };
+const CALS = [
+  { id: 'me@x', summary: 'Mine', primary: true }, { id: 'choir@x', summary: 'Choir' },
+  { id: 'en.german#holiday@group.v.calendar.google.com', summary: 'Holidays' },
+];
+
+// Each run on its own state folder unless one is passed; counts template reads.
+async function steward({ dir, nowMs = NOON, settings = {}, templates = [OUTSIDE], items = [trip()], calendars = null, ...over } = {}) {
+  const tomesDir = dir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'stew-'));
+  if (calendars) fs.writeFileSync(path.join(tomesDir, '.gcal-calendars.json'), JSON.stringify({ updatedAt: 'x', calendars }));
+  let reads = 0;
+  const text = await buildStewardshipBlock({
+    liveTurn: true, threat: { tier: 'calm' }, settings: { stewardshipEnabled: true, dayStartAnchor: '09:00', ...settings },
+    scheduleItems: items, scheduleEdges: [], lastUserMessageAt: new Date(nowMs - 60_000).toISOString(), nowMs, tomesDir, withMyHuman: true,
+    listTemplates: async () => { reads += 1; return { ok: true, templates }; }, ...over,
+  });
+  if (!dir) fs.rmSync(tomesDir, { recursive: true, force: true });
+  return { text, reads };
+}
+
+test('something coming up with a barrier on it brings my checklist along, as words', async () => {
+  const { text } = await steward();
+  assert.match(text, /"vet trip" \(2027-03-05 10:00\) is a "outside" one, and nothing's lined up for it yet/);
+  assert.match(text, /shoes, keys\./);
+  assert.match(text, /template_apply puts it there \(event_id: vet-trip-q2\)/);
+});
+
+test('no checklist when it\'s handled, far off, over, unmarked, or I have none for it', async () => {
+  for (const [why, over] of [
+    ['something is lined up', { scheduleEdges: [{ id: 'l', src: 'vet-trip-q2', dst: 'bag', kind: 'requires' }] }],
+    ['far off', { items: [trip({ when: '2027-03-09T10:00:00' })] }],
+    ['over', { items: [trip({ when: '2027-03-04T08:00:00' })] }],
+    ['settled', { items: [trip({ resolution: 'cancelled' })] }],
+    ['a reminder', { items: [trip({ type: 'reminder' })] }],
+    ['no barrier', { items: [trip({ payload: {} })] }],
+  ]) {
+    const { text, reads } = await steward(over);
+    assert.doesNotMatch(text, /nothing's lined up/, why);
+    assert.equal(reads, 0, `${why}: I don't even look my checklists up`);
+  }
+  assert.doesNotMatch((await steward({ items: [trip({ payload: { obstacle_tags: ['phone'] } })] })).text, /lined up/);
+});
+
+test('the checklist comes up once a day, not every turn', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stew-'));
+  try {
+    assert.match((await steward({ dir })).text, /lined up/);
+    assert.equal((await steward({ dir, nowMs: NOON + 3600_000 })).reads, 0);
+    assert.match((await steward({ dir, nowMs: NOON + 21 * 3600_000 })).text, /lined up/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('checklists that can\'t be read don\'t take the turn with them', async () => {
+  for (const listTemplates of [async () => { throw new Error('down'); }, async () => ({ ok: false }), undefined]) {
+    assert.doesNotMatch((await steward({ listTemplates })).text, /lined up/);
+  }
+});
+
+test('a calendar nobody has claimed is asked about once a week', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stew-'));
+  const ask = (over) => steward({ dir, items: [], calendars: CALS, settings: { gcalEnabled: true }, ...over });
+  try {
+    const { text } = await ask();
+    assert.match(text, /syncing the calendar "Choir", and nobody's told me whose it is/);
+    assert.match(text, /gcal_attribute_calendar \(calendar_id: choir@x\)/);
+    assert.doesNotMatch((await ask({ nowMs: NOON + 24 * 3600_000 })).text, /Choir/);
+    assert.match((await ask({ nowMs: NOON + 8 * 24 * 3600_000 })).text, /Choir/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('no calendar question once it\'s answered, or without the sync', async () => {
+  for (const settings of [
+    { gcalEnabled: false },
+    ...ATTRIBUTION_KINDS.map(kind => ({ gcalEnabled: true, gcalCalendarAttribution: { 'choir@x': { kind } } })),
+  ]) assert.doesNotMatch((await steward({ items: [], calendars: CALS, settings })).text, /whose it is/, JSON.stringify(settings));
+});
+
+test('neither comes up unless it\'s my human talking and nobody else reads along', async () => {
+  const { text, reads } = await steward({ calendars: CALS, settings: { gcalEnabled: true }, withMyHuman: false });
+  assert.doesNotMatch(text, /lined up|whose it is/);
+  assert.equal(reads, 0);
 });

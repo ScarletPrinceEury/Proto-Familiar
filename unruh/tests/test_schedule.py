@@ -790,6 +790,33 @@ class TestGetWindow:
         linked_ids = {n["id"] for n in result["linked"]}
         assert anchor in linked_ids and state in linked_ids
 
+    def _many_links(self, conn, n=60):
+        """n old links, then a forecast made last."""
+        a = sched.add_node(conn, type="task", label="old chore")
+        for i in range(n):
+            b = sched.add_node(conn, type="state", label=f"state {i}")
+            sched.add_edge(conn, src=a, dst=b, kind="co_occurs_with", payload={"note": str(i)})
+        src = sched.add_node(conn, type="event", label="concert",
+                             when=_iso(datetime.now(timezone.utc) - timedelta(days=30)))
+        dst = sched.add_node(conn, type="state", label="calm evening")
+        return sched.add_edge(conn, src=src, dst=dst, kind="causes", payload={"valence": "help"}), src, dst
+
+    def test_all_links_hands_over_every_link_newest_first(self, conn):
+        newest, src, dst = self._many_links(conn)
+        result = sched.get_window(conn, limit=50, all_links=True)
+        assert len(result["edges"]) == 61
+        assert result["edges"][0]["id"] == newest
+        # Both ends of every link can be looked up.
+        known = {n["id"] for n in result["nodes"] + result["linked"]}
+        assert {src, dst} <= known
+        assert all(e["src"] in known and e["dst"] in known for e in result["edges"])
+
+    def test_without_all_links_the_limit_still_caps_them(self, conn):
+        self._many_links(conn)
+        result = sched.get_window(conn, limit=50)
+        assert len(result["edges"]) == 50
+        assert len(result["linked"]) <= 50
+
     def test_linked_excludes_nodes_already_in_window(self, conn):
         now = datetime.now(timezone.utc)
         a = sched.add_node(conn, type="task", label="prep",

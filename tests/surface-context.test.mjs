@@ -470,3 +470,12 @@ test('selectSurfaceCandidates: obstacle tags in rendered candidate block', async
   assert.match(block, /phone/i);
   assert.match(block, /barrier/i);
 });
+
+test('my notes on what usually follows are found again', async () => {
+  // They live in docs/, and the path pointed next to this module instead.
+  const [c] = await selectSurfaceCandidates({
+    openTasks: [{ id: 'shower-k2', type: 'task', label: 'shower', when: null, resolution: null, payload: {}, created_at: '2026-01-01T10:00:00' }],
+    threat: { tier: 'calm' }, routinePhaseLabel: null, personModel: '', surfacingHistory: {}, now: Date.now(),
+  });
+  assert.match(c?.priorsBlock ?? '', /Timescale: days/);
+});

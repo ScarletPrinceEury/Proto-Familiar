@@ -732,14 +732,16 @@ export async function setStandingInterest({ topic, weight = 1.0, value_ref }) {
 
 // ── Schedule wrappers (M9b) ──────────────────────────────────────
 
-export async function getScheduleWindow({ from_ts, to_ts, limit = 200 } = {}) {
+// allLinks: every link there is, newest first. Without it `limit` caps the links
+// too, which is how new forecasts went missing (0.14.199).
+export async function getScheduleWindow({ from_ts, to_ts, limit = 200, allLinks = false } = {}) {
   await startThalamus();
   if (!unruhClient) return { ok: false, error: 'unruh not connected', nodes: [], edges: [] };
   try {
     console.log(`[thalamus] → unruh: schedule_get_window (limit=${limit})`);
     const r = await unruhClient.callTool({
       name: 'schedule_get_window',
-      arguments: { from_ts, to_ts, limit, include_open_tasks: true },
+      arguments: { from_ts, to_ts, limit, include_open_tasks: true, ...(allLinks ? { all_links: true } : {}) },
     });
     console.log('[thalamus] ← unruh: schedule_get_window — ok');
     return parseToolText(r, { ok: false, nodes: [], edges: [] });
@@ -2067,7 +2069,10 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
       console.error('[thalamus] idle-mode check failed (defaulting to non-idle):', err?.message ?? err);
     }
     if (isIdle) console.log(`[thalamus] idle mode active (last user msg: ${lastUserMessageAt})`);
-    const unruhArgs = { now: nowTs, ...(isIdle ? { mode: 'idle' } : {}), ...(contactSince ? { contact_since: contactSince } : {}) };
+    const unruhArgs = { now: nowTs, ...(isIdle ? { mode: 'idle' } : {}), ...(contactSince ? { contact_since: contactSince } : {}),
+      // Every link I've made, in my human's own room. With somebody else in it
+      // I keep the short view, so no more of my human's life ends up there.
+      ...(gated ? {} : { all_links: true }) };
     const unruhPromise = (unruhClient && !staticOnly && doTemporal)
       ? Promise.race([
           unruhClient.callTool({ name: 'temporal_context', arguments: unruhArgs }),
@@ -2355,7 +2360,7 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
         temporalPayload.intentions_next_contact_more = more;
         shownNextContact = shown;
       }
-      temporalLines = formatTemporalContext(temporalPayload);
+      temporalLines = formatTemporalContext(temporalPayload, { gated });
       // One habit of mine, when what my human just said is about it (0.14.170).
       // Same rule as above: their own room, them speaking, a live turn.
       if (!gated && contactSince) {
@@ -2729,6 +2734,8 @@ export async function enrich(userMessage, { liveTurn = false, staticOnly = false
         lastUserMessageAt,
         wardTimeZone: wardTimeZoneSetting(),
         nowMs: Date.now(),
+        withMyHuman: !gated && wardSpeaking,
+        listTemplates: templateList,
       });
     } catch (err) {
       console.error('[thalamus] stewardship block failed (defaulting to empty):', err?.message ?? err);

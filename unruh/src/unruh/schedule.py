@@ -122,6 +122,10 @@ def validate_consequence_payload(payload: dict | None) -> dict:
 
 DEFAULT_WINDOW_HOURS = 24
 
+# How many links get_window hands over when asked for all of them: years' worth,
+# so it's a brake for a runaway graph, not a limit anybody meets.
+ALL_LINKS_CAP = 2000
+
 
 # ── Writes ─────────────────────────────────────────────────────────────
 
@@ -817,11 +821,17 @@ def get_window(
     to_ts: str | None = None,
     limit: int = 200,
     include_open_tasks: bool = True,
+    all_links: bool = False,
 ) -> dict[str, Any]:
     """Return the slice of schedule-layer nodes within [from_ts, to_ts]
-    plus the WHOLE schedule-layer edge set and, in `linked`, every edge
+    plus the schedule-layer edge set and, in `linked`, every edge
     endpoint that isn't itself a window node (undated states, out-of-window
     anchors) — so consumers can always resolve both ends of every edge.
+
+    `all_links=True` gives every link, newest first. Without it `limit` caps
+    the links too, and which ones are left out is up to SQLite. That hid new
+    forecasts from the briefing as soon as there were more than 50 links
+    (0.14.199), so whoever reasons about links asks for all of them.
 
     Defaults to a 24-hour window centred on now if either bound is
     omitted. Open tasks (no when_ts, resolution NULL) are included
@@ -890,11 +900,12 @@ def get_window(
     # among the window nodes ride along in `linked` so every renderer can
     # resolve both labels of every edge, always.
     edge_rows = conn.execute(
-        """SELECT e.* FROM edges e
+        f"""SELECT e.* FROM edges e
              JOIN nodes s ON s.id = e.src_id
             WHERE s.layer = 'schedule'
+            {"ORDER BY e.created_at DESC, e.rowid DESC" if all_links else ""}
             LIMIT ?""",
-        (limit,),
+        (ALL_LINKS_CAP if all_links else limit,),
     ).fetchall()
     edges = [_edge_row_to_dict(r) for r in edge_rows]
 
@@ -906,7 +917,7 @@ def get_window(
         placeholders = ",".join("?" * len(linked_ids))
         linked_rows = conn.execute(
             f"SELECT * FROM nodes WHERE layer = 'schedule' AND id IN ({placeholders}) LIMIT ?",
-            (*linked_ids, limit),
+            (*linked_ids, len(linked_ids) if all_links else limit),
         ).fetchall()
         linked = [_node_row_to_dict(r) for r in linked_rows]
 

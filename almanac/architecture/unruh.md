@@ -739,9 +739,17 @@ be recorded is theater" [@temporal-format-js] made this gap a reachability bug.
 
 This is paired with a new tool: **`schedule_calibrate_link`** (in `cerebellum.js`), routed
 through the `schedule-write` module, allows the Familiar to grade a consequence edge inline
-from chat — recording `observed: true` if the forecast came true, or adjusting `certainty`
-up/down if the outcome was partially or surprisingly different [@cerebellum]. The tool is
+from chat: whether it came true (`outcome`), and `certainty` up or down [@cerebellum]. The tool is
 triggered by the cue + hindsight block markers in the temporal briefing.
+
+**Why most forecasts were never graded (0.14.199).** The briefing asked Unruh for a window with
+`limit=50`, and that limit also capped the links, in no particular order. Once there were more
+than fifty, new forecasts stopped reaching the chat at all, while everything still looked fine
+in the database. `all_links` fixes that for the briefing on the human's own turns, the reflection
+and the map. The second half: "it happened" was the only answer that closed a question, so a wrong
+forecast, and one whose case never came up, stayed open for good. `outcome: didnt_happen` closes
+it, and `src/schedule/predictions.js` is the one place that decides what is still open. The
+lesson: when a tool is hardly used, look at what reaches the Familiar before calling it unwanted.
 
 **Piece 3: Widening the reflection window.** `server.js`'s `getReflectionInput()` function
 widened the schedule-fetch window from the default centred-on-now (~24h) to ward-local

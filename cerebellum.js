@@ -44,6 +44,7 @@ import { callProviderChat, familiarDeliberationMessages, reasoningOf, assistantT
 import { listOwnFiles, readOwnFileBytes, searchSessions } from './own-files.js';
 import { readFileInParts, partsForHits, partNote } from './src/files/read-file-parts.js';
 import { readCalendarCache, resolveAttribution, normalizeAttributionEntry } from './src/gcal/gcal-attribution.js';
+import { readOutcome, outcomeFields, trackRecord } from './src/schedule/predictions.js';
 import { computeAvailability, formatAvailabilityLines, availabilityNodes } from './src/schedule/schedule-availability.js';
 import { localNaiveIso } from './src/schedule/recurrence.js';
 import { LIST_MAX, dateOf, itemsBetween, readSpan } from './src/schedule/schedule-dates.js';
@@ -2858,12 +2859,12 @@ export const BUILTIN_TOOLS = [
     type: 'function',
     function: {
       name: 'schedule_calibrate_link',
-      description: 'I grade a consequence link I authored earlier, once reality has weighed in — this is how my forecasts get honest over time. When an event has passed and I learn what actually happened (the "Recently past, not yet examined" lines in my [Temporal Context] surface these, or {{user}} just tells me), I mark the projection observed if it truly came about, raise or lower its certainty, or note what I saw. It merges over the link\'s existing details, so a partial grade leaves the rest intact. I only call something observed when it actually happened — grading a guess as fact would poison what I learn from.',
+      description: 'I grade a consequence link I authored earlier, once reality has weighed in — this is how my forecasts get honest over time. When an event has passed and I learn what actually happened (the "Recently past, not yet examined" lines in my [Temporal Context] surface these, or {{user}} just tells me), I say whether it came about (outcome), raise or lower its certainty, or note what I saw. "It didn\'t" is just as good an answer as "it did": that\'s how I find out where I was wrong, and the question goes away. It merges over the link\'s existing details, so a partial grade leaves the rest intact. I only give an outcome I actually know — grading a guess as fact would poison what I learn from.',
       parameters: {
         type: 'object',
         properties: {
           id: { type: 'string', description: 'The consequence-link (edge) id — it rides on the "Recently past, not yet examined" lines in my [Temporal Context].' },
-          observed:  { type: 'boolean', description: 'true = the projected consequence actually happened. I never set this on a guess.' },
+          outcome:   { type: 'string', enum: ['happened', 'didnt_happen'], description: 'What came of it. I leave it out while I don\'t know yet.' },
           certainty: { type: 'string', enum: ['low', 'medium', 'high'], description: 'My recalibrated confidence in this link, after seeing how it went.' },
           note: { type: 'string', description: 'A short note in my own words about what actually happened.' },
         },
@@ -5434,22 +5435,27 @@ export const TOOL_EXECUTORS = {
     } catch (err) { return `I couldn't connect those items: ${err.message}`; }
   },
 
-  schedule_calibrate_link: async ({ id, observed, certainty, note } = {}) => {
+  schedule_calibrate_link: async ({ id, outcome, observed, certainty, note } = {}) => {
     const eid = String(id ?? '').trim();
     if (!eid) return 'I need the edge id — it rides on the "Recently past, not yet examined" lines in my [Temporal Context].';
-    const payload = {};
-    if (observed !== undefined) payload.observed = !!observed;
+    const verdict = readOutcome({ outcome, observed });
+    if (outcome && !verdict) return 'outcome is "happened" or "didnt_happen". While I don\'t know yet, I leave it out.';
+    const payload = outcomeFields(verdict, wardLocalNowISO(readSettingsSync()?.wardTimeZone || null));
     if (['low', 'medium', 'high'].includes(certainty)) payload.certainty = certainty;
     if (note && String(note).trim()) payload.note = String(note).trim();
-    if (!Object.keys(payload).length) return 'I need at least one grading field — observed, certainty, or a note.';
+    if (!Object.keys(payload).length) return 'I need at least one grading field — outcome, certainty, or a note.';
     try {
       const data = await updateScheduleEdge({ id: eid, payload });
       if (!data?.ok) return `I couldn't grade that link: ${data?.error ?? 'Unruh unavailable'}.`;
       if (data.updated === false) return `There's no consequence link with id ${eid} — it may have been removed.`;
       const parts = [];
-      if (payload.observed) parts.push('observed — it really happened');
+      if (verdict) parts.push(verdict === 'happened' ? 'it happened' : "it didn't happen");
       if (payload.certainty) parts.push(`certainty → ${payload.certainty}`);
-      return okResult(`Graded link ${eid}${parts.length ? ` (${parts.join(', ')})` : ''}.`);
+      // How my forecasts have done so far, when I've just added one. Best effort.
+      const record = verdict
+        ? trackRecord((await getScheduleWindow({ limit: 1, allLinks: true }).catch(() => null))?.edges)
+        : '';
+      return okResult(`Graded link ${eid}${parts.length ? ` (${parts.join(', ')})` : ''}.${record ? ` ${record}` : ''}`);
     } catch (err) { return `I couldn't grade that link: ${err.message}`; }
   },
 

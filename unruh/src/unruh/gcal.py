@@ -166,6 +166,24 @@ def _content_differs(existing: sqlite3.Row, ev: dict[str, Any]) -> bool:
     return any(old.get(k) != v for k, v in new.items())
 
 
+def _restamp_owner(conn: sqlite3.Connection, node: sqlite3.Row, ev: dict[str, Any]) -> None:
+    """Put a newly named calendar owner on an event that hasn't changed itself.
+
+    Saying whose a calendar is changes nothing in Google, so LAST-MODIFIED
+    stays put and the sync skipped the event: the name never reached what was
+    already synced (0.14.199). Only the payload is written. `updated_at` stays,
+    because something finished counts as recent by it, and this isn't news.
+    """
+    owner = ev.get("gcal_attribution")
+    if not owner:
+        return
+    payload = json.loads(node["payload_json"] or "{}")
+    if payload.get("gcal_attribution") == owner:
+        return
+    payload["gcal_attribution"] = owner
+    conn.execute("UPDATE nodes SET payload_json = ? WHERE id = ?", (json.dumps(payload), node["id"]))
+
+
 def projection_candidates(
     conn: sqlite3.Connection,
     *,
@@ -474,6 +492,7 @@ def gcal_ingest(
         stored_lm = json.loads(node["payload_json"] or "{}").get("gcal_last_modified")
         incoming_lm = ev.get("last_modified")
         if incoming_lm and stored_lm and incoming_lm <= stored_lm:
+            _restamp_owner(conn, node, ev)
             unchanged_ids.append(node["id"])
             continue
         if not _content_differs(node, ev):

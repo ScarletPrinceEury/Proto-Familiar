@@ -93,6 +93,7 @@ import { geocode, fetchForecast } from './src/weather/weather-source.js';
 import { readWeatherNowLine, readWeatherVagueLine, readWeatherMirrorSync, writeWeatherMirror, clearWeatherMirror } from './src/weather/weather-mirror.js';
 import { WEATHER_STALE_MS } from './src/weather/weather-format.js';
 import { selectReadiness } from './src/schedule/stewardship.js';
+import { isOpenPrediction, timeHasCome, gradeFields, trackRecord } from './src/schedule/predictions.js';
 import {
   shouldReflectNow,
   getNewOutcomesSinceLastReflection,
@@ -6201,7 +6202,7 @@ app.get('/api/temporal/schedule', async (req, res) => {
   const limit   = Number.isFinite(+req.query.limit) ? +req.query.limit : 200;
   try {
     // Standard window — picks up anchor-in-window items only.
-    const win = await getScheduleWindow({ from_ts, to_ts, limit });
+    const win = await getScheduleWindow({ from_ts, to_ts, limit, allLinks: true });
     const nodes = Array.isArray(win) ? win : (Array.isArray(win?.nodes) ? win.nodes : []);
 
     // Also fetch recurring anchors (their stored when_ts is often
@@ -7222,6 +7223,7 @@ function startAutonomousPondering() {
       // with ids + endpoint labels, so reflection can grade and recalibrate
       // its forecasts. Degrades to [] if Unruh is unreachable.
       let consequenceEdges = [];
+      let forecastRecord = '';
       let cooccurrences = [];
       try {
         // Hindsight window (causal-chain fix, piece 3): the default window
@@ -7234,6 +7236,7 @@ function startAutonomousPondering() {
         const win = await getScheduleWindow({
           from_ts: isoAt(base - 7 * 24 * 3600_000),
           to_ts:   isoAt(base + 2 * 24 * 3600_000),
+          allLinks: true,
         });
         // Window nodes + linked endpoints (undated states, out-of-window
         // anchors) — without `linked` the grader saw unresolvable endpoint
@@ -7243,16 +7246,21 @@ function startAutonomousPondering() {
           ...(Array.isArray(win?.linked) ? win.linked : []),
         ];
         const labelById = new Map(nodes.map(n => [n.id, n.label]));
-        const whenById  = new Map(nodes.map(n => [n.id, n.when ?? n.when_ts ?? null]));
+        const nodeById  = new Map(nodes.map(n => [n.id, n]));
         const allEdges = Array.isArray(win?.edges) ? win.edges : [];
+        forecastRecord = trackRecord(allEdges);
+        // Only the ones still waiting for an answer: not the ones already
+        // answered, and not the ones whose case never came up.
         consequenceEdges = allEdges
-          .filter(ed => ed?.payload && (ed.payload.valence || ed.payload.condition) && ed.payload.observed !== true)
+          .filter(ed => isOpenPrediction(ed?.payload, nodeById.get(ed?.src)))
           .map(ed => ({
             edge_id: ed.id, from: labelById.get(ed.src) ?? ed.src, to: labelById.get(ed.dst) ?? ed.dst,
             kind: ed.kind, valence: ed.payload.valence, condition: ed.payload.condition,
             horizon_hours: ed.payload.horizon_hours, severity: ed.payload.severity,
             certainty: ed.payload.certainty, note: ed.payload.note,
-            from_when: whenById.get(ed.src) ?? null,
+            from_when: nodeById.get(ed.src)?.when ?? null,
+            from_status: nodeById.get(ed.src)?.resolution ?? undefined,
+            time_has_come: timeHasCome(ed.payload, nodeById.get(ed.src), base),
           }));
         // co_occurs_with noticings, grouped by unordered endpoint pair so
         // reflection sees how often a pairing has come up (the signal for
@@ -7325,7 +7333,7 @@ function startAutonomousPondering() {
         } catch { /* Unruh down → no tracker series this cycle */ }
       }
       return {
-        mode: 'reflection', outcomes: projected, existingNotes, consequenceEdges, cooccurrences, recentMissedNeeds,
+        mode: 'reflection', outcomes: projected, existingNotes, consequenceEdges, forecastRecord, cooccurrences, recentMissedNeeds,
         windowMemories, windowSeries, routineReviewSection, isRoutineReview: !!review,
         whenSection: await reflectionWhen(),
       };
@@ -7514,12 +7522,16 @@ function startAutonomousPondering() {
             .then(r => console.log(`[pondering] reflection → ${r.ok ? 'wrote' : 'failed to write'} ${upd.heading} to what_lapses_cost.md`))
             .catch(err => console.error('[pondering] what_lapses_cost write failed:', err?.message ?? err));
         }
-        // Apply any forecast recalibrations the reflection graded — raise/
-        // lower certainty, mark observed, add a note — onto the edges by id.
+        // Apply any forecast recalibrations the reflection graded — whether it
+        // came true, certainty up or down, a note — onto the edges by id.
         // Fire-and-forget per edge; one failing never blocks the others or
         // the chat path.
+        const shownForecasts = new Map((topic?.consequenceEdges ?? []).map(e => [e.edge_id, e]));
+        const checkedAt = wardLocalNowISO(readSettingsSync()?.wardTimeZone);
         for (const cal of (result.edge_calibrations ?? [])) {
-          updateScheduleEdge({ id: cal.edge_id, payload: cal.payload })
+          const payload = gradeFields(cal.payload, { timeHasCome: shownForecasts.get(cal.edge_id)?.time_has_come, checkedAt });
+          if (!payload) continue;
+          updateScheduleEdge({ id: cal.edge_id, payload })
             .then(r => console.log(`[pondering] reflection → ${r?.ok ? 'recalibrated' : 'failed to recalibrate'} edge ${cal.edge_id}`))
             .catch(err => console.error('[pondering] edge recalibration failed:', err?.message ?? err));
         }

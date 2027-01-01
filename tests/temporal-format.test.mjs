@@ -12,6 +12,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { formatTemporalContext } from '../src/schedule/temporal-format.js';
+import { wardLocalNowISO } from '../relative-time.js';
 
 test('returns empty string for null payload', () => {
   assert.equal(formatTemporalContext(null), '');
@@ -720,4 +721,67 @@ test('hindsight line tags an elapsed-stamped unresolved event as never marked do
     },
   });
   assert.match(out, /Dentist was .* \[never marked done\] — I projected/);
+});
+
+// ── Forecasts that hang on a task or a reminder (0.14.199) ────────
+
+const agoIso = (h) => wardLocalNowISO(null, Date.now() - h * 3600_000);
+const forecast = (srcNode, payload = {}, opts) => formatTemporalContext({
+  schedule: { phase: null, window: [], linked: [{ id: 'src', label: 'the laundry', payload: {}, resolution: null, ...srcNode }, { id: 'st', type: 'state', label: 'a calm evening' }],
+    edges: [{ id: 'link-q4', src: 'src', dst: 'st', kind: 'causes', payload: { condition: 'on_resolve', valence: 'help', certainty: 'medium', ...payload } }] },
+}, opts);
+const asks = (out) => /\(edge: link-q4\)/.test(out);
+
+test('a task that got done asks whether what I expected followed', () => {
+  const done = { type: 'task', resolution: 'done', payload: { acted_at: agoIso(5) } };
+  const out = forecast(done);
+  assert.match(out, /the laundry got done .* — I projected: the laundry → causes → a calm evening/);
+  assert.match(out, /outcome happened, or didnt_happen/);
+  assert.equal(asks(forecast(done, { horizon_hours: 12 })), false, 'too early to know');
+  assert.equal(asks(forecast({ ...done, payload: { acted_at: agoIso(100) } })), false, 'long past');
+  assert.equal(asks(forecast({ type: 'task' })), false, 'still to be done');
+});
+
+test('a task left lying asks too, and one that got done leaves the "if they skip it" alone', () => {
+  const skip = { condition: 'on_lapse', valence: 'harm' };
+  assert.match(forecast({ type: 'task', when: agoIso(20) }, skip), /the laundry was for .* and is still open — I projected/);
+  assert.equal(asks(forecast({ type: 'task', when: agoIso(3) }, skip)), false, 'a little late is not skipped');
+  assert.equal(asks(forecast({ type: 'task', when: agoIso(20), resolution: 'done', payload: { acted_at: agoIso(19) } }, skip)), false);
+});
+
+test('a reminder that went off only rang', () => {
+  const out = forecast({ type: 'reminder', when: agoIso(6), resolution: 'fired' }, { condition: 'on_lapse', valence: 'harm' });
+  assert.match(out, /the laundry rang .*\(if it got done, the app can't tell\) — I projected/);
+});
+
+test('once I said it didn\'t happen, the question is gone', () => {
+  const ev = { type: 'event', when: agoIso(6) };
+  assert.equal(asks(forecast(ev)), true);
+  assert.equal(asks(forecast(ev, { observed: false, outcome: 'didnt_happen', checked_at: agoIso(1) })), false);
+});
+
+test('with somebody else there I only ask about events, as before', () => {
+  const done = { type: 'task', resolution: 'done', payload: { acted_at: agoIso(5) } };
+  assert.equal(asks(forecast(done, {}, { gated: true })), false);
+  assert.equal(asks(forecast({ type: 'event', when: agoIso(6) }, {}, { gated: true })), true);
+});
+
+test('events come first, and it stays at three questions', () => {
+  const nodes = [{ id: 'ev', type: 'event', label: 'the talk', when: agoIso(6), payload: {} }, { id: 'st', type: 'state', label: 'calm' }];
+  const edges = [];
+  for (const k of ['a', 'b', 'c', 'd']) {
+    nodes.push({ id: k, type: 'task', label: `chore ${k}`, resolution: 'done', payload: { acted_at: agoIso(4) } });
+    edges.push({ id: `link-${k}`, src: k, dst: 'st', kind: 'causes', payload: { condition: 'on_resolve', valence: 'help' } });
+  }
+  edges.push({ id: 'link-ev', src: 'ev', dst: 'st', kind: 'causes', payload: { condition: 'on_resolve', valence: 'help' } });
+  const out = formatTemporalContext({ schedule: { phase: null, window: [], linked: nodes, edges } });
+  assert.equal(out.match(/Did that follow\?/g).length, 3);
+  assert.match(out, /link-ev/);
+});
+
+test('a forecast between two things that are both over is asked about once', () => {
+  const ev = (id, h) => ({ id, type: 'event', label: id, when: agoIso(h), payload: {} });
+  const out = formatTemporalContext({ schedule: { phase: null, window: [], linked: [ev('the talk', 8), ev('the walk', 5)],
+    edges: [{ id: 'link-tw', src: 'the talk', dst: 'the walk', kind: 'causes', payload: { valence: 'help', certainty: 'low' } }] } });
+  assert.equal(out.split('(edge: link-tw)').length, 2);
 });

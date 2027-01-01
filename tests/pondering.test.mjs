@@ -309,6 +309,29 @@ test('parsePondering: reflection edge_calibrations — valid kept, malformed dro
   assert.deepEqual(r.edge_calibrations[1], { edge_id: 'good2', payload: { observed: true, note: 'saw it' } });
 });
 
+test('parsePondering: a grade says whether it happened, in whatever spelling', () => {
+  const r = parsePondering(JSON.stringify({
+    title: 't', content: 'c',
+    edge_calibrations: [
+      { edge_id: 'a', outcome: 'happened' }, { edge_id: 'b', outcome: "didn't happen", certainty: 'low' },
+      { edge_id: 'c', outcome: 'who knows' }, { edge_id: 'd', outcome: 'happened|didnt_happen', note: 'copied the form' }, { edge_id: 'e', observed: false },
+    ],
+  }));
+  assert.deepEqual(r.edge_calibrations, [
+    { edge_id: 'a', payload: { outcome: 'happened' } },
+    { edge_id: 'b', payload: { certainty: 'low', outcome: 'didnt_happen' } },
+    { edge_id: 'd', payload: { note: 'copied the form' } },
+  ]);
+});
+
+test('buildPonderPrompt: the reflection hears how my forecasts did, and that "it didn\'t" is an answer', () => {
+  const ask = (over) => buildPonderPrompt({ mode: 'reflection', outcomes: [], existingNotes: '', consequenceEdges: [{ edge_id: 'e1', from: 'a', to: 'b' }], ...over });
+  assert.match(ask({ forecastRecord: "So far 4 of my forecasts came true and 2 didn't." }), /that's how I learn\. So far 4 of my forecasts came true/);
+  assert.match(ask(), /"outcome": "happened\|didnt_happen"/);
+  assert.match(ask(), /Hearing nothing isn't an outcome/);
+  assert.doesNotMatch(ask(), /undefined/);
+});
+
 test('parsePondering: no edge_calibrations key → field absent (not an empty array)', () => {
   const r = parsePondering(JSON.stringify({ title: 't', content: 'c' }));
   assert.equal(r.edge_calibrations, undefined);
