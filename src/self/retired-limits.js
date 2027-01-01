@@ -21,28 +21,31 @@
  * ADDING ONE: when a fix retires a limit a Familiar may have a rule about, add
  * an entry here in the same commit: a stable id, the version, and one plain
  * sentence in my voice saying what the app does now. Plain facts, no verdicts
- * (CLAUDE.md prompt error #6).
+ * (CLAUDE.md prompt error #6). One about something my human has to switch on
+ * gets `needs` (settings → boolean): it waits, unticked, until that's on.
  */
 
 import path from 'path';
 import { promises as fsp } from 'fs';
 import { REPO_ROOT } from '../../repo-root.js';
+import { butlerOn } from '../butler/butler.js';
 import { readJsonState, writeJsonState, runtimeStatePath } from '../util/json-state.js';
 
 export const RETIRED_LIMITS = Object.freeze([
+  { id: 'butler-puts-away', version: '0.14.197', needs: butlerOn, text: "My butler puts things away too, it's not just for fetching: a memory, a tome note, a reminder, a task, something in the calendar or an intention, in my own words. If that's all I had left to do, I write my answer in the same message and set answered, and my human isn't waiting on my filing. So it's worth sending off whenever I've got something to put away, or I'd have to dig around for something." },
   { id: 'clear-the-waiting', version: '0.14.196', text: "When something I was waiting on comes through, I can take the 'waiting for' off myself now: intention_set with its id and clear. The same goes for an old 'where I got to'. Only a sitting could do that before. And when I turn an intention into something else, the app tells me what's still stuck to it from the old one." },
   { id: 'read-back-further', version: '0.14.195', text: "search_conversation used to stop at the newest 20 messages, with no way to get at the older ones. Now it tells me how to get the next batch (before), and how many I want at once is up to me, 200 at most (limit). A message that got cut ends in a …, so I can tell." },
   { id: 'said-later-counts', version: '0.14.191', text: "The count of what I bring up from my human's list only looked at the one reply where I had the thing in front of me. If I got to it later that day, or wrote to them first about it, it still went down as not_raised. Now both count. So some of my older not_raised marks were wrong, and any note I made because of them can go if I want." },
   { id: 'intention-by-id', version: '0.14.190', text: "intention_list with an id finds that one now, however old it is. It only looked through the newest 500, finished and dropped ones included, so it told me some rounds I still had didn't exist." },
   { id: 'schedule-find-words', version: '0.14.189', text: "schedule_find used to want my words side by side, so half a wrong name found nothing at all. Now, when that comes up empty, it looks for the words one by one and says which ones it found, and whether something finished has the name. Only when it's just my human and me." },
-  { id: 'butler-all-of-them', version: '0.14.189', text: "When I ask my butler for all of something, it has to look twice before it comes back, so it doesn't trot home with the first one. What it left behind shows by what it says now, and it can still fetch those if I ask (reply_to)." },
+  { id: 'butler-all-of-them', version: '0.14.189', needs: butlerOn, text: "When I ask my butler for all of something, it has to look twice before it comes back, so it doesn't trot home with the first one. What it left behind shows by what it says now, and it can still fetch those if I ask (reply_to)." },
   { id: 'rounds-own-time', version: '0.14.188', text: "My rounds come up whenever their time of day is on now, also when two of them overlap. Before, only the one entered last counted. A tiny one stays open for 45 minutes so I don't miss it, and if my human renames a time of day, my rounds go along." },
   { id: 'reflection-knows-times', version: '0.14.188', text: "When I'm reflecting I can see what day it is, which times of day we've got and what already comes round. I used to have to guess the names. If a date I write can't be read, I hear about it." },
   { id: 'marked-after-midnight', version: '0.14.188', text: "An evening round I mark after midnight counts for the evening before, so the next evening's still comes up." },
   { id: 'brought-up-counted', version: '0.14.187', text: "The app keeps count of what I bring up from my human's list, and that count was broken: it looked for the exact title in my reply, and never looked at Discord at all. So the not_raised marks I've been learning from were mostly wrong. Now it goes by what I said, in whatever words, on Discord too. If I wrote notes about myself going quiet on things, they may be built on the broken count." },
   { id: 'all-day-over', version: '0.14.187', text: 'An all-day thing in my schedule says "today, all day" on its day now, and "over now" once it\'s done. It used to say "at midnight", so it looked over before the day had even started.' },
   { id: 'ringing-reminders-off-list', version: '0.14.187', text: "Reminders that ring by themselves aren't on my list of things to bring up any more. They're still in my schedule, under Reminders set to fire." },
-  { id: 'schedule-by-day', version: '0.14.186', text: "schedule_find takes days now (from and to) and shows everything on them, repeating things on each of their dates. With include_resolved I can see which days a repeating reminder went off. Only when it's just my human and me. My butler can use it too." },
+  { id: 'schedule-by-day', version: '0.14.186', text: "schedule_find takes days now (from and to) and shows everything on them, repeating things on each of their dates. With include_resolved I can see which days a repeating reminder went off. Only when it's just my human and me." },
   { id: 'log-times-local', version: '0.14.186', text: "When I open one of our chat logs with read_file, the times are on my human's clock now, and the top line says so. No more adding an hour or two in my head. Files I open raw (.jsonl, .outbox.json) are still in UTC." },
   { id: 'schedule-provenance', version: '0.14.84', text: 'Calendar-synced items show 📅, and the app won\'t let me delete one (the next sync would only bring it back).' },
   { id: 'model-signal', version: '0.14.85', text: 'My [Now] block says which model is answering, and when that changed.' },
@@ -127,7 +130,7 @@ export function retiredLimitsNote(items) {
  * The note for limits I haven't been told about yet, marking them told. ''
  * when there are none. Never throws (a failure means no note this turn).
  */
-export async function takeRetiredLimitsNote({ limits = RETIRED_LIMITS, file = _paths.file, logsDir = _paths.logsDir, now = Date.now() } = {}) {
+export async function takeRetiredLimitsNote({ limits = RETIRED_LIMITS, file = _paths.file, logsDir = _paths.logsDir, now = Date.now(), settings = null } = {}) {
   try {
     const state = await readJsonState(file, null);
     const seen = state && typeof state.seen === 'object' && state.seen ? { ...state.seen } : null;
@@ -139,7 +142,7 @@ export async function takeRetiredLimitsNote({ limits = RETIRED_LIMITS, file = _p
         return '';
       }
     }
-    const fresh = limits.filter(l => !seen?.[l.id]);
+    const fresh = limits.filter(l => !seen?.[l.id] && (!l.needs || l.needs(settings)));
     if (!fresh.length) return '';
     const next = { ...(seen ?? {}) };
     for (const l of fresh) next[l.id] = stamp;

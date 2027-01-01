@@ -23,7 +23,7 @@ function store({ old }) {
 
 test('an install with history hears every limit once, then nothing', async () => {
   const s = store({ old: true });
-  const first = await takeRetiredLimitsNote(s);
+  const first = await takeRetiredLimitsNote({ ...s, settings: { butlerEnabled: true } });
   assert.ok(first.startsWith('[App note (just this once): the app handles these now. If I keep a rule only to work around one of them, I can let it go.'));
   for (const l of RETIRED_LIMITS) assert.ok(first.includes(`· ${l.text}`), l.id);
   assert.equal(await takeRetiredLimitsNote(s), '');

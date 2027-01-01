@@ -439,9 +439,10 @@ export function formatToolRoster(tools, depthTools = [], { perReply = null } = {
 }
 
 /** The time anchor with this round's tool roster under it (either may be empty).
- *  `depthTools`: this turn's tools reached through use_tool (pass 2). */
+ *  `depthTools`: this turn's tools reached through use_tool (pass 2). `opts.note`: a line
+ *  for this one request, last of all (src/butler/worth-it.js). */
 export function anchorWithToolRoster(timeAnchor, tools, depthTools = [], opts = {}) {
-  return [timeAnchor, formatToolRoster(tools, depthTools, opts)].filter(Boolean).join('\n\n');
+  return [timeAnchor, formatToolRoster(tools, depthTools, opts), opts.note].filter(Boolean).join('\n\n');
 }
 
 /** Validate request_tools input → known module names ('all' → every one). */

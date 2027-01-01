@@ -4954,7 +4954,18 @@ both set `featureConnections.butler`.
 | `run-order.js` | one order to find something, from start to `hand_back`, in the shared `runToolCallLoop`: 8 requests, 150 s (45 s in a call), connection chain |
 | `results.js` | marks (`[r3]`) on the way in, originals on the way out, and what came up but wasn't brought |
 | `known-links.js` | which web addresses an order may open |
+| `worth-it.js` | the one line that brings the butler up after a second search in a row |
 | `pace.js` | at most 4 requests at once and 20 a minute, all orders together, so the butler can't use up a request limit the Familiar's own replies share |
+
+**When it's worth it (0.14.197).** Offered on every turn, it was hardly used: the description said how it
+works and never when it pays. Every round of the Familiar's own tools sends the whole conversation again. A
+replay of 523 turns with tools showed where that goes: 157 ended with nothing but something new to put away,
+and each cost one more request just to finish, which `answered` spares. Lookups in a chain came second. So
+the description says when before it says how, and `butlerNudge` adds one line to the end-of-context line
+(`anchorWithToolRoster`'s `note`) for the one request after a second search in a row. Once a turn, only where
+the butler is offered, never in a call, and it's kept nowhere. Any two lookups in a row was tried on the same
+turns and was wrong more often than right, so opening a known id and `intention_list` don't count. News about
+the butler in `RETIRED_LIMITS` carries `needs: butlerOn`: it waits, unticked, until the butler is on.
 
 **It never carries text.** Every lookup tells the butler where its items stand in its result (`ctx._items`,
 set only on a butler's lookups), each item gets a mark, and `hand_back` names marks. What the Familiar
